@@ -3524,7 +3524,9 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
                 SizedBox(height: isLandscape ? 2 : 10),
                 _ReelAction(
                   icon: Icons.share_outlined,
-                  count: '分享',
+                  count: entry.shareCount > 0
+                      ? _formatCount(entry.shareCount)
+                      : '分享',
                   onTap: _share,
                 ),
               ],
