@@ -208,6 +208,7 @@ Widget _glassCommentComposer({
   FocusNode? focusNode,
   VoidCallback? onLogin,
   List<String> mentions = const [],
+  bool isDouyin = false,
 }) {
   final theme = Theme.of(context);
   // FeedPage lives inside HomeShell's Scaffold; when the app tab bar is hidden
@@ -331,7 +332,11 @@ Widget _glassCommentComposer({
           const SizedBox(width: 2),
           IconButton(
             tooltip: '表情',
-            onPressed: () => _showCommentEmojiPicker(context, controller),
+            onPressed: () => _showCommentEmojiPicker(
+              context,
+              controller,
+              isDouyin: isDouyin,
+            ),
             icon: const Icon(
               Icons.emoji_emotions_outlined,
               color: AppColors.white70,
@@ -451,8 +456,9 @@ Future<void> _showCommentMentionPicker(
 
 Future<void> _showCommentEmojiPicker(
   BuildContext context,
-  TextEditingController controller,
-) async {
+  TextEditingController controller, {
+  bool isDouyin = false,
+}) async {
   final emoji = await showModalBottomSheet<String>(
     context: context,
     isScrollControlled: true,
@@ -462,7 +468,7 @@ Future<void> _showCommentEmojiPicker(
         top: Radius.circular(AppRadius.sheetLarge),
       ),
     ),
-    builder: (_) => const _CommentEmojiSheet(),
+    builder: (_) => _CommentEmojiSheet(isDouyin: isDouyin),
   );
   if (emoji == null) return;
   final selection = controller.selection;
@@ -477,7 +483,9 @@ Future<void> _showCommentEmojiPicker(
 }
 
 class _CommentEmojiSheet extends StatefulWidget {
-  const _CommentEmojiSheet();
+  const _CommentEmojiSheet({required this.isDouyin});
+
+  final bool isDouyin;
 
   @override
   State<_CommentEmojiSheet> createState() => _CommentEmojiSheetState();
@@ -568,7 +576,52 @@ class _CommentEmojiSheetState extends State<_CommentEmojiSheet> {
                     ),
                 ],
               ),
-              if (BilibiliSession.isLoggedIn) ...[
+              if (widget.isDouyin) ...[
+                const SizedBox(height: AppSpacing.sm),
+                const Divider(height: 1, color: AppColors.white12),
+                const SizedBox(height: AppSpacing.sm),
+                const Text(
+                  '抖音表情',
+                  style: TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: AppTextSize.bodySmall,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                Wrap(
+                  spacing: AppSpacing.xs,
+                  runSpacing: AppSpacing.xs,
+                  children: [
+                    for (final entry
+                        in kDouyinBuiltinEmojis.entries
+                            .where((entry) => entry.key.startsWith('['))
+                            .take(80))
+                      InkWell(
+                        borderRadius: BorderRadius.circular(AppRadius.xs),
+                        onTap: () => Navigator.of(context).pop(entry.key),
+                        child: SizedBox(
+                          width: 40,
+                          height: 40,
+                          child: Center(
+                            child: Image.asset(
+                              entry.value,
+                              width: 34,
+                              height: 34,
+                              errorBuilder: (_, _, _) => Text(
+                                entry.key,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 10),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+              if (!widget.isDouyin && BilibiliSession.isLoggedIn) ...[
                 const SizedBox(height: AppSpacing.sm),
                 const Divider(height: 1, color: AppColors.white12),
                 const SizedBox(height: AppSpacing.sm),
@@ -6134,6 +6187,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
           sending: _sending,
           onSend: _send,
           focusNode: _composerFocus,
+          isDouyin: widget.item.isDouyin,
           mentions: {
             if (widget.item.authorName.trim().isNotEmpty)
               widget.item.authorName.trim(),
@@ -6481,6 +6535,7 @@ class _RepliesSheetState extends State<RepliesSheet> {
       canSend: _canSend,
       sending: _sending,
       onSend: _send,
+      isDouyin: widget.item.isDouyin,
       mentions: {
         if (widget.item.authorName.trim().isNotEmpty)
           widget.item.authorName.trim(),
