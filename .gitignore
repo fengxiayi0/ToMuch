@@ -44,3 +44,10 @@ node_modules/
 # Python
 __pycache__/
 *.py[cod]
+
+# Internal planning / architecture documents (not for VCS)
+/实施方案v2-非官方聚合-HarmonyOS优先.md
+/待决策清单.md
+/抖音B站聚合App-技术分析与选型.md
+/架构图-*.png
+/架构图-*.svg
