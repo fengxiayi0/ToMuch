@@ -16,6 +16,7 @@ import 'dm_cache.dart';
 import 'android_video_surface.dart';
 import 'douyin_emoji.dart';
 import 'glass.dart';
+import 'search_discovery.dart';
 import 'session.dart';
 import 'settings.dart';
 import 'video_cache_service.dart';
@@ -1480,6 +1481,16 @@ class _FeedPageState extends State<FeedPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (_items.isNotEmpty && _current >= 0 && _current < _items.length) {
+      final current = _items[_current];
+      if (current.isDouyin) {
+        CurrentDouyinVideo.update(title: current.title, tags: current.tags);
+      } else {
+        CurrentDouyinVideo.clear();
+      }
+    } else {
+      CurrentDouyinVideo.clear();
+    }
     return PopScope(
       canPop: !_commentsOpen && !_cleanMode && !_feedFullscreen,
       onPopInvokedWithResult: (didPop, _) {

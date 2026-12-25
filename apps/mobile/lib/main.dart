@@ -26,6 +26,7 @@ import 'qr_authorize.dart';
 import 'reading.dart';
 import 'live.dart';
 import 'session.dart';
+import 'search_discovery.dart';
 import 'settings.dart';
 import 'unified_search.dart';
 import 'video_cache_service.dart';
@@ -1062,6 +1063,7 @@ class _SearchPageState extends State<SearchPage> {
   int _requestId = 0;
   bool _started = false;
   String _keyword = '';
+  SearchDiscovery? _discovery;
   final Map<String, SearchSectionState> _sections = {
     'bilibili': SearchSectionState(),
     'douyin': SearchSectionState(),
@@ -1069,10 +1071,42 @@ class _SearchPageState extends State<SearchPage> {
   };
 
   @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_handleQueryChanged);
+    unawaited(_loadDiscovery());
+  }
+
+  @override
   void dispose() {
     _requestId++;
+    _controller.removeListener(_handleQueryChanged);
     _controller.dispose();
     super.dispose();
+  }
+
+  void _handleQueryChanged() {
+    final empty = _controller.text.trim().isEmpty;
+    if (empty && _started) {
+      setState(() {
+        _started = false;
+        _keyword = '';
+        _requestId++;
+      });
+    } else if (mounted) {
+      setState(() {});
+    }
+  }
+
+  Future<void> _loadDiscovery() async {
+    final data = await SearchDiscoveryService.load();
+    if (mounted) setState(() => _discovery = data);
+  }
+
+  void _searchTerm(String term) {
+    _controller.text = term;
+    _controller.selection = TextSelection.collapsed(offset: term.length);
+    unawaited(_search());
   }
 
   Future<void> _search() async {
@@ -1570,6 +1604,8 @@ class _SearchPageState extends State<SearchPage> {
               ),
             ),
           ),
+        if (!_started && _controller.text.trim().isEmpty)
+          _buildDiscovery(theme),
         if (!_started)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
@@ -1675,6 +1711,110 @@ class _SearchPageState extends State<SearchPage> {
             ),
           ),
       ],
+    );
+  }
+
+  Widget _buildDiscovery(ThemeData theme) {
+    final related = CurrentDouyinVideo.relatedTerms;
+    final discovery = _discovery;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (related.isNotEmpty) ...[
+            Text(
+              '大家都在搜',
+              style: theme.textTheme.labelLarge?.copyWith(
+                fontWeight: FontWeight.w700,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            Wrap(
+              spacing: AppSpacing.sm,
+              runSpacing: AppSpacing.xs,
+              children: [
+                for (final term in related)
+                  ActionChip(
+                    label: Text(term),
+                    onPressed: () => _searchTerm(term),
+                  ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.sm),
+          ],
+          if (discovery == null)
+            const LinearProgressIndicator(minHeight: 2)
+          else
+            for (final section in discovery.sections)
+              _buildHotSection(theme, section),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHotSection(ThemeData theme, SearchHotSection section) {
+    final words = section.keywords;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  section.label,
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              if (section.error != null)
+                Text(
+                  section.error!,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: AppColors.textTertiary,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          if (words.isNotEmpty)
+            Wrap(
+              spacing: AppSpacing.sm,
+              runSpacing: AppSpacing.xs,
+              children: [
+                for (var i = 0; i < words.length; i++)
+                  ActionChip(
+                    avatar: i < 3
+                        ? Text(
+                            '${i + 1}',
+                            style: TextStyle(
+                              color: i == 0
+                                  ? AppColors.like
+                                  : AppColors.textSecondary,
+                              fontSize: AppTextSize.caption,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          )
+                        : null,
+                    label: Text(words[i]),
+                    onPressed: () => _searchTerm(words[i]),
+                  ),
+              ],
+            )
+          else if (section.error == null)
+            Text(
+              '暂无热搜',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: AppColors.textTertiary,
+              ),
+            ),
+        ],
+      ),
     );
   }
 
