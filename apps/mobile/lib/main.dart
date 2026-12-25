@@ -8,6 +8,9 @@ import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
+import 'design_tokens.dart';
+
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:video_player/video_player.dart';
 
@@ -143,8 +146,8 @@ class _HomeShellState extends State<HomeShell> {
   }
 }
 
-const double _navHeight = 58;
-const double _navBottomMargin = 8;
+const double _navHeight = AppLayout.navHeight;
+const double _navBottomMargin = AppLayout.navBottomMargin;
 
 class _NavItem {
   const _NavItem({

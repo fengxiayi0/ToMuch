@@ -1,20 +1,21 @@
-import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-const Color kGlassBgTop = Color(0xFF11172C);
-const Color kGlassBgMid = Color(0xFF080C16);
-const Color kGlassBgBottom = Color(0xFF04060B);
-const Color kGlassAccentBlue = Color(0xFF5B7CFF);
-const Color kGlassAccentViolet = Color(0xFF9B5CFF);
-const Color kGlassAccentCyan = Color(0xFF2DC7FF);
+import 'design_tokens.dart';
+
+const Color kGlassBgTop = AppColors.glassTop;
+const Color kGlassBgMid = AppColors.glassMid;
+const Color kGlassBgBottom = AppColors.glassBottom;
+const Color kGlassAccentBlue = AppColors.accentBlue;
+const Color kGlassAccentViolet = AppColors.accentViolet;
+const Color kGlassAccentCyan = AppColors.accentCyan;
 
 /// Backdrop blur re-reads and blurs the moving video underneath every frame.
-/// On Flutter OHOS this is a large extra GPU/raster cost, so keep the glass
-/// gradient/shadow but skip the backdrop pass on phones.
-final bool kUseGlassBlur = Platform.operatingSystem != 'ohos';
+/// Keep the glass gradient/shadow, but skip the backdrop pass on both mobile
+/// platforms; the native Android/HAP video surfaces make it especially costly.
+const bool kUseGlassBlur = GlassPolicy.blurEnabled;
 
 const SystemUiOverlayStyle kAppOverlayStyle = SystemUiOverlayStyle(
   statusBarColor: Colors.transparent,
@@ -26,33 +27,33 @@ const SystemUiOverlayStyle kAppOverlayStyle = SystemUiOverlayStyle(
 );
 
 ThemeData buildArchipelagoTheme() {
-  const primary = Color(0xFF6C7CFF);
+  const primary = AppColors.primary;
   final scheme =
       ColorScheme.fromSeed(
         seedColor: primary,
         brightness: Brightness.dark,
       ).copyWith(
-        surface: const Color(0xFF0C101A),
-        surfaceContainerLowest: const Color(0xFF070A12),
-        surfaceContainerLow: const Color(0xFF0D111C),
-        surfaceContainer: const Color(0xFF111624),
-        surfaceContainerHigh: const Color(0xFF171C2C),
-        surfaceContainerHighest: const Color(0xFF1D2336),
-        onSurface: const Color(0xFFF3F6FF),
-        onSurfaceVariant: const Color(0xFFA8B0C6),
-        outline: const Color(0xFF727A93),
-        outlineVariant: const Color(0xFF2B3246),
+        surface: AppColors.surface,
+        surfaceContainerLowest: AppColors.background,
+        surfaceContainerLow: AppColors.surfaceLow,
+        surfaceContainer: AppColors.surfaceContainer,
+        surfaceContainerHigh: AppColors.surfaceHigh,
+        surfaceContainerHighest: AppColors.surfaceHighest,
+        onSurface: AppColors.textPrimary,
+        onSurfaceVariant: AppColors.textSecondary,
+        outline: AppColors.outline,
+        outlineVariant: AppColors.outlineVariant,
         primary: primary,
-        onPrimary: Colors.white,
-        primaryContainer: const Color(0xFF2C3B7A),
-        onPrimaryContainer: const Color(0xFFE0E7FF),
-        secondary: const Color(0xFFB4C4FF),
-        secondaryContainer: const Color(0xFF2A3357),
-        onSecondaryContainer: const Color(0xFFE4EAFF),
-        tertiary: const Color(0xFF7ED8FF),
-        error: const Color(0xFFFF7586),
-        errorContainer: const Color(0xFF4A151F),
-        onErrorContainer: const Color(0xFFFFD7DB),
+        onPrimary: AppColors.onPrimary,
+        primaryContainer: AppColors.primaryContainer,
+        onPrimaryContainer: AppColors.onPrimaryContainer,
+        secondary: AppColors.secondary,
+        secondaryContainer: AppColors.secondaryContainer,
+        onSecondaryContainer: AppColors.onSecondaryContainer,
+        tertiary: AppColors.tertiary,
+        error: AppColors.error,
+        errorContainer: AppColors.errorContainer,
+        onErrorContainer: AppColors.onErrorContainer,
         surfaceTint: Colors.transparent,
       );
 
@@ -60,8 +61,8 @@ ThemeData buildArchipelagoTheme() {
     useMaterial3: true,
     brightness: Brightness.dark,
     colorScheme: scheme,
-    scaffoldBackgroundColor: const Color(0xFF070A12),
-    canvasColor: const Color(0xFF070A12),
+    scaffoldBackgroundColor: AppColors.background,
+    canvasColor: AppColors.background,
     primaryColor: primary,
     splashColor: Colors.white.withValues(alpha: 0.07),
     highlightColor: Colors.white.withValues(alpha: 0.04),
@@ -90,8 +91,8 @@ ThemeData buildArchipelagoTheme() {
       color: Color(0xCC1A1F2E),
       elevation: 0,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.all(Radius.circular(22)),
-        side: BorderSide(color: Color(0x22FFFFFF), width: 0.8),
+        borderRadius: BorderRadius.all(Radius.circular(AppRadius.xxl)),
+        side: BorderSide(color: AppColors.borderStrong, width: 0.8),
       ),
     ),
     inputDecorationTheme: InputDecorationTheme(
@@ -395,7 +396,7 @@ class GlassPanel extends StatelessWidget {
     required this.child,
     this.margin = EdgeInsets.zero,
     this.padding = EdgeInsets.zero,
-    this.borderRadius = const BorderRadius.all(Radius.circular(22)),
+    this.borderRadius = const BorderRadius.all(Radius.circular(AppRadius.xxl)),
     this.blur = 24,
     this.onTap,
   });
@@ -442,7 +443,10 @@ class GlassPanel extends StatelessWidget {
                   gradient: const LinearGradient(
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
-                    colors: [Color(0xCC20273B), Color(0xB3131724)],
+                    colors: [
+                      AppColors.glassPanelStart,
+                      AppColors.glassPanelEnd,
+                    ],
                   ),
                   border: Border.all(
                     color: Colors.white.withValues(alpha: 0.13),
