@@ -662,15 +662,15 @@ class _FeedChannelBar extends StatelessWidget {
             onTap: onMenu!,
             label: '菜单',
           ),
-          const SizedBox(width: AppSpacing.sm),
+          const SizedBox(width: AppSpacing.xs),
         ],
         const _FeedChannelChip(label: '推荐', selected: true),
         if (onOpenFollowing != null) ...[
-          const SizedBox(width: AppSpacing.xs),
+          const SizedBox(width: AppSpacing.xxs),
           _FeedChannelChip(label: '关注', onTap: onOpenFollowing),
         ],
         if (onOpenReading != null) ...[
-          const SizedBox(width: AppSpacing.xs),
+          const SizedBox(width: AppSpacing.xxs),
           _FeedChannelChip(label: '阅读', onTap: onOpenReading),
         ],
       ],
@@ -3409,7 +3409,7 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
                     _SearchButton(onTap: () => unawaited(_openSearch())),
                   if (widget.onSearch != null &&
                       widget.onFeedFullscreenToggle != null)
-                    const SizedBox(width: 8),
+                    const SizedBox(width: AppSpacing.xs),
                   if (widget.onFeedFullscreenToggle != null)
                     _SearchButton(
                       onTap: widget.onFeedFullscreenToggle!,
