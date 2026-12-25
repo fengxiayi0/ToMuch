@@ -149,7 +149,6 @@ class _HomeShellState extends State<HomeShell> {
         onImmersiveChanged: (hidden) => _navHidden.value = hidden,
         onSearch: _openSearch,
         onMenu: () => unawaited(_openQuickPanel()),
-        onOpenFollowing: () => _selectTab(1),
         onOpenReading: () => unawaited(_openReading()),
         onOpenLogin: _openLoginFromComments,
       ),

@@ -741,7 +741,6 @@ class FeedPage extends StatefulWidget {
     this.onImmersiveChanged,
     this.onSearch,
     this.onMenu,
-    this.onOpenFollowing,
     this.onOpenReading,
     this.onOpenLogin,
     this.refreshToken = 0,
@@ -752,7 +751,6 @@ class FeedPage extends StatefulWidget {
   final ValueChanged<bool>? onImmersiveChanged;
   final Future<void> Function()? onSearch;
   final VoidCallback? onMenu;
-  final VoidCallback? onOpenFollowing;
   final VoidCallback? onOpenReading;
   final VoidCallback? onOpenLogin;
 
@@ -1603,9 +1601,7 @@ class _FeedPageState extends State<FeedPage> {
                     ),
             ),
 
-            if ((widget.onMenu != null ||
-                    widget.onOpenFollowing != null ||
-                    widget.onOpenReading != null) &&
+            if ((widget.onMenu != null || widget.onOpenReading != null) &&
                 !_commentsOpen &&
                 !_cleanMode &&
                 !_feedFullscreen &&
@@ -1616,7 +1612,7 @@ class _FeedPageState extends State<FeedPage> {
                 child: SafeArea(
                   child: _FeedChannelBar(
                     onMenu: widget.onMenu,
-                    onOpenFollowing: widget.onOpenFollowing,
+                    onOpenFollowing: _openFollowingChannel,
                     onOpenReading: widget.onOpenReading,
                   ),
                 ),
@@ -1664,6 +1660,25 @@ class _FeedPageState extends State<FeedPage> {
               ),
           ],
         ),
+      ),
+    );
+  }
+
+  Future<void> _openFollowingChannel() async {
+    final followed = _items.where((entry) => entry.authorFollowed).toList();
+    if (followed.isEmpty) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('当前推荐流中暂无已关注作者，关注作者后可在这里查看'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ReelPagerPage(items: followed, initialIndex: 0),
       ),
     );
   }
