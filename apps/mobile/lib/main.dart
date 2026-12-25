@@ -1536,9 +1536,16 @@ class _SearchPageState extends State<SearchPage> {
                   autofocus: true,
                   textInputAction: TextInputAction.search,
                   onSubmitted: (_) => _search(),
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     hintText: '搜索人物、视频或直播',
-                    prefixIcon: Icon(Icons.search),
+                    prefixIcon: const Icon(Icons.search),
+                    suffixIcon: _controller.text.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: '清空搜索',
+                            onPressed: _controller.clear,
+                            icon: const Icon(Icons.close),
+                          ),
                   ),
                 ),
               ),
