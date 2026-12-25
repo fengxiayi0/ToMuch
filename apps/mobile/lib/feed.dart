@@ -3428,27 +3428,7 @@ class _SearchButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Semantics(
-      button: true,
-      label: label,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: Container(
-          width: 44,
-          height: 44,
-          decoration: BoxDecoration(
-            color: AppColors.black.withValues(alpha: 0.5),
-            shape: BoxShape.circle,
-            border: Border.all(
-              color: AppColors.white.withValues(alpha: 0.16),
-              width: 0.8,
-            ),
-          ),
-          child: Icon(icon, color: AppColors.white, size: 22),
-        ),
-      ),
-    );
+    return AppGlassIconButton(icon: icon, onTap: onTap, label: label);
   }
 }
 

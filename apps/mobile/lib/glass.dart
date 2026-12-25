@@ -500,6 +500,68 @@ class GlassPanel extends StatelessWidget {
   }
 }
 
+/// Shared 44x44 glass icon button for video/overlay controls. It never uses
+/// BackdropFilter; the glass look is gradient + border + shadow.
+class AppGlassIconButton extends StatelessWidget {
+  const AppGlassIconButton({
+    super.key,
+    required this.icon,
+    required this.onTap,
+    this.label,
+    this.size = AppLayout.touchTarget,
+    this.iconSize = AppIconSize.lg,
+    this.selected = false,
+  });
+
+  final IconData icon;
+  final VoidCallback onTap;
+  final String? label;
+  final double size;
+  final double iconSize;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final button = GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: selected
+                ? [
+                    AppColors.primary.withValues(alpha: 0.58),
+                    AppColors.accentViolet.withValues(alpha: 0.38),
+                  ]
+                : const [AppColors.navGlassTop, AppColors.navGlassBottom],
+          ),
+          border: Border.all(
+            color: selected
+                ? AppColors.primarySoft.withValues(alpha: 0.74)
+                : AppColors.white.withValues(alpha: 0.16),
+            width: 0.8,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: AppColors.black.withValues(alpha: 0.24),
+              blurRadius: 12,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Icon(icon, color: AppColors.white, size: iconSize),
+      ),
+    );
+    if (label == null) return button;
+    return Semantics(button: true, label: label, child: button);
+  }
+}
+
 class PlatformBadge extends StatelessWidget {
   const PlatformBadge({
     super.key,
