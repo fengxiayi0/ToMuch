@@ -1758,6 +1758,7 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
   bool _autoplayHandled = false;
   Offset? _primaryDownPosition;
   bool _commentsOpen = false;
+  bool _titleExpanded = false;
   bool _startedLocked = false;
   bool _cleanGestureHandled = false;
   final Map<int, Offset> _pointers = {};
@@ -3524,19 +3525,46 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: AppColors.white,
-                    fontSize: AppTextSize.subtitle,
-                    fontWeight: FontWeight.w700,
-                    height: 1.3,
-                    shadows: [Shadow(blurRadius: 6, color: AppColors.black)],
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: title.length > 36
+                      ? () => setState(() => _titleExpanded = !_titleExpanded)
+                      : null,
+                  child: Text(
+                    title,
+                    maxLines: _titleExpanded ? 5 : 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: AppColors.white,
+                      fontSize: AppTextSize.subtitle,
+                      fontWeight: FontWeight.w700,
+                      height: 1.3,
+                      shadows: [Shadow(blurRadius: 6, color: AppColors.black)],
+                    ),
                   ),
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 2),
+                if (title.length > 36)
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () =>
+                        setState(() => _titleExpanded = !_titleExpanded),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 2),
+                      child: Text(
+                        _titleExpanded ? '收起' : '展开',
+                        style: const TextStyle(
+                          color: AppColors.white70,
+                          fontSize: AppTextSize.label,
+                          fontWeight: FontWeight.w600,
+                          shadows: [
+                            Shadow(blurRadius: 4, color: AppColors.black),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 4),
                 Row(
                   children: [
                     Flexible(
