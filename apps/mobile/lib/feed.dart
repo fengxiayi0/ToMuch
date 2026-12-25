@@ -14,6 +14,7 @@ import 'package:video_player/video_player.dart';
 
 import 'dm_cache.dart';
 import 'android_video_surface.dart';
+import 'bilibili_comment_emote.dart';
 import 'douyin_emoji.dart';
 import 'glass.dart';
 import 'search_discovery.dart';
@@ -452,7 +453,38 @@ Future<void> _showCommentEmojiPicker(
   BuildContext context,
   TextEditingController controller,
 ) async {
-  const emojis = [
+  final emoji = await showModalBottomSheet<String>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: AppColors.surface,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(
+        top: Radius.circular(AppRadius.sheetLarge),
+      ),
+    ),
+    builder: (_) => const _CommentEmojiSheet(),
+  );
+  if (emoji == null) return;
+  final selection = controller.selection;
+  final text = controller.text;
+  final start = selection.isValid ? selection.start : text.length;
+  final end = selection.isValid ? selection.end : text.length;
+  final next = text.replaceRange(start, end, emoji);
+  controller.value = TextEditingValue(
+    text: next,
+    selection: TextSelection.collapsed(offset: start + emoji.length),
+  );
+}
+
+class _CommentEmojiSheet extends StatefulWidget {
+  const _CommentEmojiSheet();
+
+  @override
+  State<_CommentEmojiSheet> createState() => _CommentEmojiSheetState();
+}
+
+class _CommentEmojiSheetState extends State<_CommentEmojiSheet> {
+  static const _emojis = [
     '😀',
     '😂',
     '😍',
@@ -466,64 +498,168 @@ Future<void> _showCommentEmojiPicker(
     '🎉',
     '🙏',
   ];
-  final emoji = await showModalBottomSheet<String>(
-    context: context,
-    backgroundColor: AppColors.surface,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(
-        top: Radius.circular(AppRadius.sheetLarge),
-      ),
-    ),
-    builder: (sheetContext) => SafeArea(
+
+  List<BilibiliCommentEmotePackage> _packages = const [];
+  bool _loading = false;
+  int _selected = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    if (BilibiliSession.isLoggedIn) {
+      unawaited(_loadBilibili());
+    }
+  }
+
+  Future<void> _loadBilibili() async {
+    setState(() => _loading = true);
+    final packages = await loadBilibiliCommentEmotes();
+    if (!mounted) return;
+    setState(() {
+      _packages = packages;
+      _loading = false;
+      _selected = 0;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final selectedPackage = _packages.isEmpty
+        ? null
+        : _packages[_selected.clamp(0, _packages.length - 1)];
+    return SafeArea(
       top: false,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              '插入表情',
-              style: TextStyle(
-                color: AppColors.textPrimary,
-                fontSize: AppTextSize.titleSmall,
-                fontWeight: FontWeight.w700,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.58,
+          ),
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              const Text(
+                '插入表情',
+                style: TextStyle(
+                  color: AppColors.textPrimary,
+                  fontSize: AppTextSize.titleSmall,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
-            ),
-            const SizedBox(height: AppSpacing.sm),
-            Wrap(
-              spacing: AppSpacing.xs,
-              runSpacing: AppSpacing.xs,
-              children: [
-                for (final item in emojis)
-                  InkWell(
-                    borderRadius: BorderRadius.circular(AppRadius.xs),
-                    onTap: () => Navigator.of(sheetContext).pop(item),
-                    child: SizedBox(
-                      width: 44,
-                      height: 44,
-                      child: Center(
-                        child: Text(item, style: const TextStyle(fontSize: 24)),
+              const SizedBox(height: AppSpacing.sm),
+              Wrap(
+                spacing: AppSpacing.xs,
+                runSpacing: AppSpacing.xs,
+                children: [
+                  for (final item in _emojis)
+                    InkWell(
+                      borderRadius: BorderRadius.circular(AppRadius.xs),
+                      onTap: () => Navigator.of(context).pop(item),
+                      child: SizedBox(
+                        width: 44,
+                        height: 44,
+                        child: Center(
+                          child: Text(
+                            item,
+                            style: const TextStyle(fontSize: 24),
+                          ),
+                        ),
                       ),
+                    ),
+                ],
+              ),
+              if (BilibiliSession.isLoggedIn) ...[
+                const SizedBox(height: AppSpacing.sm),
+                const Divider(height: 1, color: AppColors.white12),
+                const SizedBox(height: AppSpacing.sm),
+                Row(
+                  children: [
+                    const Text(
+                      'B站表情',
+                      style: TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: AppTextSize.bodySmall,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (_loading) ...[
+                      const SizedBox(width: AppSpacing.sm),
+                      const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    ],
+                  ],
+                ),
+                if (!_loading && _packages.isNotEmpty) ...[
+                  const SizedBox(height: AppSpacing.xs),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (var i = 0; i < _packages.length; i++)
+                          Padding(
+                            padding: const EdgeInsets.only(
+                              right: AppSpacing.xs,
+                            ),
+                            child: ChoiceChip(
+                              label: Text(_packages[i].name),
+                              selected: i == _selected,
+                              onSelected: (_) => setState(() => _selected = i),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.xs),
+                  if (selectedPackage != null)
+                    Wrap(
+                      spacing: AppSpacing.sm,
+                      runSpacing: AppSpacing.sm,
+                      children: [
+                        for (final emote in selectedPackage.emotes)
+                          InkWell(
+                            borderRadius: BorderRadius.circular(AppRadius.xs),
+                            onTap: () => Navigator.of(context).pop(emote.text),
+                            child: SizedBox(
+                              width: 40,
+                              height: 40,
+                              child: Center(
+                                child: Image.network(
+                                  emote.url,
+                                  width: 34,
+                                  height: 34,
+                                  headers: const {
+                                    'Referer': 'https://www.bilibili.com/',
+                                  },
+                                  errorBuilder: (_, _, _) => Text(
+                                    emote.text,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 10),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                ] else if (!_loading)
+                  const Padding(
+                    padding: EdgeInsets.only(top: AppSpacing.xs),
+                    child: Text(
+                      '暂无 B站表情，可能登录态或网络不可用',
+                      style: TextStyle(fontSize: AppTextSize.label),
                     ),
                   ),
               ],
-            ),
-          ],
+            ],
+          ),
         ),
       ),
-    ),
-  );
-  if (emoji == null) return;
-  final selection = controller.selection;
-  final text = controller.text;
-  final start = selection.isValid ? selection.start : text.length;
-  final end = selection.isValid ? selection.end : text.length;
-  final next = text.replaceRange(start, end, emoji);
-  controller.value = TextEditingValue(
-    text: next,
-    selection: TextSelection.collapsed(offset: start + emoji.length),
-  );
+    );
+  }
 }
 
 class _SheetHeader extends StatelessWidget {
