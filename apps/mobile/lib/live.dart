@@ -517,7 +517,12 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
       ),
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 18, 12, 6),
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.lg,
+            AppSpacing.lg,
+            AppSpacing.sm,
+            AppSpacing.sm,
+          ),
           child: Row(
             children: [
               Expanded(
@@ -527,13 +532,15 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
                     Text(
                       '直播',
                       style: theme.textTheme.headlineMedium?.copyWith(
+                        fontSize: AppTextSize.display,
                         fontWeight: FontWeight.w800,
                       ),
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: AppSpacing.xs),
                     Text(
                       'B站 · 抖音 · 斗鱼直播',
                       style: theme.textTheme.bodyMedium?.copyWith(
+                        fontSize: AppTextSize.body,
                         color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
@@ -556,33 +563,39 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
         ),
         _buildFollowsSection(theme),
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
-          child: Row(
-            children: [
-              Expanded(
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 4,
-                  children: [
-                    _filterChip('跟随设置', 'settings'),
-                    _filterChip('全部', 'all'),
-                    _filterChip('B站', 'bilibili'),
-                    _filterChip('抖音', 'douyin'),
-                    _filterChip('斗鱼', 'douyu'),
-                  ],
-                ),
-              ),
-            ],
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.lg,
+            AppSpacing.xxs,
+            AppSpacing.lg,
+            AppSpacing.sm,
+          ),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                _filterChip('跟随设置', 'settings'),
+                const SizedBox(width: AppSpacing.xs),
+                _filterChip('全部', 'all'),
+                const SizedBox(width: AppSpacing.xs),
+                _filterChip('B站', 'bilibili'),
+                const SizedBox(width: AppSpacing.xs),
+                _filterChip('抖音', 'douyin'),
+                const SizedBox(width: AppSpacing.xs),
+                _filterChip('斗鱼', 'douyu'),
+              ],
+            ),
           ),
         ),
         if (_loading) const LinearProgressIndicator(minHeight: 2),
         if (_error != null)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-            child: Text(
-              '直播加载失败：$_error',
-              style: TextStyle(color: theme.colorScheme.error),
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.lg,
+              AppSpacing.sm,
+              AppSpacing.lg,
+              AppSpacing.xs,
             ),
+            child: AppInlineNotice(message: '直播加载失败：$_error'),
           ),
         if (!_loading && filtered.isEmpty)
           Padding(
@@ -665,21 +678,11 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
               ),
             )
           else if (_followError != null && _followRooms.isEmpty)
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '我的关注加载失败：$_followError',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.error,
-                    ),
-                  ),
-                ),
-                TextButton(
-                  onPressed: _followLoading ? null : () => _loadFollows(),
-                  child: const Text('重试'),
-                ),
-              ],
+            AppInlineNotice(
+              message: '我的关注加载失败：$_followError',
+              compact: true,
+              actionLabel: '重试',
+              onAction: _followLoading ? null : () => _loadFollows(),
             )
           else if (_followLoading && !_followLoaded)
             const Padding(
@@ -714,22 +717,12 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
             ),
             if (_followError != null)
               Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        '部分平台刷新失败：$_followError',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: theme.colorScheme.error,
-                        ),
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: _followLoading ? null : () => _loadFollows(),
-                      child: const Text('重试'),
-                    ),
-                  ],
+                padding: const EdgeInsets.only(top: AppSpacing.xs),
+                child: AppInlineNotice(
+                  message: '部分平台刷新失败：$_followError',
+                  compact: true,
+                  actionLabel: '重试',
+                  onAction: _followLoading ? null : () => _loadFollows(),
                 ),
               ),
           ],
@@ -745,6 +738,18 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
     return ChoiceChip(
       label: Text(label),
       selected: selected,
+      showCheckmark: false,
+      labelStyle: TextStyle(
+        fontSize: AppTextSize.label,
+        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+      ),
+      labelPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.xxs),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.xs,
+        vertical: AppSpacing.xxs,
+      ),
+      visualDensity: VisualDensity.compact,
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
       onSelected: (selected) {
         if (!selected) return;
         _selectFilter(value);

@@ -512,11 +512,15 @@ class AppInlineNotice extends StatelessWidget {
     required this.message,
     this.icon = Icons.error_outline_rounded,
     this.compact = false,
+    this.actionLabel,
+    this.onAction,
   });
 
   final String message;
   final IconData icon;
   final bool compact;
+  final String? actionLabel;
+  final VoidCallback? onAction;
 
   @override
   Widget build(BuildContext context) {
@@ -555,6 +559,19 @@ class AppInlineNotice extends StatelessWidget {
                 ),
               ),
             ),
+            if (actionLabel != null)
+              TextButton(
+                onPressed: onAction,
+                style: TextButton.styleFrom(
+                  foregroundColor: AppColors.error,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.sm,
+                  ),
+                  minimumSize: const Size(0, AppLayout.touchTarget),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: Text(actionLabel!),
+              ),
           ],
         ),
       ),
