@@ -342,13 +342,19 @@ class PageHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        AppSpacing.lg,
+        AppSpacing.lg,
+        AppSpacing.sm,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             title,
             style: theme.textTheme.headlineMedium?.copyWith(
+              fontSize: AppTextSize.display,
               fontWeight: FontWeight.w800,
             ),
           ),
@@ -358,6 +364,7 @@ class PageHeader extends StatelessWidget {
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: theme.textTheme.bodyMedium?.copyWith(
+              fontSize: AppTextSize.body,
               color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
