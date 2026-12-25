@@ -542,7 +542,7 @@ class _ReadingPageState extends State<ReadingPage> {
                       AppSpacing.lg,
                       0,
                       AppSpacing.lg,
-                      AppSpacing.xxxl,
+                      AppSpacing.xxxl + 16,
                     ),
                     itemCount: _items.length,
                     separatorBuilder: (_, _) =>
@@ -553,12 +553,31 @@ class _ReadingPageState extends State<ReadingPage> {
                     },
                   ),
           ),
-          Padding(
-            padding: const EdgeInsets.only(bottom: AppSpacing.sm),
-            child: Text(
-              '热点数据来自知乎/微博公开接口与聚合服务；点击条目在应用内打开',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: AppColors.textTertiary,
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  AppColors.transparent,
+                  AppColors.background,
+                  AppColors.background,
+                ],
+                stops: const [0, 0.35, 1],
+              ),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.lg,
+                12,
+                AppSpacing.lg,
+                10,
+              ),
+              child: Text(
+                '热点数据来自知乎/微博公开接口与聚合服务；点击条目在应用内打开',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: AppColors.textTertiary,
+                ),
               ),
             ),
           ),

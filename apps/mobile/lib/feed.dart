@@ -3428,7 +3428,9 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
     final position = _doubleTapPosition;
     if (position != null) {
       final size = MediaQuery.sizeOf(context);
-      final topInset = MediaQuery.viewPaddingOf(context).top;
+      final topInset = MediaQueryData.fromView(View.of(context))
+          .viewPadding
+          .top;
       // Double-tap is a video-body gesture. Keep the top bar and the vertical
       // action rail (avatar, follow, like, comment, share) out of its area.
       if (position.dy < topInset + 76 || position.dx > size.width - 84) {
@@ -3620,9 +3622,20 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
         : Icons.fast_forward;
 
     final screenHeight = MediaQuery.sizeOf(context).height;
-    final commentsHeight = screenHeight < 600
+    final topInset = MediaQuery.viewPaddingOf(context).top;
+    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
+    final desiredCommentsHeight = screenHeight < 600
         ? screenHeight * 0.7
         : (screenHeight * 0.6).clamp(320.0, screenHeight * 0.7);
+    // When the composer keyboard is up, cap the sheet so its title and close
+    // button stay below the status bar instead of sliding under the clock.
+    final availableCommentsHeight =
+        (screenHeight - topInset - keyboardInset - 8)
+            .clamp(0.0, screenHeight)
+            .toDouble();
+    final commentsHeight = desiredCommentsHeight < availableCommentsHeight
+        ? desiredCommentsHeight
+        : availableCommentsHeight;
     final video = Listener(
       onPointerDown: _handlePointerDown,
       onPointerMove: _handlePointerMove,
@@ -3898,18 +3911,19 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
             bottom: 0,
             height: commentsHeight,
             child: Padding(
-              padding: EdgeInsets.only(
-                bottom: MediaQuery.viewInsetsOf(context).bottom,
-              ),
+              padding: EdgeInsets.only(bottom: keyboardInset),
               child: GlassPanel(
                 borderRadius: const BorderRadius.vertical(
                   top: Radius.circular(AppRadius.sheetLarge),
                 ),
                 blur: 30,
-                child: CommentsSheet(
-                  item: widget.entry,
-                  onClose: _closeComments,
-                  onOpenLogin: widget.onOpenLogin,
+                child: Padding(
+                  padding: EdgeInsets.only(top: topInset),
+                  child: CommentsSheet(
+                    item: widget.entry,
+                    onClose: _closeComments,
+                    onOpenLogin: widget.onOpenLogin,
+                  ),
                 ),
               ),
             ),
