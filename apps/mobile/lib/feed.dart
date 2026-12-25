@@ -3961,6 +3961,21 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
     final description = _hasMeaningfulCaption(entry.description, title)
         ? entry.description.trim()
         : '';
+    const titleStyle = TextStyle(
+      color: AppColors.white,
+      fontSize: AppTextSize.subtitle,
+      fontWeight: FontWeight.w700,
+      height: 1.3,
+      shadows: [Shadow(blurRadius: 6, color: AppColors.black)],
+    );
+    final titlePainter = TextPainter(
+      text: TextSpan(text: title, style: titleStyle),
+      maxLines: 2,
+      textDirection: TextDirection.ltr,
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout(maxWidth: viewport.width - 96);
+    final titleOverflow = titlePainter.didExceedMaxLines;
+    titlePainter.dispose();
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -4138,24 +4153,18 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
               children: [
                 GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTap: title.length > 36
+                  onTap: titleOverflow
                       ? () => setState(() => _titleExpanded = !_titleExpanded)
                       : null,
                   child: Text(
                     title,
                     maxLines: _titleExpanded ? 5 : 2,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: AppColors.white,
-                      fontSize: AppTextSize.subtitle,
-                      fontWeight: FontWeight.w700,
-                      height: 1.3,
-                      shadows: [Shadow(blurRadius: 6, color: AppColors.black)],
-                    ),
+                    style: titleStyle,
                   ),
                 ),
                 const SizedBox(height: 2),
-                if (title.length > 36)
+                if (titleOverflow)
                   GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: () =>

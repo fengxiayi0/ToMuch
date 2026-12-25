@@ -1550,7 +1550,7 @@ class _SearchPageState extends State<SearchPage> {
               Expanded(
                 child: TextField(
                   controller: _controller,
-                  autofocus: true,
+                  autofocus: false,
                   textInputAction: TextInputAction.search,
                   onSubmitted: (_) => _search(),
                   decoration: InputDecoration(
