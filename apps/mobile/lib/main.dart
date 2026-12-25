@@ -135,6 +135,11 @@ class _HomeShellState extends State<HomeShell> {
         .push(MaterialPageRoute<void>(builder: (_) => const ReadingPage()));
   }
 
+  void _openLoginFromComments() {
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    _selectTab(4);
+  }
+
   @override
   Widget build(BuildContext context) {
     final pages = <Widget>[
@@ -146,6 +151,7 @@ class _HomeShellState extends State<HomeShell> {
         onMenu: () => unawaited(_openQuickPanel()),
         onOpenFollowing: () => _selectTab(1),
         onOpenReading: () => unawaited(_openReading()),
+        onOpenLogin: _openLoginFromComments,
       ),
       SafeArea(bottom: false, child: LivePage(active: _index == 1)),
       SafeArea(

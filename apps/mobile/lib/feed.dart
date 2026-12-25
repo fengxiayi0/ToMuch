@@ -205,6 +205,7 @@ Widget _glassCommentComposer({
   required bool sending,
   required VoidCallback onSend,
   FocusNode? focusNode,
+  VoidCallback? onLogin,
 }) {
   final theme = Theme.of(context);
   // FeedPage lives inside HomeShell's Scaffold; when the app tab bar is hidden
@@ -220,8 +221,21 @@ Widget _glassCommentComposer({
       mainAxisSize: MainAxisSize.min,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
-          child: AppInlineNotice(message: hint, compact: true),
+          padding: const EdgeInsets.fromLTRB(12, 6, 8, 0),
+          child: Row(
+            children: [
+              Expanded(child: AppInlineNotice(message: hint, compact: true)),
+              if (onLogin != null)
+                TextButton(
+                  onPressed: onLogin,
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(0, 44),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                  ),
+                  child: const Text('去登录'),
+                ),
+            ],
+          ),
         ),
         SafeArea(
           top: false,
@@ -729,6 +743,7 @@ class FeedPage extends StatefulWidget {
     this.onMenu,
     this.onOpenFollowing,
     this.onOpenReading,
+    this.onOpenLogin,
     this.refreshToken = 0,
   });
 
@@ -739,6 +754,7 @@ class FeedPage extends StatefulWidget {
   final VoidCallback? onMenu;
   final VoidCallback? onOpenFollowing;
   final VoidCallback? onOpenReading;
+  final VoidCallback? onOpenLogin;
 
   @override
   State<FeedPage> createState() => _FeedPageState();
@@ -1469,6 +1485,7 @@ class _FeedPageState extends State<FeedPage> {
         speedController: _speedController,
         onImmersiveChanged: _handleImmersiveChanged,
         onSearch: widget.onSearch,
+        onOpenLogin: widget.onOpenLogin,
         onCommentsOpenChanged: _handleCommentsOpenChanged,
         cleanMode: _cleanMode,
         feedFullscreen: _feedFullscreen,
@@ -1561,6 +1578,7 @@ class _FeedPageState extends State<FeedPage> {
                               speedController: _speedController,
                               onImmersiveChanged: _handleImmersiveChanged,
                               onSearch: widget.onSearch,
+                              onOpenLogin: widget.onOpenLogin,
                               onCommentsOpenChanged: _handleCommentsOpenChanged,
                               cleanMode: _cleanMode,
                               feedFullscreen: _feedFullscreen,
@@ -1682,6 +1700,7 @@ class ReelView extends StatefulWidget {
     this.preload = false,
     this.onImmersiveChanged,
     this.onSearch,
+    this.onOpenLogin,
     this.onCommentsOpenChanged,
     this.cleanMode = false,
     this.feedFullscreen = false,
@@ -1702,6 +1721,7 @@ class ReelView extends StatefulWidget {
   final PlaybackSpeedController speedController;
   final ValueChanged<bool>? onImmersiveChanged;
   final Future<void> Function()? onSearch;
+  final VoidCallback? onOpenLogin;
   final ValueChanged<bool>? onCommentsOpenChanged;
   final bool cleanMode;
   final bool feedFullscreen;
@@ -3313,6 +3333,7 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
                 child: CommentsSheet(
                   item: widget.entry,
                   onClose: _closeComments,
+                  onOpenLogin: widget.onOpenLogin,
                 ),
               ),
             ),
@@ -4972,10 +4993,16 @@ class _CommentRepliesState {
 }
 
 class CommentsSheet extends StatefulWidget {
-  const CommentsSheet({super.key, required this.item, this.onClose});
+  const CommentsSheet({
+    super.key,
+    required this.item,
+    this.onClose,
+    this.onOpenLogin,
+  });
 
   final ReelEntry item;
   final VoidCallback? onClose;
+  final VoidCallback? onOpenLogin;
 
   @override
   State<CommentsSheet> createState() => _CommentsSheetState();
@@ -5606,6 +5633,12 @@ class _CommentsSheetState extends State<CommentsSheet> {
           sending: _sending,
           onSend: _send,
           focusNode: _composerFocus,
+          onLogin: widget.onOpenLogin == null
+              ? null
+              : () {
+                  widget.onClose?.call();
+                  widget.onOpenLogin?.call();
+                },
         ),
       ],
     );
