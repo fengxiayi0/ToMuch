@@ -703,14 +703,18 @@ class _FeedChannelChip extends StatelessWidget {
         ),
       ),
     );
-    if (onTap == null) return chip;
+    final target = ConstrainedBox(
+      constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+      child: Center(child: chip),
+    );
+    if (onTap == null) return target;
     return Semantics(
       button: true,
       label: label,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
-        child: chip,
+        child: target,
       ),
     );
   }
@@ -3362,8 +3366,13 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
     // long-press/immersive mode cannot move it. Net position is the old rail
     // raised by one tenth of the viewport (the previous 1/5 raise was too high).
     final viewport = MediaQuery.sizeOf(context);
+    final isLandscape = viewport.width > viewport.height;
     final useTopAnchor =
-        viewport.height >= 600 && viewport.height >= viewport.width;
+        isLandscape ||
+        (viewport.height >= 600 && viewport.height >= viewport.width);
+    final railTop = isLandscape
+        ? (viewport.height * 0.18).clamp(64.0, 96.0)
+        : viewport.height * 0.33;
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -3423,15 +3432,15 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
           ),
         Positioned(
           right: 10,
-          top: useTopAnchor ? viewport.height * 0.33 : null,
+          top: useTopAnchor ? railTop : null,
           bottom: useTopAnchor ? null : 90 + viewport.height / 10,
           child: SafeArea(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 SizedBox(
-                  width: 64,
-                  height: 64,
+                  width: isLandscape ? 52 : 64,
+                  height: isLandscape ? 52 : 64,
                   child: Stack(
                     clipBehavior: Clip.none,
                     alignment: Alignment.topCenter,
@@ -3442,7 +3451,7 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
                         child: _Avatar(
                           url: entry.authorAvatar,
                           platform: entry.platform,
-                          size: 44,
+                          size: isLandscape ? 36 : 44,
                         ),
                       ),
                       Positioned(
@@ -3460,7 +3469,7 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
                     ],
                   ),
                 ),
-                const SizedBox(height: 12),
+                SizedBox(height: isLandscape ? 4 : 12),
                 _ReelAction(
                   icon: entry.liked ? Icons.favorite : Icons.favorite_border,
                   iconColor: entry.liked
@@ -3469,13 +3478,13 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
                   count: _formatCount(entry.likeCount),
                   onTap: _toggleLike,
                 ),
-                const SizedBox(height: 10),
+                SizedBox(height: isLandscape ? 2 : 10),
                 _ReelAction(
                   icon: Icons.chat_bubble_outline,
                   count: _formatCount(entry.commentCount),
                   onTap: _openComments,
                 ),
-                const SizedBox(height: 10),
+                SizedBox(height: isLandscape ? 2 : 10),
                 _ReelAction(
                   icon: Icons.share_outlined,
                   count: '分享',
