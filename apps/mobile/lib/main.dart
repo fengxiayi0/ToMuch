@@ -5330,7 +5330,11 @@ class _DouyinLoginCardState extends State<DouyinLoginCard> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      loggedIn ? '已登录' : '扫码 / 网页登录',
+                      loggedIn
+                          ? (DouyinSession.hasTicketGuard
+                                ? '已登录'
+                                : '已登录 · 写操作证书缺失，请重新登录')
+                          : '扫码 / 网页登录',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ],
