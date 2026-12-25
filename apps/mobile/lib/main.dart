@@ -195,9 +195,24 @@ class _GlassBottomBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final activeColor = dark ? AppColors.white : AppColors.navLightActive;
     final idleColor = dark ? AppColors.white60 : AppColors.black54;
-    final highlight = dark
-        ? AppColors.white.withValues(alpha: 0.14)
-        : AppColors.black.withValues(alpha: 0.06);
+    final selectedFill = dark
+        ? LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              AppColors.primary.withValues(alpha: 0.34),
+              AppColors.accentViolet.withValues(alpha: 0.16),
+            ],
+          )
+        : LinearGradient(
+            colors: [
+              AppColors.primary.withValues(alpha: 0.18),
+              AppColors.accentViolet.withValues(alpha: 0.08),
+            ],
+          );
+    final selectedBorder = dark
+        ? AppColors.primary.withValues(alpha: 0.38)
+        : AppColors.primary.withValues(alpha: 0.30);
     final glassColors = dark
         ? const [AppColors.navGlassTop, AppColors.navGlassBottom]
         : [AppColors.navGlassLightTop, AppColors.navGlassLightBottom];
@@ -253,16 +268,22 @@ class _GlassBottomBar extends StatelessWidget {
                               behavior: HitTestBehavior.opaque,
                               onTap: () => onSelected(i),
                               child: AnimatedContainer(
-                                duration: const Duration(milliseconds: 170),
-                                curve: Curves.easeOut,
+                                duration: AppMotion.normal,
+                                curve: AppMotion.curveStandard,
                                 margin: const EdgeInsets.symmetric(
                                   horizontal: 4,
                                   vertical: 6,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: i == selectedIndex
-                                      ? highlight
-                                      : AppColors.transparent,
+                                  gradient: i == selectedIndex
+                                      ? selectedFill
+                                      : null,
+                                  border: Border.all(
+                                    color: i == selectedIndex
+                                        ? selectedBorder
+                                        : AppColors.transparent,
+                                    width: 0.8,
+                                  ),
                                   borderRadius: BorderRadius.circular(
                                     AppRadius.chip,
                                   ),
