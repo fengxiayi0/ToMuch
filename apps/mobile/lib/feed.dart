@@ -773,6 +773,7 @@ class ReelEntry {
     this.tags = const [],
     this.category = '',
     this.contentType = 'video',
+    this.description = '',
     this.orientation = '',
     this.durationMs = 0,
     this.selectedQualityQn = 0,
@@ -798,6 +799,7 @@ class ReelEntry {
   List<String> tags;
   String category;
   String contentType;
+  String description;
   String orientation;
   int durationMs;
   int selectedQualityQn;
@@ -837,6 +839,7 @@ class ReelEntry {
     'tags': tags,
     'category': category,
     'content_type': contentType,
+    'description': description,
     'orientation': orientation,
     'duration_ms': durationMs,
     'selected_quality_qn': selectedQualityQn,
@@ -865,6 +868,7 @@ class ReelEntry {
       tags: _hashtagsFromText(_text(item['title'])),
       category: '',
       contentType: 'video',
+      description: _text(item['desc']),
       durationMs: _asInt(item['duration']) * 1000,
     );
   }
@@ -892,6 +896,9 @@ class ReelEntry {
       contentType: _text(item['content_type']).isEmpty
           ? 'video'
           : _text(item['content_type']),
+      description: _text(item['description']).isNotEmpty
+          ? _text(item['description'])
+          : _text(item['desc']),
       orientation: _orientationFromSize(
         _asInt(item['width']),
         _asInt(item['height']),
@@ -927,6 +934,9 @@ class ReelEntry {
       contentType: _text(item['content_type']).isEmpty
           ? 'video'
           : _text(item['content_type']),
+      description: _text(item['description']).isNotEmpty
+          ? _text(item['description'])
+          : _text(item['desc']),
       orientation: _orientationFromSize(
         _asInt(item['width']),
         _asInt(item['height']),
@@ -2092,6 +2102,7 @@ class _FeedPageState extends State<FeedPage> {
             tags: _hashtagsFromText(title),
             category: '',
             contentType: 'video',
+            description: _text(archive['desc']),
             durationMs:
                 _durationFromText(_text(archive['duration_text'])) * 1000,
           ),
@@ -4097,6 +4108,21 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
                     style: const TextStyle(
                       color: AppColors.white70,
                       fontSize: AppTextSize.label,
+                      shadows: [Shadow(blurRadius: 4, color: AppColors.black)],
+                    ),
+                  ),
+                ],
+                if (entry.description.trim().isNotEmpty &&
+                    entry.description.trim() != title.trim()) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    entry.description.trim(),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: AppColors.white70,
+                      fontSize: AppTextSize.label,
+                      height: 1.35,
                       shadows: [Shadow(blurRadius: 4, color: AppColors.black)],
                     ),
                   ),
