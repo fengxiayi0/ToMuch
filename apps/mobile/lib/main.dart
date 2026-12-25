@@ -5089,14 +5089,209 @@ class MePage extends StatelessWidget {
             _navBottomMargin +
             16,
       ),
-      children: const [
-        PageHeader(title: '我的', subtitle: '账号与登录'),
-        BilibiliLoginCard(),
-        DouyinLoginCard(),
-        DouyuLoginCard(),
-        _QrAuthorizeEntryCard(),
-        _SettingsEntryCard(),
+      children: [
+        const PageHeader(title: '我的', subtitle: '账号与登录'),
+        const _AccountSummaryCard(),
+        const BilibiliLoginCard(),
+        const DouyinLoginCard(),
+        const DouyuLoginCard(),
+        const _QrAuthorizeEntryCard(),
+        const _SettingsEntryCard(),
       ],
+    );
+  }
+}
+
+class _AccountSummaryCard extends StatefulWidget {
+  const _AccountSummaryCard();
+
+  @override
+  State<_AccountSummaryCard> createState() => _AccountSummaryCardState();
+}
+
+class _AccountSummaryCardState extends State<_AccountSummaryCard> {
+  Future<void> _openLogin(String platform) async {
+    if (platform == 'bilibili') {
+      await Navigator.of(context).push<bool>(
+        MaterialPageRoute<bool>(builder: (_) => const BilibiliLoginPage()),
+      );
+    } else if (platform == 'douyin') {
+      await Navigator.of(context).push<bool>(
+        MaterialPageRoute<bool>(builder: (_) => const DouyinLoginPage()),
+      );
+    } else {
+      await Navigator.of(context).push<bool>(
+        MaterialPageRoute<bool>(builder: (_) => const DouyuLoginPage()),
+      );
+    }
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final entries = <_AccountSummaryEntry>[
+      _AccountSummaryEntry(
+        platform: 'bilibili',
+        label: 'B站',
+        loggedIn: BilibiliSession.isLoggedIn,
+        writable: BilibiliSession.canWrite,
+      ),
+      _AccountSummaryEntry(
+        platform: 'douyin',
+        label: '抖音',
+        loggedIn: DouyinSession.isLoggedIn,
+        writable: DouyinSession.hasTicketGuard,
+      ),
+      _AccountSummaryEntry(
+        platform: 'douyu',
+        label: '斗鱼',
+        loggedIn: DouyuSession.isLoggedIn,
+        writable: DouyuSession.isLoggedIn,
+      ),
+    ];
+    final connected = entries.where((entry) => entry.loggedIn).length;
+    final abnormal = entries
+        .where((entry) => entry.loggedIn && !entry.writable)
+        .toList();
+    return GlassPanel(
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      padding: const EdgeInsets.fromLTRB(16, 14, 12, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.account_circle_outlined,
+                color: AppColors.primarySoft,
+                size: AppIconSize.xl,
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              const Expanded(
+                child: Text(
+                  '账号中心',
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: AppTextSize.titleSmall,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              Text(
+                '已连接 $connected / 3',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: AppColors.textSecondary,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          for (final entry in entries)
+            _AccountSummaryRow(
+              entry: entry,
+              onLogin: () => _openLogin(entry.platform),
+            ),
+          if (abnormal.isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.xs),
+            AppInlineNotice(
+              message:
+                  '${abnormal.map((entry) => entry.label).join('、')} 写操作凭据缺失，请重新登录',
+              compact: true,
+            ),
+          ],
+          const SizedBox(height: AppSpacing.xxs),
+          Text(
+            'ToMuch 专注账号与多平台连接，不展示获赞 / 粉丝 / 作品等不存在的资料。',
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: AppColors.textTertiary,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AccountSummaryEntry {
+  const _AccountSummaryEntry({
+    required this.platform,
+    required this.label,
+    required this.loggedIn,
+    required this.writable,
+  });
+
+  final String platform;
+  final String label;
+  final bool loggedIn;
+  final bool writable;
+
+  String get status {
+    if (!loggedIn) return '未登录';
+    if (!writable) return '写操作受限';
+    return '已连接';
+  }
+
+  bool get needsLogin => !loggedIn || !writable;
+
+  Color get color {
+    if (!loggedIn) return AppColors.textTertiary;
+    if (!writable) return AppColors.warningOrange;
+    return AppColors.success;
+  }
+}
+
+class _AccountSummaryRow extends StatelessWidget {
+  const _AccountSummaryRow({required this.entry, required this.onLogin});
+
+  final _AccountSummaryEntry entry;
+  final VoidCallback onLogin;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 44,
+      child: Row(
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(
+              color: entry.color,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          Text(
+            entry.label,
+            style: const TextStyle(
+              color: AppColors.textPrimary,
+              fontSize: AppTextSize.body,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Text(
+              entry.status,
+              style: TextStyle(color: entry.color, fontSize: AppTextSize.label),
+            ),
+          ),
+          if (entry.needsLogin)
+            TextButton(
+              onPressed: onLogin,
+              style: TextButton.styleFrom(
+                minimumSize: const Size(0, 44),
+                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+                textStyle: const TextStyle(
+                  fontSize: AppTextSize.label,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              child: Text(entry.loggedIn ? '重新登录' : '去登录'),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -5129,7 +5324,7 @@ class _QrAuthorizeEntryCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '相机扫描 B站 · 抖音 · 斗鱼登录二维码',
+                  '扫描 B站 / 抖音 / 斗鱼登录二维码',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -5294,7 +5489,7 @@ class _BilibiliLoginCardState extends State<BilibiliLoginCard> {
                   onPressed: _busy ? null : _login,
                   style: FilledButton.styleFrom(
                     padding: const EdgeInsets.symmetric(horizontal: 14),
-                    minimumSize: const Size(0, 36),
+                    minimumSize: const Size(0, 44),
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     textStyle: const TextStyle(
                       fontSize: AppTextSize.label,
@@ -5315,7 +5510,7 @@ class _BilibiliLoginCardState extends State<BilibiliLoginCard> {
                   onPressed: _busy ? null : _login,
                   style: TextButton.styleFrom(
                     padding: const EdgeInsets.symmetric(horizontal: 8),
-                    minimumSize: const Size(0, 36),
+                    minimumSize: const Size(0, 44),
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     textStyle: const TextStyle(
                       fontSize: AppTextSize.label,
@@ -5329,7 +5524,7 @@ class _BilibiliLoginCardState extends State<BilibiliLoginCard> {
                   onPressed: _busy ? null : _logout,
                   style: OutlinedButton.styleFrom(
                     padding: const EdgeInsets.symmetric(horizontal: 12),
-                    minimumSize: const Size(0, 36),
+                    minimumSize: const Size(0, 44),
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     textStyle: const TextStyle(
                       fontSize: AppTextSize.label,
@@ -5430,7 +5625,7 @@ class _DouyinLoginCardState extends State<DouyinLoginCard> {
                   onPressed: _login,
                   style: FilledButton.styleFrom(
                     padding: const EdgeInsets.symmetric(horizontal: 14),
-                    minimumSize: const Size(0, 36),
+                    minimumSize: const Size(0, 44),
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     textStyle: const TextStyle(
                       fontSize: AppTextSize.label,
@@ -5451,7 +5646,7 @@ class _DouyinLoginCardState extends State<DouyinLoginCard> {
                   onPressed: _busy ? null : _login,
                   style: TextButton.styleFrom(
                     padding: const EdgeInsets.symmetric(horizontal: 8),
-                    minimumSize: const Size(0, 36),
+                    minimumSize: const Size(0, 44),
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     textStyle: const TextStyle(
                       fontSize: AppTextSize.label,
@@ -5465,7 +5660,7 @@ class _DouyinLoginCardState extends State<DouyinLoginCard> {
                   onPressed: _busy ? null : _logout,
                   style: OutlinedButton.styleFrom(
                     padding: const EdgeInsets.symmetric(horizontal: 12),
-                    minimumSize: const Size(0, 36),
+                    minimumSize: const Size(0, 44),
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     textStyle: const TextStyle(
                       fontSize: AppTextSize.label,
