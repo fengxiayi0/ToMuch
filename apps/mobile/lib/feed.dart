@@ -5518,6 +5518,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
             _CommentTile(
               comment: comment,
               platform: widget.item.platform,
+              isAuthor: _isVideoAuthor(widget.item, comment),
               onViewReplies: comment.replyCount > 0
                   ? () => _toggleReplies(comment)
                   : null,
@@ -5568,6 +5569,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
             _CommentTile(
               comment: reply,
               platform: widget.item.platform,
+              isAuthor: _isVideoAuthor(widget.item, reply),
               compact: true,
               onReply: () => _startReply(root, reply),
               onAvatarTap: () => _openCommentAuthorProfile(
@@ -5936,6 +5938,7 @@ class _RepliesSheetState extends State<RepliesSheet> {
           child: _CommentTile(
             comment: widget.root,
             platform: widget.item.platform,
+            isAuthor: _isVideoAuthor(widget.item, widget.root),
             onAvatarTap: () => _openCommentAuthorProfile(
               context,
               widget.item.platform,
@@ -5985,6 +5988,7 @@ class _RepliesSheetState extends State<RepliesSheet> {
         return _CommentTile(
           comment: comment,
           platform: widget.item.platform,
+          isAuthor: _isVideoAuthor(widget.item, comment),
           onAvatarTap: () =>
               _openCommentAuthorProfile(context, widget.item.platform, comment),
         );
@@ -6027,6 +6031,14 @@ class _RepliesSheetState extends State<RepliesSheet> {
   }
 }
 
+bool _isVideoAuthor(ReelEntry item, CommentData comment) {
+  final ids = <String>{item.authorId, item.authorUid}
+    ..removeWhere((value) => value.isEmpty);
+  if (ids.isEmpty) return false;
+  return ids.contains(comment.userId) ||
+      (comment.userSecUid.isNotEmpty && ids.contains(comment.userSecUid));
+}
+
 class _CommentTile extends StatelessWidget {
   const _CommentTile({
     required this.comment,
@@ -6036,10 +6048,12 @@ class _CommentTile extends StatelessWidget {
     this.onAvatarTap,
     this.repliesExpanded = false,
     this.compact = false,
+    this.isAuthor = false,
   });
 
   final CommentData comment;
   final String platform;
+  final bool isAuthor;
   final VoidCallback? onViewReplies;
   final VoidCallback? onReply;
   final VoidCallback? onAvatarTap;
@@ -6071,18 +6085,47 @@ class _CommentTile extends StatelessWidget {
                 Row(
                   children: [
                     Expanded(
-                      child: InkWell(
-                        onTap: onReply,
-                        borderRadius: BorderRadius.circular(AppRadius.xs),
-                        child: Text(
-                          comment.userName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
-                            color: theme.colorScheme.onSurfaceVariant,
+                      child: Row(
+                        children: [
+                          Flexible(
+                            child: InkWell(
+                              onTap: onReply,
+                              borderRadius: BorderRadius.circular(AppRadius.xs),
+                              child: Text(
+                                comment.userName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
                           ),
-                        ),
+                          if (isAuthor) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 1,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.like.withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(
+                                  AppRadius.badgeSmall,
+                                ),
+                              ),
+                              child: const Text(
+                                '作者',
+                                style: TextStyle(
+                                  color: AppColors.like,
+                                  fontSize: AppTextSize.caption,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                     ),
                     Text(
