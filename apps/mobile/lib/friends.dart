@@ -61,11 +61,17 @@ Future<List<BilibiliFriend>> loadBilibiliFriends() async {
     request.headers.set(HttpHeaders.refererHeader, 'https://www.bilibili.com/');
     request.headers.set(HttpHeaders.acceptHeader, 'application/json');
     final response = await request.close().timeout(const Duration(seconds: 12));
-    if (response.statusCode != 200) return const [];
+    if (response.statusCode != 200) {
+      throw HttpException('HTTP ${response.statusCode}');
+    }
     final body = await utf8.decoder.bind(response).join();
-    return parseBilibiliFriendsPayload(jsonDecode(body));
-  } catch (_) {
-    return const [];
+    final decoded = jsonDecode(body);
+    if (decoded is! Map || decoded['code'] != 0) {
+      throw StateError(
+        decoded is Map ? '${decoded['message'] ?? decoded['code']}' : '返回格式异常',
+      );
+    }
+    return parseBilibiliFriendsPayload(decoded);
   } finally {
     client.close(force: true);
   }

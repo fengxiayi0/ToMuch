@@ -16,6 +16,7 @@ class FriendsPage extends StatefulWidget {
 class _FriendsPageState extends State<FriendsPage> {
   List<BilibiliFriend> _friends = const [];
   bool _loading = false;
+  String? _error;
 
   @override
   void initState() {
@@ -27,13 +28,24 @@ class _FriendsPageState extends State<FriendsPage> {
 
   Future<void> _load() async {
     if (!BilibiliSession.isLoggedIn) return;
-    setState(() => _loading = true);
-    final friends = await loadBilibiliFriends();
-    if (!mounted) return;
     setState(() {
-      _friends = friends;
-      _loading = false;
+      _loading = true;
+      _error = null;
     });
+    try {
+      final friends = await loadBilibiliFriends();
+      if (!mounted) return;
+      setState(() {
+        _friends = friends;
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = '加载失败，请检查网络后重试';
+      });
+    }
   }
 
   Future<void> _open(BilibiliFriend friend) async {
@@ -82,12 +94,31 @@ class _FriendsPageState extends State<FriendsPage> {
                 ),
               ),
             )
-          : _friends.isEmpty && !_loading
+          : _loading && _friends.isEmpty
+          ? const Center(child: CircularProgressIndicator())
+          : _error != null && _friends.isEmpty
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    AppInlineNotice(
+                      message: _error!,
+                      compact: true,
+                      actionLabel: '重试',
+                      onAction: _load,
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : _friends.isEmpty
           ? const Center(
               child: Padding(
                 padding: EdgeInsets.all(32),
                 child: Text(
-                  '暂无互关朋友，或朋友列表加载失败。',
+                  '暂无互关朋友',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: AppColors.textSecondary,

@@ -1948,6 +1948,21 @@ class _LiveRoomPageState extends State<LiveRoomPage>
                         PlatformBadge(platform: room.platform, compact: true),
                       ],
                     ),
+                    if (MediaQuery.sizeOf(context).width < 1060) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        '${_formatLiveCount(room.online)} 人看过',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: AppColors.white70,
+                          fontSize: AppTextSize.label,
+                          shadows: [
+                            Shadow(blurRadius: 5, color: AppColors.black54),
+                          ],
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
