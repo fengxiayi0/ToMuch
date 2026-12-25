@@ -1075,6 +1075,7 @@ class _SearchPageState extends State<SearchPage> {
   int _requestId = 0;
   bool _started = false;
   String _keyword = '';
+  String _hotPlatform = 'bilibili';
   SearchDiscovery? _discovery;
   final Map<String, SearchSectionState> _sections = {
     'bilibili': SearchSectionState(),
@@ -1765,9 +1766,51 @@ class _SearchPageState extends State<SearchPage> {
           ],
           if (discovery == null)
             const LinearProgressIndicator(minHeight: 2)
-          else
-            for (final section in discovery.sections)
-              _buildHotSection(theme, section),
+          else ...[
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final section in discovery.sections) ...[
+                    ChoiceChip(
+                      label: Text(section.label.replaceAll('热搜', '')),
+                      selected: _hotPlatform == section.platform,
+                      showCheckmark: false,
+                      labelStyle: TextStyle(
+                        fontSize: AppTextSize.label,
+                        fontWeight: _hotPlatform == section.platform
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                      ),
+                      labelPadding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.xxs,
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.xs,
+                        vertical: AppSpacing.xxs,
+                      ),
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      onSelected: (selected) {
+                        if (!selected) return;
+                        setState(() => _hotPlatform = section.platform);
+                      },
+                    ),
+                    if (section != discovery.sections.last)
+                      const SizedBox(width: AppSpacing.xs),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            _buildHotSection(
+              theme,
+              discovery.sections.firstWhere(
+                (section) => section.platform == _hotPlatform,
+                orElse: () => discovery.sections.first,
+              ),
+            ),
+          ],
         ],
       ),
     );
