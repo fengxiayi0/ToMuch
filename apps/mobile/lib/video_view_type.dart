@@ -10,12 +10,11 @@ const bool _androidPlatformViewSetting = bool.fromEnvironment(
   defaultValue: true,
 );
 
-/// HarmonyOS uses HCPP platform views for feed/live video. On the current
-/// engine + HCPP configuration the native XComponent is composited below the
-/// Flutter layer: feed/live overlays, comments, danmaku and fullscreen controls
-/// were verified on XTS. Platform view removes the external-texture path that
-/// repeatedly produced 40601000. Set OHOS_LIVE_NATIVE=false only for texture
-/// diagnostics.
+/// HarmonyOS live uses HCPP platform views; live overlays, chat, danmaku and
+/// fullscreen controls were verified on XTS and live has no long-press gesture.
+/// HAP feed stays on texture: A/B testing showed platformView feed breaks the
+/// 450ms long-press settings/2x gestures. Set OHOS_LIVE_NATIVE=false to fall
+/// back to texture for live diagnostics.
 const bool _ohosLiveNativeSetting = bool.fromEnvironment(
   'OHOS_LIVE_NATIVE',
   defaultValue: true,
@@ -52,11 +51,9 @@ final VideoViewType liveVideoViewType =
     : VideoViewType.textureView;
 
 /// Android keeps the texture controller and swaps output to its native
-/// surface. HarmonyOS feed uses HCPP platform view (verified with overlays and
-/// zero 40601000 in feed/live stress tests), avoiding the external-texture
-/// empty-buffer error.
-final VideoViewType feedVideoViewType = Platform.operatingSystem == 'ohos'
-    ? VideoViewType.platformView
-    : VideoViewType.textureView;
+/// surface. HarmonyOS feed intentionally stays on texture to preserve
+/// long-press 2x / center long-press settings; platformView feed still blocks
+/// those gestures on the current engine.
+final VideoViewType feedVideoViewType = VideoViewType.textureView;
 
 final VideoViewType preferredVideoViewType = VideoViewType.textureView;

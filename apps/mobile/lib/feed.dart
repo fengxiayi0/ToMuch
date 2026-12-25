@@ -2248,6 +2248,12 @@ class ReelView extends StatefulWidget {
   State<ReelView> createState() => _ReelViewState();
 }
 
+bool _hasMeaningfulCaption(String text, String title) {
+  final value = text.trim();
+  if (value.isEmpty || value == title.trim()) return false;
+  return RegExp(r'[A-Za-z0-9\u4e00-\u9fff]').hasMatch(value);
+}
+
 class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
   VideoPlayerController? _controller;
   bool _loading = false;
@@ -3915,6 +3921,9 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
         .where((tag) => tag.isNotEmpty && !title.contains(tag))
         .take(4)
         .toList();
+    final description = _hasMeaningfulCaption(entry.description, title)
+        ? entry.description.trim()
+        : '';
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -4163,11 +4172,10 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
                     ),
                   ),
                 ],
-                if (entry.description.trim().isNotEmpty &&
-                    entry.description.trim() != title.trim()) ...[
+                if (description.isNotEmpty) ...[
                   const SizedBox(height: 4),
                   Text(
-                    entry.description.trim(),
+                    description,
                     maxLines: _titleExpanded ? 6 : 2,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
