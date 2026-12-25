@@ -6232,21 +6232,28 @@ class _CommentsSheetState extends State<CommentsSheet> {
     try {
       var pictures = '';
       if (image != null) {
-        final bytes = await image.readAsBytes();
-        final uploaded = await uploadBilibiliCommentImage(
-          cookie: cookie,
-          csrf: csrf,
-          bytes: bytes,
-          filename: image.name,
-        );
-        pictures = jsonEncode([
-          {
-            'img_src': uploaded.url,
-            'img_width': uploaded.width,
-            'img_height': uploaded.height,
-            'img_size': uploaded.size,
-          },
-        ]);
+        try {
+          final bytes = await image.readAsBytes();
+          final uploaded = await uploadBilibiliCommentImage(
+            cookie: cookie,
+            csrf: csrf,
+            bytes: bytes,
+            filename: image.name,
+          );
+          pictures = jsonEncode([
+            {
+              'img_src': uploaded.url,
+              'img_width': uploaded.width,
+              'img_height': uploaded.height,
+              'img_size': uploaded.size,
+            },
+          ]);
+        } catch (e) {
+          if (mounted) {
+            setState(() => _notice = '图片上传失败：${_shortError(e)}');
+          }
+          return;
+        }
       }
       final raw = await bilibiliCommentAddJson(
         cookie: cookie,
@@ -6956,6 +6963,50 @@ bool _isVideoAuthor(ReelEntry item, CommentData comment) {
       (comment.userSecUid.isNotEmpty && ids.contains(comment.userSecUid));
 }
 
+void _showCommentImage(BuildContext context, String url, String platform) {
+  showDialog<void>(
+    context: context,
+    barrierColor: AppColors.black.withValues(alpha: 0.92),
+    builder: (dialogContext) => Dialog(
+      backgroundColor: AppColors.transparent,
+      insetPadding: const EdgeInsets.all(12),
+      child: Stack(
+        children: [
+          InteractiveViewer(
+            minScale: 0.8,
+            maxScale: 4,
+            child: Image.network(
+              url,
+              fit: BoxFit.contain,
+              headers: _imageHeaders(platform),
+              errorBuilder: (_, _, _) => const Center(
+                child: Icon(
+                  Icons.image_not_supported_outlined,
+                  color: AppColors.white70,
+                  size: AppIconSize.xxl,
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            right: 4,
+            top: 4,
+            child: IconButton(
+              tooltip: '关闭',
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              style: IconButton.styleFrom(
+                backgroundColor: AppColors.black54,
+                foregroundColor: AppColors.white,
+              ),
+              icon: const Icon(Icons.close),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
 class _CommentTile extends StatelessWidget {
   const _CommentTile({
     required this.comment,
@@ -7102,21 +7153,25 @@ class _CommentTile extends StatelessWidget {
                     runSpacing: 6,
                     children: [
                       for (final url in comment.pictures.take(9))
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(AppRadius.sm),
-                          child: Image.network(
-                            url,
-                            width: 112,
-                            height: 112,
-                            fit: BoxFit.cover,
-                            headers: _imageHeaders(platform),
-                            errorBuilder: (_, _, _) => Container(
+                        GestureDetector(
+                          onTap: () =>
+                              _showCommentImage(context, url, platform),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(AppRadius.sm),
+                            child: Image.network(
+                              url,
                               width: 112,
                               height: 112,
-                              color: AppColors.white12,
-                              child: const Icon(
-                                Icons.image_not_supported_outlined,
-                                color: AppColors.white70,
+                              fit: BoxFit.cover,
+                              headers: _imageHeaders(platform),
+                              errorBuilder: (_, _, _) => Container(
+                                width: 112,
+                                height: 112,
+                                color: AppColors.white12,
+                                child: const Icon(
+                                  Icons.image_not_supported_outlined,
+                                  color: AppColors.white70,
+                                ),
                               ),
                             ),
                           ),
