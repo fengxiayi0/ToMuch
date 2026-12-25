@@ -3839,6 +3839,10 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
     final railTop = isLandscape
         ? (viewport.height * 0.18).clamp(64.0, 96.0)
         : viewport.height * 0.33;
+    final topics = entry.tags
+        .where((tag) => tag.isNotEmpty && !title.contains(tag))
+        .take(4)
+        .toList();
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -4031,6 +4035,19 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
                     PlatformBadge(platform: entry.platform, compact: true),
                   ],
                 ),
+                if (topics.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    topics.map((tag) => '#$tag').join('  '),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: AppColors.white70,
+                      fontSize: AppTextSize.label,
+                      shadows: [Shadow(blurRadius: 4, color: AppColors.black)],
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
