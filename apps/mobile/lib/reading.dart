@@ -556,7 +556,7 @@ class _ReadingPageState extends State<ReadingPage> {
           Padding(
             padding: const EdgeInsets.only(bottom: AppSpacing.sm),
             child: Text(
-              '热点数据来自公开聚合服务 60s；点击条目在应用内打开',
+              '热点数据来自知乎/微博公开接口与聚合服务；点击条目在应用内打开',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: AppColors.textTertiary,
               ),
