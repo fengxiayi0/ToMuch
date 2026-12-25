@@ -516,49 +516,19 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
         bottom: MediaQuery.paddingOf(context).bottom + 96,
       ),
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.lg,
-            AppSpacing.lg,
-            AppSpacing.sm,
-            AppSpacing.sm,
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '直播',
-                      style: theme.textTheme.headlineMedium?.copyWith(
-                        fontSize: AppTextSize.display,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const SizedBox(height: AppSpacing.xs),
-                    Text(
-                      'B站 · 抖音 · 斗鱼直播',
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        fontSize: AppTextSize.body,
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              IconButton(
-                tooltip: '刷新直播',
-                onPressed: _loadingMore ? null : () => _load(refresh: true),
-                icon: _loadingMore
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.refresh),
-              ),
-            ],
+        PageHeader(
+          title: '直播',
+          subtitle: 'B站 · 抖音 · 斗鱼直播',
+          trailing: IconButton(
+            tooltip: '刷新直播',
+            onPressed: _loadingMore ? null : () => _load(refresh: true),
+            icon: _loadingMore
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.refresh),
           ),
         ),
         _buildFollowsSection(theme),
