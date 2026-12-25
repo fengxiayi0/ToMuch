@@ -152,6 +152,7 @@ class _HomeShellState extends State<HomeShell> {
         bottom: false,
         child: InboxPage(
           active: _index == 2,
+          prefetchUnread: true,
           onUnreadChanged: (value) {
             if (mounted && value != _inboxUnread) {
               setState(() => _inboxUnread = value);
@@ -2290,9 +2291,15 @@ Map<String, String> _searchImageHeaders(String platform) {
 }
 
 class InboxPage extends StatefulWidget {
-  const InboxPage({super.key, this.active = false, this.onUnreadChanged});
+  const InboxPage({
+    super.key,
+    this.active = false,
+    this.prefetchUnread = false,
+    this.onUnreadChanged,
+  });
 
   final bool active;
+  final bool prefetchUnread;
   final ValueChanged<int>? onUnreadChanged;
 
   @override
@@ -2335,7 +2342,7 @@ class _InboxPageState extends State<InboxPage> {
         Offstage(
           offstage: _tab != 0,
           child: UnifiedInboxSection(
-            active: widget.active && _tab == 0,
+            active: (widget.active && _tab == 0) || widget.prefetchUnread,
             onUnreadChanged: widget.onUnreadChanged,
           ),
         ),
