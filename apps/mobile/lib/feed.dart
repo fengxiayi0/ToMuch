@@ -2097,13 +2097,21 @@ class _FeedPageState extends State<FeedPage> {
       final response = await request.close().timeout(
         const Duration(seconds: 8),
       );
-      if (response.statusCode != 200) return const [];
+      if (response.statusCode != 200) {
+        throw HttpException('HTTP ${response.statusCode}');
+      }
       final body = await utf8.decoder.bind(response).join();
       final decoded = jsonDecode(body);
-      if (decoded is! Map || decoded['code'] != 0) return const [];
+      if (decoded is! Map || decoded['code'] != 0) {
+        throw StateError(
+          decoded is Map
+              ? '${decoded['message'] ?? decoded['code']}'
+              : '返回格式异常',
+        );
+      }
       final data = decoded['data'];
       final items = data is Map ? data['items'] : null;
-      if (items is! List) return const [];
+      if (items is! List) throw StateError('关注流返回格式异常');
       final result = <ReelEntry>[];
       for (final raw in items) {
         if (raw is! Map) continue;
@@ -2147,8 +2155,6 @@ class _FeedPageState extends State<FeedPage> {
         );
       }
       return result;
-    } catch (_) {
-      return const [];
     } finally {
       client.close(force: true);
     }
@@ -2179,9 +2185,15 @@ class _FeedPageState extends State<FeedPage> {
       final localFollowed = _items
           .where((entry) => entry.authorFollowed)
           .toList();
-      final biliFollowed = BilibiliSession.isLoggedIn
-          ? await _fetchBilibiliFollowingEntries()
-          : const <ReelEntry>[];
+      var biliFollowed = const <ReelEntry>[];
+      String? fetchError;
+      if (BilibiliSession.isLoggedIn) {
+        try {
+          biliFollowed = await _fetchBilibiliFollowingEntries();
+        } catch (e) {
+          fetchError = _shortError(e);
+        }
+      }
       final followed = <ReelEntry>[];
       final seen = <String>{};
       for (final entry in [...biliFollowed, ...localFollowed]) {
@@ -2190,10 +2202,15 @@ class _FeedPageState extends State<FeedPage> {
       if (!mounted) return;
       messenger.hideCurrentSnackBar();
       if (followed.isEmpty) {
+        final message = fetchError != null
+            ? '关注流加载失败：$fetchError'
+            : BilibiliSession.isLoggedIn
+            ? '关注的主播暂未开播，或还没有关注主播'
+            : '登录 B站后可查看关注流；也可以在推荐流关注作者';
         messenger.showSnackBar(
-          const SnackBar(
-            content: Text('没有加载到关注视频；请检查网络，或在 B站/推荐流关注作者'),
-            duration: Duration(seconds: 3),
+          SnackBar(
+            content: Text(message),
+            duration: const Duration(seconds: 3),
           ),
         );
         return;

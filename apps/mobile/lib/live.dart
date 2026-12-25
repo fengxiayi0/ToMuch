@@ -2018,6 +2018,29 @@ class _LiveRoomPageState extends State<LiveRoomPage>
       ),
       child: Column(
         children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+            child: Row(
+              children: [
+                const Text(
+                  '直播弹幕',
+                  style: TextStyle(
+                    color: AppColors.white60,
+                    fontSize: AppTextSize.label,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const Spacer(),
+                const Text(
+                  '点击昵称查看主页',
+                  style: TextStyle(
+                    color: AppColors.white38,
+                    fontSize: AppTextSize.label,
+                  ),
+                ),
+              ],
+            ),
+          ),
           Expanded(
             child: ShaderMask(
               shaderCallback: (bounds) => const LinearGradient(
