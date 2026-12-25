@@ -1292,7 +1292,7 @@ class _SearchPageState extends State<SearchPage> {
                       ],
                       child: Chip(
                         label: Text('排序：${_sortLabel(_sort)}'),
-                        avatar: const Icon(Icons.sort, size: 16),
+                        avatar: const Icon(Icons.sort, size: AppIconSize.xs),
                       ),
                     ),
                   ),
@@ -2395,7 +2395,7 @@ class _NotificationTile extends StatelessWidget {
                     shape: BoxShape.circle,
                     border: Border.all(color: color, width: 1),
                   ),
-                  child: Icon(icon, size: 10, color: color),
+                  child: Icon(icon, size: AppIconSize.micro, color: color),
                 ),
               ),
             ],
@@ -2996,13 +2996,13 @@ class _UnifiedInboxSectionState extends State<UnifiedInboxSection> {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(Icons.tune_rounded, size: 15),
+                      const Icon(Icons.tune_rounded, size: AppIconSize.label),
                       const SizedBox(width: 4),
                       Text(
                         _filterLabel,
                         style: const TextStyle(fontSize: AppTextSize.label),
                       ),
-                      const Icon(Icons.arrow_drop_down, size: 16),
+                      const Icon(Icons.arrow_drop_down, size: AppIconSize.xs),
                     ],
                   ),
                 ),
@@ -3064,7 +3064,9 @@ class _UnifiedInboxSectionState extends State<UnifiedInboxSection> {
         children: [
           SizedBox(
             width: 20,
-            child: selected ? const Icon(Icons.check, size: 16) : null,
+            child: selected
+                ? const Icon(Icons.check, size: AppIconSize.xs)
+                : null,
           ),
           Text(label),
         ],
@@ -4159,7 +4161,11 @@ class _SparkBadge extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.local_fire_department_rounded, size: 12, color: color),
+          Icon(
+            Icons.local_fire_department_rounded,
+            size: AppIconSize.tiny,
+            color: color,
+          ),
           const SizedBox(width: 2),
           Text(
             '$days天',
@@ -5210,7 +5216,7 @@ class _LoginMethodsNotice extends StatelessWidget {
           runSpacing: 4,
           children: [
             const Chip(
-              avatar: Icon(Icons.qr_code_2_rounded, size: 16),
+              avatar: Icon(Icons.qr_code_2_rounded, size: AppIconSize.xs),
               label: Text('扫码登录'),
             ),
             ActionChip(label: const Text('账号密码'), onPressed: onWebLogin),
@@ -5889,7 +5895,7 @@ class _PlaceholderCard extends StatelessWidget {
       padding: const EdgeInsets.all(18),
       child: Row(
         children: [
-          const Icon(Icons.construction, size: 20),
+          const Icon(Icons.construction, size: AppIconSize.md),
           const SizedBox(width: 10),
           Expanded(child: Text(text)),
         ],

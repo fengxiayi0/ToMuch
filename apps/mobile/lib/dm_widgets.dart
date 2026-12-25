@@ -861,7 +861,7 @@ class _DouyinVoiceBubbleState extends State<_DouyinVoiceBubble> {
                     ),
             ),
             const SizedBox(width: 6),
-            const Icon(Icons.graphic_eq_rounded, size: 17),
+            const Icon(Icons.graphic_eq_rounded, size: AppIconSize.subtitle),
             const SizedBox(width: 5),
             Text(label),
           ],

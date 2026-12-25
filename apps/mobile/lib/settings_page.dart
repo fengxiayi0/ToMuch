@@ -341,7 +341,7 @@ class _PreloadStepper extends StatelessWidget {
               foregroundColor: AppColors.white,
               disabledForegroundColor: AppColors.white24,
             ),
-            icon: const Icon(Icons.remove, size: 20),
+            icon: const Icon(Icons.remove, size: AppIconSize.md),
           ),
           SizedBox(
             width: 32,
@@ -366,7 +366,7 @@ class _PreloadStepper extends StatelessWidget {
               foregroundColor: AppColors.white,
               disabledForegroundColor: AppColors.white24,
             ),
-            icon: const Icon(Icons.add, size: 20),
+            icon: const Icon(Icons.add, size: AppIconSize.md),
           ),
         ],
       ),

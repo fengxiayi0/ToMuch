@@ -650,7 +650,7 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
                 IconButton(
                   tooltip: '刷新我的关注',
                   onPressed: () => _loadFollows(),
-                  icon: const Icon(Icons.refresh, size: 20),
+                  icon: const Icon(Icons.refresh, size: AppIconSize.md),
                 ),
             ],
           ),
@@ -881,7 +881,7 @@ class _LiveCard extends StatelessWidget {
                     fit: BoxFit.cover,
                     headers: _liveImageHeaders(room.platform),
                     errorBuilder: (_, _, _) =>
-                        const Icon(Icons.person, size: 18),
+                        const Icon(Icons.person, size: AppIconSize.sm),
                   ),
                 ),
               const SizedBox(width: 5),

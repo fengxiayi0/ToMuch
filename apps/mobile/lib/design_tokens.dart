@@ -160,7 +160,12 @@ abstract final class AppTextSize {
 }
 
 abstract final class AppIconSize {
+  static const micro = 10.0;
+  static const tiny = 12.0;
+  static const caption = 14.0;
+  static const label = 15.0;
   static const xs = 16.0;
+  static const subtitle = 17.0;
   static const sm = 18.0;
   static const md = 20.0;
   static const lg = 22.0;

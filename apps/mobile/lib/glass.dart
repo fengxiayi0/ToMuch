@@ -71,14 +71,17 @@ ThemeData buildArchipelagoTheme() {
     dividerColor: AppColors.white.withValues(alpha: 0.09),
     disabledColor: AppColors.white.withValues(alpha: 0.28),
     hintColor: AppColors.white.withValues(alpha: 0.32),
-    iconTheme: const IconThemeData(color: AppColors.white, size: 22),
+    iconTheme: const IconThemeData(
+      color: AppColors.white,
+      size: AppIconSize.lg,
+    ),
     appBarTheme: const AppBarTheme(
       backgroundColor: AppColors.transparent,
       surfaceTintColor: AppColors.transparent,
       elevation: 0,
       scrolledUnderElevation: 0,
       foregroundColor: AppColors.white,
-      iconTheme: IconThemeData(color: AppColors.white, size: 22),
+      iconTheme: IconThemeData(color: AppColors.white, size: AppIconSize.lg),
       titleTextStyle: TextStyle(
         color: AppColors.white,
         fontSize: AppTextSize.titleLarge,

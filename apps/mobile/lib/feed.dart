@@ -3077,7 +3077,11 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(badgeIcon, color: AppColors.white, size: 16),
+                            Icon(
+                              badgeIcon,
+                              color: AppColors.white,
+                              size: AppIconSize.xs,
+                            ),
                             const SizedBox(width: 6),
                             Text(
                               badgeText,
@@ -3601,7 +3605,7 @@ class PlayerSettingsSheet extends StatelessWidget {
                     IconButton(
                       tooltip: '关闭',
                       onPressed: () => Navigator.of(context).pop(),
-                      icon: const Icon(Icons.close, size: 20),
+                      icon: const Icon(Icons.close, size: AppIconSize.md),
                     ),
                   ],
                 ),
@@ -3794,7 +3798,10 @@ class PlayerSettingsSheet extends StatelessWidget {
                     width: double.infinity,
                     child: OutlinedButton.icon(
                       onPressed: onEnterCleanMode,
-                      icon: const Icon(Icons.fullscreen_rounded, size: 18),
+                      icon: const Icon(
+                        Icons.fullscreen_rounded,
+                        size: AppIconSize.sm,
+                      ),
                       label: const Text('进入清屏模式'),
                     ),
                   ),
@@ -5391,7 +5398,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
                   tooltip: '取消回复',
                   visualDensity: VisualDensity.compact,
                   onPressed: _cancelReply,
-                  icon: const Icon(Icons.close, size: 16),
+                  icon: const Icon(Icons.close, size: AppIconSize.xs),
                 ),
               ],
             ),
@@ -6348,7 +6355,10 @@ class _ShareFriendPickerState extends State<_ShareFriendPicker> {
                                     strokeWidth: 2,
                                   ),
                                 )
-                              : const Icon(Icons.send_rounded, size: 18),
+                              : const Icon(
+                                  Icons.send_rounded,
+                                  size: AppIconSize.sm,
+                                ),
                           onTap: _sendingId == null
                               ? () => _send(friend)
                               : null,
