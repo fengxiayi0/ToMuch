@@ -832,7 +832,7 @@ class _LiveCard extends StatelessWidget {
                             '直播',
                             style: TextStyle(
                               color: AppColors.white,
-                              fontSize: 12,
+                              fontSize: AppTextSize.label,
                               fontWeight: FontWeight.w700,
                             ),
                           ),
@@ -850,7 +850,7 @@ class _LiveCard extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         color: AppColors.white,
-                        fontSize: 12,
+                        fontSize: AppTextSize.label,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -1941,7 +1941,7 @@ class _LiveRoomPageState extends State<LiveRoomPage>
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         color: AppColors.white,
-                        fontSize: 14,
+                        fontSize: AppTextSize.body,
                         fontWeight: FontWeight.w700,
                         shadows: [
                           Shadow(blurRadius: 6, color: AppColors.black54),
@@ -1958,7 +1958,7 @@ class _LiveRoomPageState extends State<LiveRoomPage>
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               color: AppColors.white70,
-                              fontSize: 12,
+                              fontSize: AppTextSize.label,
                               shadows: [
                                 Shadow(blurRadius: 5, color: AppColors.black54),
                               ],
@@ -1977,7 +1977,7 @@ class _LiveRoomPageState extends State<LiveRoomPage>
                   '${_formatLiveCount(room.online)} 人看过',
                   style: const TextStyle(
                     color: AppColors.white70,
-                    fontSize: 12,
+                    fontSize: AppTextSize.label,
                     shadows: [Shadow(blurRadius: 5, color: AppColors.black54)],
                   ),
                 ),
@@ -2060,7 +2060,10 @@ class _LiveRoomPageState extends State<LiveRoomPage>
       return Center(
         child: Text(
           hint,
-          style: const TextStyle(color: AppColors.white38, fontSize: 12),
+          style: const TextStyle(
+            color: AppColors.white38,
+            fontSize: AppTextSize.label,
+          ),
         ),
       );
     }
@@ -2100,7 +2103,10 @@ class _LiveRoomPageState extends State<LiveRoomPage>
               ),
               child: Text(
                 _notice!,
-                style: const TextStyle(color: AppColors.white70, fontSize: 12),
+                style: const TextStyle(
+                  color: AppColors.white70,
+                  fontSize: AppTextSize.label,
+                ),
               ),
             ),
           GlassPanel(
@@ -2190,7 +2196,7 @@ class _LiveChatRow extends StatelessWidget {
         : line.color;
     final contentStyle = TextStyle(
       color: line.color,
-      fontSize: 13,
+      fontSize: AppTextSize.bodySmall,
       height: 1.35,
     );
     return Padding(
@@ -2218,7 +2224,7 @@ class _LiveChatRow extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: nicknameColor,
-                      fontSize: 13,
+                      fontSize: AppTextSize.bodySmall,
                       fontWeight: FontWeight.w700,
                       height: 1.35,
                     ),
@@ -2554,7 +2560,7 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
           text: TextSpan(
             text: fallback,
             style: baseStyle.copyWith(
-              fontSize: 12,
+              fontSize: AppTextSize.label,
               foreground: Paint()
                 ..style = PaintingStyle.stroke
                 ..strokeWidth = 1.8
@@ -2568,7 +2574,10 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
         final fallbackFill = TextPainter(
           text: TextSpan(
             text: fallback,
-            style: baseStyle.copyWith(fontSize: 12, color: color),
+            style: baseStyle.copyWith(
+              fontSize: AppTextSize.label,
+              color: color,
+            ),
           ),
           textDirection: TextDirection.ltr,
           maxLines: 1,

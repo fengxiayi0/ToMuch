@@ -222,7 +222,7 @@ class _BilibiliCaptchaPageState extends State<BilibiliCaptchaPage> {
               textAlign: TextAlign.center,
               style: TextStyle(
                 color: _failed ? AppColors.orangeAccent : AppColors.white70,
-                fontSize: 13,
+                fontSize: AppTextSize.bodySmall,
               ),
             ),
           ),

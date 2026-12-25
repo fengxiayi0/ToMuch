@@ -283,7 +283,7 @@ class _GlassBottomBar extends StatelessWidget {
                                     Text(
                                       _navItems[i].label,
                                       style: TextStyle(
-                                        fontSize: 12,
+                                        fontSize: AppTextSize.label,
                                         height: 1,
                                         fontWeight: i == selectedIndex
                                             ? FontWeight.w700
@@ -443,7 +443,10 @@ class _BilibiliPopularSectionState extends State<BilibiliPopularSection> {
               const Expanded(
                 child: Text(
                   'B站热门',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: AppTextSize.titleSmall,
+                  ),
                 ),
               ),
               IconButton(
@@ -676,7 +679,10 @@ class _SpikeStatusCard extends StatelessWidget {
           children: [
             Text(
               'Phase 0 Spike',
-              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: AppTextSize.titleSmall,
+              ),
             ),
             SizedBox(height: 8),
             Text('Flutter-OH 3.47.7-ohos-1.0.1 已跑通真机。'),
@@ -719,7 +725,10 @@ class _RustProbeCardState extends State<RustProbeCard> {
           children: [
             const Text(
               'Rust core probe',
-              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: AppTextSize.titleSmall,
+              ),
             ),
             const SizedBox(height: 8),
             Text(_result),
@@ -1549,7 +1558,7 @@ class _PersonSearchCard extends StatelessWidget {
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           color: AppColors.white,
-                          fontSize: 12,
+                          fontSize: AppTextSize.label,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
@@ -1653,7 +1662,7 @@ class _UnifiedResultCard extends StatelessWidget {
                       '直播',
                       style: TextStyle(
                         color: AppColors.white,
-                        fontSize: 12,
+                        fontSize: AppTextSize.label,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
@@ -1934,7 +1943,7 @@ class _InboxTab extends StatelessWidget {
           label,
           style: TextStyle(
             color: selected ? AppColors.black : AppColors.white70,
-            fontSize: 13,
+            fontSize: AppTextSize.bodySmall,
             fontWeight: FontWeight.w700,
           ),
         ),
@@ -2155,7 +2164,10 @@ class _NotificationsSectionState extends State<NotificationsSection> {
               const Expanded(
                 child: Text(
                   '互动提醒',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: AppTextSize.titleSmall,
+                  ),
                 ),
               ),
               IconButton(
@@ -2205,7 +2217,10 @@ class _NotificationsSectionState extends State<NotificationsSection> {
               padding: const EdgeInsets.only(top: 6, right: 8),
               child: Text(
                 '部分提醒加载失败：$_error',
-                style: TextStyle(color: theme.colorScheme.error, fontSize: 12),
+                style: TextStyle(
+                  color: theme.colorScheme.error,
+                  fontSize: AppTextSize.label,
+                ),
               ),
             ),
           if (_loaded && !noLogin && filtered.isEmpty)
@@ -2286,7 +2301,7 @@ class _NotificationsSectionState extends State<NotificationsSection> {
           label,
           style: TextStyle(
             color: selected ? AppColors.black : AppColors.white70,
-            fontSize: 12,
+            fontSize: AppTextSize.label,
             fontWeight: FontWeight.w700,
           ),
         ),
@@ -2911,7 +2926,10 @@ class _UnifiedInboxSectionState extends State<UnifiedInboxSection> {
               const Expanded(
                 child: Text(
                   '私信',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: AppTextSize.titleSmall,
+                  ),
                 ),
               ),
               PopupMenuButton<_InboxMenuAction>(
@@ -2959,7 +2977,10 @@ class _UnifiedInboxSectionState extends State<UnifiedInboxSection> {
                     children: [
                       const Icon(Icons.tune_rounded, size: 15),
                       const SizedBox(width: 4),
-                      Text(_filterLabel, style: const TextStyle(fontSize: 12)),
+                      Text(
+                        _filterLabel,
+                        style: const TextStyle(fontSize: AppTextSize.label),
+                      ),
                       const Icon(Icons.arrow_drop_down, size: 16),
                     ],
                   ),
@@ -3119,7 +3140,10 @@ class _UnifiedInboxTile extends StatelessWidget {
                 ),
                 child: Text(
                   '${entry.unread}',
-                  style: const TextStyle(color: AppColors.white, fontSize: 12),
+                  style: const TextStyle(
+                    color: AppColors.white,
+                    fontSize: AppTextSize.label,
+                  ),
                 ),
               ),
             ),
@@ -3259,7 +3283,10 @@ class _BilibiliInboxSectionState extends State<BilibiliInboxSection> {
               const Expanded(
                 child: Text(
                   'B站私信',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: AppTextSize.titleSmall,
+                  ),
                 ),
               ),
               IconButton(
@@ -3362,7 +3389,10 @@ class _BilibiliSessionTile extends StatelessWidget {
               ),
               child: Text(
                 '$unread',
-                style: const TextStyle(color: AppColors.white, fontSize: 12),
+                style: const TextStyle(
+                  color: AppColors.white,
+                  fontSize: AppTextSize.label,
+                ),
               ),
             ),
         ],
@@ -3967,7 +3997,10 @@ class _DouyinInboxSectionState extends State<DouyinInboxSection> {
               const Expanded(
                 child: Text(
                   '抖音私信',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: AppTextSize.titleSmall,
+                  ),
                 ),
               ),
               IconButton(
@@ -4111,7 +4144,7 @@ class _SparkBadge extends StatelessWidget {
             '$days天',
             style: TextStyle(
               color: color,
-              fontSize: 12,
+              fontSize: AppTextSize.label,
               fontWeight: FontWeight.w700,
               height: 1.2,
             ),
@@ -4459,7 +4492,10 @@ class _DouyinChatPageState extends State<DouyinChatPage> {
                   children: [
                     const Text(
                       '连续聊天',
-                      style: TextStyle(fontSize: 12, color: AppColors.white60),
+                      style: TextStyle(
+                        fontSize: AppTextSize.label,
+                        color: AppColors.white60,
+                      ),
                     ),
                     const SizedBox(width: 4),
                     _SparkBadge(
@@ -4689,7 +4725,7 @@ class _DouyuLoginCardState extends State<DouyuLoginCard> {
                       '斗鱼账号',
                       style: TextStyle(
                         fontWeight: FontWeight.w700,
-                        fontSize: 15,
+                        fontSize: AppTextSize.bodyLarge,
                       ),
                     ),
                     const SizedBox(height: 2),
@@ -4922,7 +4958,7 @@ class _BilibiliLoginCardState extends State<BilibiliLoginCard> {
                       'B站账号',
                       style: TextStyle(
                         fontWeight: FontWeight.w700,
-                        fontSize: 15,
+                        fontSize: AppTextSize.bodyLarge,
                       ),
                     ),
                     const SizedBox(height: 2),
@@ -4942,7 +4978,7 @@ class _BilibiliLoginCardState extends State<BilibiliLoginCard> {
                     minimumSize: const Size(0, 36),
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     textStyle: const TextStyle(
-                      fontSize: 12,
+                      fontSize: AppTextSize.label,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -4963,7 +4999,7 @@ class _BilibiliLoginCardState extends State<BilibiliLoginCard> {
                     minimumSize: const Size(0, 36),
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     textStyle: const TextStyle(
-                      fontSize: 12,
+                      fontSize: AppTextSize.label,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -4977,7 +5013,7 @@ class _BilibiliLoginCardState extends State<BilibiliLoginCard> {
                     minimumSize: const Size(0, 36),
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     textStyle: const TextStyle(
-                      fontSize: 12,
+                      fontSize: AppTextSize.label,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -5054,7 +5090,7 @@ class _DouyinLoginCardState extends State<DouyinLoginCard> {
                       '抖音账号',
                       style: TextStyle(
                         fontWeight: FontWeight.w700,
-                        fontSize: 15,
+                        fontSize: AppTextSize.bodyLarge,
                       ),
                     ),
                     const SizedBox(height: 2),
@@ -5074,7 +5110,7 @@ class _DouyinLoginCardState extends State<DouyinLoginCard> {
                     minimumSize: const Size(0, 36),
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     textStyle: const TextStyle(
-                      fontSize: 12,
+                      fontSize: AppTextSize.label,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -5095,7 +5131,7 @@ class _DouyinLoginCardState extends State<DouyinLoginCard> {
                     minimumSize: const Size(0, 36),
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     textStyle: const TextStyle(
-                      fontSize: 12,
+                      fontSize: AppTextSize.label,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -5109,7 +5145,7 @@ class _DouyinLoginCardState extends State<DouyinLoginCard> {
                     minimumSize: const Size(0, 36),
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     textStyle: const TextStyle(
-                      fontSize: 12,
+                      fontSize: AppTextSize.label,
                       fontWeight: FontWeight.w600,
                     ),
                   ),

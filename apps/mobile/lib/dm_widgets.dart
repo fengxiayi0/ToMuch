@@ -530,7 +530,7 @@ class _DmShareCard extends StatelessWidget {
         badge,
         style: const TextStyle(
           color: AppColors.white,
-          fontSize: 12,
+          fontSize: AppTextSize.label,
           fontWeight: FontWeight.w600,
         ),
       ),
@@ -586,7 +586,7 @@ class _DmShareCard extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     color: AppColors.white,
-                    fontSize: 14,
+                    fontSize: AppTextSize.body,
                     fontWeight: FontWeight.w600,
                     height: 1.25,
                   ),
@@ -599,7 +599,7 @@ class _DmShareCard extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: AppColors.white.withValues(alpha: 0.56),
-                      fontSize: 12,
+                      fontSize: AppTextSize.label,
                       height: 1.25,
                     ),
                   ),
@@ -705,7 +705,7 @@ class _DmUserCard extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     color: AppColors.white,
-                    fontSize: 14,
+                    fontSize: AppTextSize.body,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -714,7 +714,7 @@ class _DmUserCard extends StatelessWidget {
                   '抖音用户 · 分享名片',
                   style: TextStyle(
                     color: AppColors.white.withValues(alpha: 0.5),
-                    fontSize: 12,
+                    fontSize: AppTextSize.label,
                   ),
                 ),
               ],
@@ -735,7 +735,7 @@ Widget _dmSystemNotice(String text) {
         textAlign: TextAlign.center,
         style: const TextStyle(
           color: AppColors.white54,
-          fontSize: 12,
+          fontSize: AppTextSize.label,
           height: 1.4,
         ),
       ),
@@ -1472,7 +1472,7 @@ Widget wrapDmSender({
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     color: AppColors.white.withValues(alpha: 0.62),
-                    fontSize: 12,
+                    fontSize: AppTextSize.label,
                     fontWeight: FontWeight.w500,
                   ),
                 ),

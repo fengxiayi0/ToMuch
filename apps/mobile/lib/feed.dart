@@ -1448,7 +1448,7 @@ class _FeedPageState extends State<FeedPage> {
                           '轻点屏幕或双指收拢退出清屏',
                           style: TextStyle(
                             color: AppColors.white,
-                            fontSize: 12,
+                            fontSize: AppTextSize.label,
                           ),
                         ),
                       ),
@@ -3083,7 +3083,7 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
                               badgeText,
                               style: const TextStyle(
                                 color: AppColors.white,
-                                fontSize: 12,
+                                fontSize: AppTextSize.label,
                               ),
                             ),
                           ],
@@ -3315,7 +3315,7 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     color: AppColors.white,
-                    fontSize: 17,
+                    fontSize: AppTextSize.subtitle,
                     fontWeight: FontWeight.w700,
                     height: 1.3,
                     shadows: [Shadow(blurRadius: 6, color: AppColors.black)],
@@ -3331,7 +3331,7 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           color: AppColors.white70,
-                          fontSize: 13,
+                          fontSize: AppTextSize.bodySmall,
                           shadows: [
                             Shadow(blurRadius: 4, color: AppColors.black),
                           ],
@@ -3404,7 +3404,7 @@ class _ReelAction extends StatelessWidget {
               '$count',
               style: const TextStyle(
                 color: AppColors.white,
-                fontSize: 12,
+                fontSize: AppTextSize.label,
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -3490,7 +3490,10 @@ class _MixRatioSheetState extends State<_MixRatioSheet> {
                 const Expanded(
                   child: Text(
                     '综合流视频比例',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                    style: TextStyle(
+                      fontSize: AppTextSize.title,
+                      fontWeight: FontWeight.w800,
+                    ),
                   ),
                 ),
                 IconButton(
@@ -3518,9 +3521,9 @@ class _MixRatioSheetState extends State<_MixRatioSheet> {
             ),
             const Row(
               children: [
-                Text('B站', style: TextStyle(fontSize: 12)),
+                Text('B站', style: TextStyle(fontSize: AppTextSize.label)),
                 Spacer(),
-                Text('抖音', style: TextStyle(fontSize: 12)),
+                Text('抖音', style: TextStyle(fontSize: AppTextSize.label)),
               ],
             ),
             const SizedBox(height: 10),
@@ -3610,7 +3613,7 @@ class PlayerSettingsSheet extends StatelessWidget {
                       child: Text(
                         '播放设置',
                         style: TextStyle(
-                          fontSize: 18,
+                          fontSize: AppTextSize.title,
                           fontWeight: FontWeight.w800,
                         ),
                       ),
@@ -3727,7 +3730,7 @@ class PlayerSettingsSheet extends StatelessWidget {
                             Text(
                               '关闭后当前视频循环播放',
                               style: TextStyle(
-                                fontSize: 12,
+                                fontSize: AppTextSize.label,
                                 color: AppColors.white60,
                               ),
                             ),
@@ -3758,7 +3761,7 @@ class PlayerSettingsSheet extends StatelessWidget {
                             Text(
                               'B站 ${(ratio * 100).round()}% · 抖音 ${((1 - ratio) * 100).round()}%',
                               style: const TextStyle(
-                                fontSize: 12,
+                                fontSize: AppTextSize.label,
                                 color: AppColors.white60,
                               ),
                             ),
@@ -3794,7 +3797,7 @@ class PlayerSettingsSheet extends StatelessWidget {
                             Text(
                               '推荐流使用游客身份，互动仍用当前账号',
                               style: TextStyle(
-                                fontSize: 12,
+                                fontSize: AppTextSize.label,
                                 color: AppColors.white60,
                               ),
                             ),
@@ -3883,7 +3886,7 @@ class _FollowPill extends StatelessWidget {
                 softWrap: false,
                 style: const TextStyle(
                   color: AppColors.white,
-                  fontSize: 12,
+                  fontSize: AppTextSize.label,
                   height: 1.0,
                   fontWeight: FontWeight.w700,
                 ),
@@ -3945,13 +3948,16 @@ class _ProfileStat extends StatelessWidget {
         children: [
           TextSpan(
             text: '$label ',
-            style: const TextStyle(color: AppColors.white54, fontSize: 12),
+            style: const TextStyle(
+              color: AppColors.white54,
+              fontSize: AppTextSize.label,
+            ),
           ),
           TextSpan(
             text: _formatCount(value),
             style: const TextStyle(
               color: AppColors.white,
-              fontSize: 14,
+              fontSize: AppTextSize.body,
               fontWeight: FontWeight.w700,
             ),
           ),
@@ -4272,7 +4278,7 @@ class _AuthorProfilePageState extends State<AuthorProfilePage> {
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               color: AppColors.white,
-                              fontSize: 20,
+                              fontSize: AppTextSize.titleLarge,
                               fontWeight: FontWeight.w800,
                             ),
                           ),
@@ -4293,7 +4299,7 @@ class _AuthorProfilePageState extends State<AuthorProfilePage> {
                                 minimumSize: Size.zero,
                                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                                 textStyle: const TextStyle(
-                                  fontSize: 12,
+                                  fontSize: AppTextSize.label,
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
@@ -4310,7 +4316,7 @@ class _AuthorProfilePageState extends State<AuthorProfilePage> {
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           color: AppColors.white70,
-                          fontSize: 12,
+                          fontSize: AppTextSize.label,
                           height: 1.35,
                         ),
                       ),
@@ -4417,7 +4423,7 @@ class _ProfileVideoCard extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   color: AppColors.white,
-                  fontSize: 12,
+                  fontSize: AppTextSize.label,
                   height: 1.25,
                   fontWeight: FontWeight.w600,
                 ),

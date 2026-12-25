@@ -151,6 +151,7 @@ abstract final class AppTextSize {
   static const titleLarge = 20.0;
   static const title = 18.0;
   static const titleSmall = 16.0;
+  static const subtitle = 17.0;
   static const bodyLarge = 15.0;
   static const body = 14.0;
   static const bodySmall = 13.0;

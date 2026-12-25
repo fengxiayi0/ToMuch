@@ -103,7 +103,7 @@ class SettingsPage extends StatelessWidget {
                         Text(
                           '推荐流使用游客身份，评论、点赞、关注仍用当前账号',
                           style: TextStyle(
-                            fontSize: 12,
+                            fontSize: AppTextSize.label,
                             color: AppColors.white60,
                           ),
                         ),
@@ -170,7 +170,10 @@ class SettingsPage extends StatelessWidget {
                   const SizedBox(height: 4),
                   const Text(
                     '横屏/竖屏共用，默认 30fps；更高更流畅，也更耗电。下方聊天列表不受影响。',
-                    style: TextStyle(fontSize: 12, color: AppColors.white60),
+                    style: TextStyle(
+                      fontSize: AppTextSize.label,
+                      color: AppColors.white60,
+                    ),
                   ),
                   const SizedBox(height: 8),
                   Wrap(
@@ -210,7 +213,7 @@ class SettingsPage extends StatelessWidget {
                         Text(
                           '关闭后当前视频循环播放；播放中长按中间也可修改',
                           style: TextStyle(
-                            fontSize: 12,
+                            fontSize: AppTextSize.label,
                             color: AppColors.white60,
                           ),
                         ),
@@ -472,7 +475,10 @@ class _MixRatioPreferenceState extends State<_MixRatioPreference> {
               ),
               Text(
                 'B站 $bili% · 抖音 ${100 - bili}%',
-                style: const TextStyle(fontSize: 12, color: AppColors.white70),
+                style: const TextStyle(
+                  fontSize: AppTextSize.label,
+                  color: AppColors.white70,
+                ),
               ),
             ],
           ),
@@ -487,15 +493,18 @@ class _MixRatioPreferenceState extends State<_MixRatioPreference> {
           ),
           const Row(
             children: [
-              Text('B站', style: TextStyle(fontSize: 12)),
+              Text('B站', style: TextStyle(fontSize: AppTextSize.label)),
               Spacer(),
-              Text('抖音', style: TextStyle(fontSize: 12)),
+              Text('抖音', style: TextStyle(fontSize: AppTextSize.label)),
             ],
           ),
           const SizedBox(height: 4),
           const Text(
             '仅影响综合流；刷新后重新生成首页队列。',
-            style: TextStyle(fontSize: 12, color: AppColors.white60),
+            style: TextStyle(
+              fontSize: AppTextSize.label,
+              color: AppColors.white60,
+            ),
           ),
         ],
       ),

@@ -81,7 +81,7 @@ ThemeData buildArchipelagoTheme() {
       iconTheme: IconThemeData(color: AppColors.white, size: 22),
       titleTextStyle: TextStyle(
         color: AppColors.white,
-        fontSize: 20,
+        fontSize: AppTextSize.titleLarge,
         fontWeight: FontWeight.w700,
         letterSpacing: 0.2,
       ),
@@ -187,12 +187,12 @@ ThemeData buildArchipelagoTheme() {
       iconColor: AppColors.white.withValues(alpha: 0.72),
       titleTextStyle: const TextStyle(
         color: AppColors.white,
-        fontSize: 15,
+        fontSize: AppTextSize.bodyLarge,
         fontWeight: FontWeight.w600,
       ),
       subtitleTextStyle: TextStyle(
         color: AppColors.white.withValues(alpha: 0.55),
-        fontSize: 13,
+        fontSize: AppTextSize.bodySmall,
       ),
     ),
     dividerTheme: DividerThemeData(
@@ -216,14 +216,20 @@ ThemeData buildArchipelagoTheme() {
       ),
       titleTextStyle: TextStyle(
         color: AppColors.white,
-        fontSize: 18,
+        fontSize: AppTextSize.title,
         fontWeight: FontWeight.w700,
       ),
-      contentTextStyle: TextStyle(color: AppColors.white70, fontSize: 14),
+      contentTextStyle: TextStyle(
+        color: AppColors.white70,
+        fontSize: AppTextSize.body,
+      ),
     ),
     snackBarTheme: SnackBarThemeData(
       backgroundColor: AppColors.surfaceSnack,
-      contentTextStyle: const TextStyle(color: AppColors.white, fontSize: 13),
+      contentTextStyle: const TextStyle(
+        color: AppColors.white,
+        fontSize: AppTextSize.bodySmall,
+      ),
       actionTextColor: AppColors.secondarySoft,
       behavior: SnackBarBehavior.floating,
       elevation: 0,
@@ -241,10 +247,16 @@ ThemeData buildArchipelagoTheme() {
         borderRadius: BorderRadius.circular(AppRadius.lg),
         side: BorderSide(color: AppColors.white.withValues(alpha: 0.12)),
       ),
-      textStyle: const TextStyle(color: AppColors.white, fontSize: 14),
+      textStyle: const TextStyle(
+        color: AppColors.white,
+        fontSize: AppTextSize.body,
+      ),
     ),
     tooltipTheme: TooltipThemeData(
-      textStyle: const TextStyle(color: AppColors.white, fontSize: 12),
+      textStyle: const TextStyle(
+        color: AppColors.white,
+        fontSize: AppTextSize.label,
+      ),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(AppRadius.sm),
         border: Border.all(color: AppColors.white.withValues(alpha: 0.1)),
@@ -506,17 +518,23 @@ class PlatformBadge extends StatelessWidget {
     final color = isDouyu
         ? AppColors.douyuBrand
         : (isDouyin ? AppColors.douyinBrand : AppColors.bilibiliBrand);
+    final foreground =
+        Color.lerp(AppColors.white, color, 0.22) ?? AppColors.white;
     return Container(
-      padding: EdgeInsets.symmetric(horizontal: compact ? 5 : 6, vertical: 2),
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? AppSpacing.xs + 1 : AppSpacing.xs + 2,
+        vertical: AppSpacing.xxs,
+      ),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.92),
-        borderRadius: BorderRadius.circular(AppRadius.badgeSmall),
+        color: color.withValues(alpha: 0.18),
+        borderRadius: BorderRadius.circular(AppRadius.badge),
+        border: Border.all(color: color.withValues(alpha: 0.55), width: 0.8),
       ),
       child: Text(
         label,
         style: TextStyle(
-          color: AppColors.white,
-          fontSize: compact ? 11 : 12,
+          color: foreground,
+          fontSize: compact ? AppTextSize.caption : AppTextSize.label,
           fontWeight: FontWeight.w700,
           height: 1.1,
         ),
