@@ -139,6 +139,7 @@ class _HomeShellState extends State<HomeShell> {
         refreshToken: _homeRefreshToken,
         onImmersiveChanged: (hidden) => _navHidden.value = hidden,
         onSearch: _openSearch,
+        onMenu: () => unawaited(_openQuickPanel()),
       ),
       SafeArea(bottom: false, child: LivePage(active: _index == 1)),
       SafeArea(bottom: false, child: InboxPage(active: _index == 2)),

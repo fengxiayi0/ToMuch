@@ -583,6 +583,7 @@ class FeedPage extends StatefulWidget {
     this.active = true,
     this.onImmersiveChanged,
     this.onSearch,
+    this.onMenu,
     this.refreshToken = 0,
   });
 
@@ -590,6 +591,7 @@ class FeedPage extends StatefulWidget {
   final int refreshToken;
   final ValueChanged<bool>? onImmersiveChanged;
   final Future<void> Function()? onSearch;
+  final VoidCallback? onMenu;
 
   @override
   State<FeedPage> createState() => _FeedPageState();
@@ -1426,6 +1428,22 @@ class _FeedPageState extends State<FeedPage> {
                     ),
             ),
 
+            if (widget.onMenu != null &&
+                !_commentsOpen &&
+                !_cleanMode &&
+                !_feedFullscreen &&
+                !_immersive)
+              Positioned(
+                top: 8,
+                left: 12,
+                child: SafeArea(
+                  child: AppGlassIconButton(
+                    icon: Icons.menu_rounded,
+                    onTap: widget.onMenu!,
+                    label: '菜单',
+                  ),
+                ),
+              ),
             if (_cleanMode && _cleanHintVisible)
               Positioned(
                 left: 0,
