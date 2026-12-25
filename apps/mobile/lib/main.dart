@@ -18,6 +18,7 @@ import 'dm_cache.dart';
 import 'dm_widgets.dart';
 import 'favorites.dart';
 import 'favorites_page.dart';
+import 'friends_page.dart';
 import 'feed.dart';
 import 'glass.dart';
 import 'login_errors.dart';
@@ -5259,6 +5260,7 @@ class MePage extends StatelessWidget {
         const BilibiliLoginCard(),
         const DouyinLoginCard(),
         const DouyuLoginCard(),
+        const _FriendsEntryCard(),
         const _SettingsEntryCard(),
       ],
     );
@@ -5453,6 +5455,48 @@ class _AccountSummaryRow extends StatelessWidget {
               ),
               child: Text(entry.loggedIn ? '重新登录' : '去登录'),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FriendsEntryCard extends StatelessWidget {
+  const _FriendsEntryCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return GlassPanel(
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      onTap: () => Navigator.of(context)
+          .push(MaterialPageRoute<void>(builder: (_) => const FriendsPage())),
+      padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+      child: Row(
+        children: [
+          Icon(Icons.people_alt_outlined, color: theme.colorScheme.primary),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '朋友',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'B站互关好友 · 点击查看资料',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Icon(Icons.chevron_right_rounded, color: AppColors.white54),
         ],
       ),
     );
