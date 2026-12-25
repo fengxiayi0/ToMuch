@@ -75,6 +75,7 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> {
   int _index = 0;
   int _homeRefreshToken = 0;
+  int _inboxUnread = 0;
   final _navHidden = ValueNotifier<bool>(false);
 
   @override
@@ -146,7 +147,17 @@ class _HomeShellState extends State<HomeShell> {
         onOpenReading: () => unawaited(_openReading()),
       ),
       SafeArea(bottom: false, child: LivePage(active: _index == 1)),
-      SafeArea(bottom: false, child: InboxPage(active: _index == 2)),
+      SafeArea(
+        bottom: false,
+        child: InboxPage(
+          active: _index == 2,
+          onUnreadChanged: (value) {
+            if (mounted && value != _inboxUnread) {
+              setState(() => _inboxUnread = value);
+            }
+          },
+        ),
+      ),
       const SafeArea(bottom: false, child: MePage()),
     ];
     return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -175,6 +186,7 @@ class _HomeShellState extends State<HomeShell> {
                 child: _GlassBottomBar(
                   selectedIndex: _navByPageIndex[_index],
                   dark: true,
+                  unreadCount: _inboxUnread,
                   onSelected: _selectTab,
                 ),
               );
@@ -420,10 +432,12 @@ class _GlassBottomBar extends StatelessWidget {
     required this.selectedIndex,
     required this.dark,
     required this.onSelected,
+    this.unreadCount = 0,
   });
 
   final int selectedIndex;
   final bool dark;
+  final int unreadCount;
   final ValueChanged<int> onSelected;
 
   @override
@@ -504,7 +518,11 @@ class _GlassBottomBar extends StatelessWidget {
                               : Semantics(
                                   button: true,
                                   selected: i == selectedIndex,
-                                  label: _navItems[i].label,
+                                  label:
+                                      _navItems[i].label +
+                                      (i == 3 && unreadCount > 0
+                                          ? '，$unreadCount 条未读'
+                                          : ''),
                                   child: GestureDetector(
                                     behavior: HitTestBehavior.opaque,
                                     onTap: () => onSelected(i),
@@ -533,14 +551,61 @@ class _GlassBottomBar extends StatelessWidget {
                                         mainAxisAlignment:
                                             MainAxisAlignment.center,
                                         children: [
-                                          Icon(
-                                            i == selectedIndex
-                                                ? _navItems[i].selectedIcon
-                                                : _navItems[i].icon,
-                                            size: 20,
-                                            color: i == selectedIndex
-                                                ? activeColor
-                                                : idleColor,
+                                          Stack(
+                                            clipBehavior: Clip.none,
+                                            children: [
+                                              Icon(
+                                                i == selectedIndex
+                                                    ? _navItems[i].selectedIcon
+                                                    : _navItems[i].icon,
+                                                size: 20,
+                                                color: i == selectedIndex
+                                                    ? activeColor
+                                                    : idleColor,
+                                              ),
+                                              if (i == 3 && unreadCount > 0)
+                                                Positioned(
+                                                  right: -10,
+                                                  top: -6,
+                                                  child: Container(
+                                                    constraints:
+                                                        const BoxConstraints(
+                                                          minWidth: 16,
+                                                          minHeight: 16,
+                                                        ),
+                                                    padding:
+                                                        const EdgeInsets.symmetric(
+                                                          horizontal: 3,
+                                                        ),
+                                                    decoration: BoxDecoration(
+                                                      color: AppColors.like,
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                            AppRadius.pill,
+                                                          ),
+                                                      border: Border.all(
+                                                        color: AppColors
+                                                            .background,
+                                                        width: 1,
+                                                      ),
+                                                    ),
+                                                    alignment: Alignment.center,
+                                                    child: Text(
+                                                      unreadCount > 99
+                                                          ? '99+'
+                                                          : '$unreadCount',
+                                                      style: const TextStyle(
+                                                        color: AppColors.white,
+                                                        fontSize:
+                                                            AppTextSize.caption,
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                        height: 1,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                            ],
                                           ),
                                           const SizedBox(height: 1),
                                           Text(
@@ -1439,6 +1504,7 @@ class _SearchPageState extends State<SearchPage> {
               Expanded(
                 child: TextField(
                   controller: _controller,
+                  autofocus: true,
                   textInputAction: TextInputAction.search,
                   onSubmitted: (_) => _search(),
                   decoration: const InputDecoration(
@@ -2084,9 +2150,10 @@ Map<String, String> _searchImageHeaders(String platform) {
 }
 
 class InboxPage extends StatefulWidget {
-  const InboxPage({super.key, this.active = false});
+  const InboxPage({super.key, this.active = false, this.onUnreadChanged});
 
   final bool active;
+  final ValueChanged<int>? onUnreadChanged;
 
   @override
   State<InboxPage> createState() => _InboxPageState();
@@ -2127,7 +2194,10 @@ class _InboxPageState extends State<InboxPage> {
         ),
         Offstage(
           offstage: _tab != 0,
-          child: UnifiedInboxSection(active: widget.active && _tab == 0),
+          child: UnifiedInboxSection(
+            active: widget.active && _tab == 0,
+            onUnreadChanged: widget.onUnreadChanged,
+          ),
         ),
         Offstage(
           offstage: _tab != 1,
@@ -2686,9 +2756,14 @@ class _UnifiedInboxEntry {
 }
 
 class UnifiedInboxSection extends StatefulWidget {
-  const UnifiedInboxSection({super.key, this.active = false});
+  const UnifiedInboxSection({
+    super.key,
+    this.active = false,
+    this.onUnreadChanged,
+  });
 
   final bool active;
+  final ValueChanged<int>? onUnreadChanged;
 
   @override
   State<UnifiedInboxSection> createState() => _UnifiedInboxSectionState();
@@ -2707,6 +2782,7 @@ class _UnifiedInboxSectionState extends State<UnifiedInboxSection> {
   String _douyinOwnUid = '';
   Map<String, dynamic> _douyinReadState = {};
   int _requestVersion = 0;
+  int _lastUnread = -1;
 
   @override
   void initState() {
@@ -3140,6 +3216,16 @@ class _UnifiedInboxSectionState extends State<UnifiedInboxSection> {
       if (byTime != 0) return byTime;
       return a.name.compareTo(b.name);
     });
+    final totalUnread = entries.fold<int>(
+      0,
+      (sum, entry) => sum + entry.unread,
+    );
+    if (totalUnread != _lastUnread) {
+      _lastUnread = totalUnread;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.onUnreadChanged?.call(totalUnread);
+      });
+    }
     final noLogin = !biliLogged && !douyinLogged;
     return GlassPanel(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
