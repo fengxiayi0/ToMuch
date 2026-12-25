@@ -694,6 +694,7 @@ fn normalize_comment(c: &Value) -> Value {
         "root": value_as_string(&c["root"]),
         "parent": value_as_string(&c["parent"]),
         "liked": c["action"].as_i64().unwrap_or(0) == 1,
+        "action": c["action"].as_i64().unwrap_or(0),
     })
 }
 
