@@ -165,25 +165,35 @@ class ReadingFetcher {
   static Future<(List<ReadingItem>, String?, ReadingPlatform)> _fetchOne(
     ReadingPlatform platform,
   ) async {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
-    try {
-      final request = await client.getUrl(Uri.parse(endpointFor(platform)));
-      _headers.forEach(request.headers.set);
-      final response = await request.close().timeout(
-        const Duration(seconds: 12),
-      );
-      final body = await utf8.decoder.bind(response).join();
-      if (response.statusCode != 200) {
-        return (<ReadingItem>[], 'HTTP ${response.statusCode}', platform);
+    // HarmonyOS devices can have high packet loss / slow TLS handshakes to the
+    // public aggregate host. Retry one transient transport failure before
+    // surfacing an error so a single lost connection does not empty a source.
+    String? lastError;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      final client = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 10);
+      try {
+        final request = await client.getUrl(Uri.parse(endpointFor(platform)));
+        _headers.forEach(request.headers.set);
+        final response = await request.close().timeout(
+          const Duration(seconds: 12),
+        );
+        final body = await utf8.decoder.bind(response).join();
+        if (response.statusCode != 200) {
+          return (<ReadingItem>[], 'HTTP ${response.statusCode}', platform);
+        }
+        final decoded = jsonDecode(body);
+        return (parseReadingPayload(platform.key, decoded), null, platform);
+      } catch (e) {
+        lastError = e.toString().replaceFirst('FormatException: ', '');
+      } finally {
+        client.close(force: true);
       }
-      final decoded = jsonDecode(body);
-      return (parseReadingPayload(platform.key, decoded), null, platform);
-    } catch (e) {
-      final text = e.toString().replaceFirst('FormatException: ', '');
-      return (<ReadingItem>[], text, platform);
-    } finally {
-      client.close(force: true);
+      if (attempt == 0) {
+        await Future<void>.delayed(const Duration(milliseconds: 350));
+      }
     }
+    return (<ReadingItem>[], lastError ?? '网络错误', platform);
   }
 }
 
