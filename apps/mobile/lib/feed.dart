@@ -326,7 +326,17 @@ Widget _glassCommentComposer({
               ),
             ),
           ),
-          const SizedBox(width: 6),
+          const SizedBox(width: 2),
+          IconButton(
+            tooltip: '表情',
+            onPressed: () => _showCommentEmojiPicker(context, controller),
+            icon: const Icon(
+              Icons.emoji_emotions_outlined,
+              color: AppColors.white70,
+              size: AppIconSize.lg,
+            ),
+          ),
+          const SizedBox(width: 2),
           ValueListenableBuilder<TextEditingValue>(
             valueListenable: controller,
             builder: (context, value, _) {
@@ -353,6 +363,84 @@ Widget _glassCommentComposer({
         ],
       ),
     ),
+  );
+}
+
+Future<void> _showCommentEmojiPicker(
+  BuildContext context,
+  TextEditingController controller,
+) async {
+  const emojis = [
+    '😀',
+    '😂',
+    '😍',
+    '😭',
+    '😅',
+    '🤔',
+    '👍',
+    '👏',
+    '❤️',
+    '🔥',
+    '🎉',
+    '🙏',
+  ];
+  final emoji = await showModalBottomSheet<String>(
+    context: context,
+    backgroundColor: AppColors.surface,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(
+        top: Radius.circular(AppRadius.sheetLarge),
+      ),
+    ),
+    builder: (sheetContext) => SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              '插入表情',
+              style: TextStyle(
+                color: AppColors.textPrimary,
+                fontSize: AppTextSize.titleSmall,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            Wrap(
+              spacing: AppSpacing.xs,
+              runSpacing: AppSpacing.xs,
+              children: [
+                for (final item in emojis)
+                  InkWell(
+                    borderRadius: BorderRadius.circular(AppRadius.xs),
+                    onTap: () => Navigator.of(sheetContext).pop(item),
+                    child: SizedBox(
+                      width: 44,
+                      height: 44,
+                      child: Center(
+                        child: Text(item, style: const TextStyle(fontSize: 24)),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+  if (emoji == null) return;
+  final selection = controller.selection;
+  final text = controller.text;
+  final start = selection.isValid ? selection.start : text.length;
+  final end = selection.isValid ? selection.end : text.length;
+  final next = text.replaceRange(start, end, emoji);
+  controller.value = TextEditingValue(
+    text: next,
+    selection: TextSelection.collapsed(offset: start + emoji.length),
   );
 }
 
