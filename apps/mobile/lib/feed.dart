@@ -2484,6 +2484,10 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
         _showMessage('请先在「我的」登录抖音');
         return;
       }
+      if (!DouyinSession.hasTicketGuard) {
+        _showMessage(DouyinSession.ticketGuardMissingMessage);
+        return;
+      }
       setState(() => _followBusy = true);
       final next = !entry.authorFollowed;
       try {
@@ -2682,6 +2686,10 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
     if (entry.isDouyin) {
       if (!DouyinSession.isLoggedIn) {
         _showMessage('请先在「我的」登录抖音');
+        return;
+      }
+      if (!DouyinSession.hasTicketGuard) {
+        _showMessage(DouyinSession.ticketGuardMissingMessage);
         return;
       }
     } else {
@@ -4081,6 +4089,10 @@ class _AuthorProfilePageState extends State<AuthorProfilePage> {
         _showMessage('请先在「我的」登录抖音');
         return;
       }
+      if (!DouyinSession.hasTicketGuard) {
+        _showMessage(DouyinSession.ticketGuardMissingMessage);
+        return;
+      }
       setState(() => _followBusy = true);
       final next = !_followed;
       try {
@@ -4840,7 +4852,8 @@ class _CommentsSheetState extends State<CommentsSheet> {
   String get _hint {
     if (widget.item.isDouyin) {
       if (!DouyinSession.isLoggedIn) return '登录抖音后可发评论';
-      if (!DouyinSession.hasTicketGuard) return '抖音登录态不完整，请重新扫码';
+      if (!DouyinSession.hasTicketGuard)
+        return '抖音登录态不完整（缺少 TicketGuard 证书），请到「我的」重新登录抖音';
       return '发一条友善的评论';
     }
     if (!BilibiliSession.isLoggedIn) return '登录 B站后可发评论';
@@ -5471,7 +5484,8 @@ class _RepliesSheetState extends State<RepliesSheet> {
   String get _hint {
     if (widget.item.isDouyin) {
       if (!DouyinSession.isLoggedIn) return '登录抖音后可回复';
-      if (!DouyinSession.hasTicketGuard) return '抖音登录态不完整，请重新扫码';
+      if (!DouyinSession.hasTicketGuard)
+        return '抖音登录态不完整（缺少 TicketGuard 证书），请到「我的」重新登录抖音';
       return '回复 ${widget.root.userName}';
     }
     if (!BilibiliSession.isLoggedIn) return '登录 B站后可回复';
@@ -6199,6 +6213,9 @@ class _ShareFriendPickerState extends State<_ShareFriendPicker> {
           throw StateError('${decoded['message'] ?? '发送失败'} (code=$code)');
         }
       } else {
+        if (!DouyinSession.hasTicketGuard) {
+          throw StateError(DouyinSession.ticketGuardMissingMessage);
+        }
         final conversation = friend.data;
         final shortId = '${conversation['conversationShortId'] ?? ''}'.trim();
         final type =

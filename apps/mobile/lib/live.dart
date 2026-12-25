@@ -1481,6 +1481,10 @@ class _LiveRoomPageState extends State<LiveRoomPage>
       setState(() => _notice = '请先在「我的」登录抖音');
       return;
     }
+    if (widget.room.isDouyin && !DouyinSession.hasTicketGuard) {
+      setState(() => _notice = DouyinSession.ticketGuardMissingMessage);
+      return;
+    }
     if (!widget.room.isDouyin && !BilibiliSession.isLoggedIn) {
       setState(() => _notice = '请先在「我的」登录 B站');
       return;

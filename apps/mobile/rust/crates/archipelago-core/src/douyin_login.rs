@@ -698,6 +698,12 @@ fn cookie_value(cookie: &str, name: &str) -> Option<String> {
     })
 }
 
+fn ticket_guard_ready(ticket: &str, ts_sign: &str, server_cert: Option<&str>) -> bool {
+    !ticket.is_empty()
+        && !ts_sign.is_empty()
+        && server_cert.is_some_and(|value| !value.is_empty())
+}
+
 fn status_json(session: Option<&DouyinSession>) -> Value {
     match session {
         None => json!({
@@ -709,7 +715,11 @@ fn status_json(session: Option<&DouyinSession>) -> Value {
         Some(session) => json!({
             "loggedIn": session.has_session_cookie(),
             "hasSession": session.has_session_cookie(),
-            "hasTicketGuard": !session.ticket.is_empty() && !session.ts_sign.is_empty(),
+            "hasTicketGuard": ticket_guard_ready(
+                &session.ticket,
+                &session.ts_sign,
+                session.server_cert.as_deref(),
+            ),
             "hasServerCert": session.server_cert.as_deref().is_some_and(|v| !v.is_empty()),
             "cookieCount": session.cookie.split(';').filter(|v| !v.trim().is_empty()).count(),
         }),
@@ -1716,9 +1726,19 @@ pub async fn login_poll_json() -> Result<String, String> {
     }
     collect_post_login_cookies(flow).await;
     verify_client_cert(flow);
+    // A failed pre-login server_cert fetch used to leave the session with ticket
+    // and ts_sign but no server certificate, so writes failed until re-login.
+    // Retry now that the login cookie and ticket guard data exist.
+    if let Err(error) = fetch_server_cert(flow).await {
+        eprintln!("douyin login server cert post-login retry: {error}");
+    }
     let session = build_session(flow);
     let has_session = session.has_session_cookie();
-    let has_ticket = !session.ticket.is_empty() && !session.ts_sign.is_empty();
+    let has_ticket = ticket_guard_ready(
+        &session.ticket,
+        &session.ts_sign,
+        session.server_cert.as_deref(),
+    );
     if has_session {
         if let Ok(mut guard) = session_cell().lock() {
             *guard = Some(session);
@@ -3321,5 +3341,45 @@ mod live_hls_tests {
             }
         });
         assert_eq!(douyin_live_hls(&room), "https://pull.example/live.m3u8");
+    }
+}
+
+#[cfg(test)]
+mod ticket_guard_tests {
+    use super::{status_json, ticket_guard_ready, DouyinKey, DouyinSession};
+
+    fn session_with_cert(cert: Option<&str>) -> DouyinSession {
+        DouyinSession {
+            schema: 1,
+            cookie: "sessionid=test".to_string(),
+            key: DouyinKey::generate().unwrap(),
+            ticket: "ticket".to_string(),
+            ts_sign: "ts-sign".to_string(),
+            client_cert: "pub.client".to_string(),
+            server_cert: cert.map(str::to_string),
+            sec_ts: None,
+            ms_token: None,
+            webid: None,
+            user_uid: None,
+            created_at: 0,
+        }
+    }
+
+    #[test]
+    fn session_has_ticket_guard_requires_server_cert() {
+        assert_eq!(status_json(Some(&session_with_cert(None)))["hasTicketGuard"], false);
+        assert_eq!(
+            status_json(Some(&session_with_cert(Some("cert"))))["hasTicketGuard"],
+            true
+        );
+    }
+
+    #[test]
+    fn ticket_guard_requires_ticket_sign_and_server_cert() {
+        assert!(ticket_guard_ready("t", "s", Some("cert")));
+        assert!(!ticket_guard_ready("", "s", Some("cert")));
+        assert!(!ticket_guard_ready("t", "", Some("cert")));
+        assert!(!ticket_guard_ready("t", "s", None));
+        assert!(!ticket_guard_ready("t", "s", Some("")));
     }
 }

@@ -4348,6 +4348,10 @@ class _DouyinChatPageState extends State<DouyinChatPage> {
       setState(() => _sendError = '请先在「我的」登录抖音');
       return;
     }
+    if (!DouyinSession.hasTicketGuard) {
+      setState(() => _sendError = DouyinSession.ticketGuardMissingMessage);
+      return;
+    }
     setState(() {
       _sending = true;
       _sendError = null;
@@ -4938,7 +4942,11 @@ class _BilibiliLoginCardState extends State<BilibiliLoginCard> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      loggedIn ? '已登录' : '扫码 / 网页登录',
+                      loggedIn
+                          ? (DouyinSession.hasTicketGuard
+                                ? '已登录'
+                                : '已登录 · 写操作证书缺失，请重新登录')
+                          : '扫码 / 网页登录',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ],
@@ -5308,7 +5316,10 @@ class _DouyinLoginPageState extends State<DouyinLoginPage>
         }
         await DouyinSession.saveFromRust();
         if (!mounted) return;
-        setState(() => _status = '登录成功');
+        final hasServerCert = decoded['hasServerCert'] == true;
+        setState(
+          () => _status = hasServerCert ? '登录成功' : '登录成功，但写操作证书缺失，请重新登录',
+        );
         await Future<void>.delayed(const Duration(milliseconds: 600));
         if (mounted) Navigator.of(context).pop(true);
       }
