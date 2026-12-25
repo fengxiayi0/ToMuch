@@ -503,6 +503,65 @@ class GlassPanel extends StatelessWidget {
   }
 }
 
+/// Inline error/notice state used inside lists and conversation pages.
+/// It keeps the message text intact, but replaces raw red Text with a
+/// consistent, readable glass-like notice.
+class AppInlineNotice extends StatelessWidget {
+  const AppInlineNotice({
+    super.key,
+    required this.message,
+    this.icon = Icons.error_outline_rounded,
+    this.compact = false,
+  });
+
+  final String message;
+  final IconData icon;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      liveRegion: true,
+      label: message,
+      child: Container(
+        padding: EdgeInsets.symmetric(
+          horizontal: AppSpacing.md,
+          vertical: compact ? AppSpacing.sm : AppSpacing.md,
+        ),
+        decoration: BoxDecoration(
+          color: AppColors.error.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(AppRadius.md),
+          border: Border.all(
+            color: AppColors.error.withValues(alpha: 0.34),
+            width: 0.8,
+          ),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(
+              icon,
+              color: AppColors.error,
+              size: compact ? AppIconSize.xs : AppIconSize.sm,
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(
+              child: Text(
+                message,
+                style: TextStyle(
+                  color: AppColors.error,
+                  fontSize: compact ? AppTextSize.label : AppTextSize.bodySmall,
+                  height: 1.35,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// Shared 44x44 glass icon button for video/overlay controls. It never uses
 /// BackdropFilter; the glass look is gradient + border + shadow.
 class AppGlassIconButton extends StatelessWidget {

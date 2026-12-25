@@ -487,11 +487,8 @@ class _BilibiliPopularSectionState extends State<BilibiliPopularSection> {
           if (_loading) const LinearProgressIndicator(),
           if (_error != null)
             Padding(
-              padding: const EdgeInsets.only(top: 8, right: 8),
-              child: Text(
-                '加载失败：$_error',
-                style: TextStyle(color: theme.colorScheme.error),
-              ),
+              padding: const EdgeInsets.only(top: AppSpacing.sm),
+              child: AppInlineNotice(message: '加载失败：$_error'),
             ),
           if (!_loading && _error == null && _items.isEmpty)
             const Padding(
@@ -2242,13 +2239,10 @@ class _NotificationsSectionState extends State<NotificationsSection> {
             ),
           if (_error != null)
             Padding(
-              padding: const EdgeInsets.only(top: 6, right: 8),
-              child: Text(
-                '部分提醒加载失败：$_error',
-                style: TextStyle(
-                  color: theme.colorScheme.error,
-                  fontSize: AppTextSize.label,
-                ),
+              padding: const EdgeInsets.only(top: AppSpacing.sm),
+              child: AppInlineNotice(
+                message: '部分提醒加载失败：$_error',
+                compact: true,
               ),
             ),
           if (_loaded && !noLogin && filtered.isEmpty)
@@ -3038,10 +3032,9 @@ class _UnifiedInboxSectionState extends State<UnifiedInboxSection> {
           if (_loading) const LinearProgressIndicator(),
           if (_error != null)
             Padding(
-              padding: const EdgeInsets.only(top: 8, right: 8),
-              child: Text(
-                '加载失败：$_error\n若提示登录态异常，请到“我的”重新登录',
-                style: TextStyle(color: theme.colorScheme.error),
+              padding: const EdgeInsets.only(top: AppSpacing.sm),
+              child: AppInlineNotice(
+                message: '加载失败：$_error\n若提示登录态异常，请到“我的”重新登录',
               ),
             ),
           if (!_loading && _error == null && entries.isEmpty)
@@ -3354,11 +3347,8 @@ class _BilibiliInboxSectionState extends State<BilibiliInboxSection> {
           if (_loading) const LinearProgressIndicator(),
           if (_error != null)
             Padding(
-              padding: const EdgeInsets.only(top: 8, right: 8),
-              child: Text(
-                '加载失败：$_error',
-                style: TextStyle(color: theme.colorScheme.error),
-              ),
+              padding: const EdgeInsets.only(top: AppSpacing.sm),
+              child: AppInlineNotice(message: '加载失败：$_error'),
             ),
           if (!_loading && _error == null && _sessions.isEmpty)
             Padding(
@@ -3814,11 +3804,8 @@ class _BilibiliChatPageState extends State<BilibiliChatPage> {
           if (_loading) const LinearProgressIndicator(),
           if (_error != null)
             Padding(
-              padding: const EdgeInsets.all(12),
-              child: Text(
-                '加载失败：$_error',
-                style: TextStyle(color: theme.colorScheme.error),
-              ),
+              padding: const EdgeInsets.all(AppSpacing.md),
+              child: AppInlineNotice(message: '加载失败：$_error'),
             ),
           Expanded(
             child: _messages.isEmpty
@@ -4049,10 +4036,9 @@ class _DouyinInboxSectionState extends State<DouyinInboxSection> {
           if (_loading) const LinearProgressIndicator(),
           if (_error != null)
             Padding(
-              padding: const EdgeInsets.only(top: 8, right: 8),
-              child: Text(
-                '加载失败：$_error\n若提示登录态异常，请到“我的”点抖音“重新登录”',
-                style: TextStyle(color: theme.colorScheme.error),
+              padding: const EdgeInsets.only(top: AppSpacing.sm),
+              child: AppInlineNotice(
+                message: '加载失败：$_error\n若提示登录态异常，请到“我的”点抖音“重新登录”',
               ),
             ),
           if (!_loading && _error == null && _conversations.isEmpty)
@@ -4560,11 +4546,8 @@ class _DouyinChatPageState extends State<DouyinChatPage> {
           if (_loading) const LinearProgressIndicator(),
           if (_error != null)
             Padding(
-              padding: const EdgeInsets.all(12),
-              child: Text(
-                '加载失败：$_error',
-                style: TextStyle(color: theme.colorScheme.error),
-              ),
+              padding: const EdgeInsets.all(AppSpacing.md),
+              child: AppInlineNotice(message: '加载失败：$_error'),
             ),
           Expanded(
             child: _messages.isEmpty
