@@ -1752,13 +1752,110 @@ class _FeedPageState extends State<FeedPage> {
     );
   }
 
+  Future<List<ReelEntry>> _fetchBilibiliFollowingEntries() async {
+    final cookie = BilibiliSession.cookie ?? '';
+    if (cookie.isEmpty) return const [];
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
+    try {
+      final request = await client.getUrl(
+        Uri.parse(
+          'https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/all'
+          '?type=video&timezone_offset=-480&features=itemOpusStyle',
+        ),
+      );
+      request.headers.set(HttpHeaders.userAgentHeader, _bilibiliVideoUA);
+      request.headers.set(HttpHeaders.cookieHeader, cookie);
+      request.headers.set(HttpHeaders.refererHeader, 'https://t.bilibili.com/');
+      request.headers.set(
+        HttpHeaders.acceptHeader,
+        'application/json,text/plain,*/*',
+      );
+      final response = await request.close().timeout(
+        const Duration(seconds: 8),
+      );
+      if (response.statusCode != 200) return const [];
+      final body = await utf8.decoder.bind(response).join();
+      final decoded = jsonDecode(body);
+      if (decoded is! Map || decoded['code'] != 0) return const [];
+      final data = decoded['data'];
+      final items = data is Map ? data['items'] : null;
+      if (items is! List) return const [];
+      final result = <ReelEntry>[];
+      for (final raw in items) {
+        if (raw is! Map) continue;
+        final modules = raw['modules'];
+        if (modules is! Map) continue;
+        final dynamicModule = modules['module_dynamic'];
+        final major = dynamicModule is Map ? dynamicModule['major'] : null;
+        final archive = major is Map ? major['archive'] : null;
+        if (archive is! Map) continue;
+        final bvid = _text(archive['bvid']);
+        if (bvid.isEmpty) continue;
+        final author = modules['module_author'];
+        final authorMap = author is Map ? author : const <String, dynamic>{};
+        final stat = archive['stat'];
+        final statMap = stat is Map ? stat : const <String, dynamic>{};
+        final title = _text(archive['title']);
+        result.add(
+          ReelEntry(
+            platform: 'bilibili',
+            id: bvid,
+            aid: _asInt(archive['aid']),
+            title: title,
+            authorName: _text(authorMap['name']),
+            authorAvatar: _normalizeUrl(_text(authorMap['face'])),
+            authorId: _text(authorMap['mid']),
+            authorFollowed: true,
+            cover: _normalizeUrl(_text(archive['cover'])),
+            directVideoUrl: null,
+            likeCount: _asInt(statMap['like']),
+            commentCount: _asInt(statMap['reply']),
+            shareCount: _asInt(statMap['share']),
+            liked: false,
+            likeStateKnown: false,
+            tags: _hashtagsFromText(title),
+            category: '',
+            contentType: 'video',
+            durationMs:
+                _durationFromText(_text(archive['duration_text'])) * 1000,
+          ),
+        );
+      }
+      return result;
+    } catch (_) {
+      return const [];
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  int _durationFromText(String value) {
+    final parts = value.split(':').map(int.tryParse).toList();
+    if (parts.isEmpty || parts.any((part) => part == null)) return 0;
+    var seconds = 0;
+    for (final part in parts) {
+      seconds = seconds * 60 + part!;
+    }
+    return seconds;
+  }
+
   Future<void> _openFollowingChannel() async {
-    final followed = _items.where((entry) => entry.authorFollowed).toList();
+    final localFollowed = _items
+        .where((entry) => entry.authorFollowed)
+        .toList();
+    final biliFollowed = BilibiliSession.isLoggedIn
+        ? await _fetchBilibiliFollowingEntries()
+        : const <ReelEntry>[];
+    final followed = <ReelEntry>[];
+    final seen = <String>{};
+    for (final entry in [...biliFollowed, ...localFollowed]) {
+      if (seen.add('${entry.platform}:${entry.id}')) followed.add(entry);
+    }
+    if (!mounted) return;
     if (followed.isEmpty) {
-      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('当前推荐流中暂无已关注作者，关注作者后可在这里查看'),
+          content: Text('当前没有可展示的关注视频，请先在 B站或推荐流关注作者'),
           duration: Duration(seconds: 2),
         ),
       );
