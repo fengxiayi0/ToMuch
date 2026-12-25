@@ -40,3 +40,7 @@ node_modules/
 /docs/images/
 /docs/review-20261223.md
 /docs/spike-log.md
+
+# Python
+__pycache__/
+*.py[cod]

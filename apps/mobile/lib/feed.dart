@@ -1541,10 +1541,6 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
   bool _settingsOpen = false;
   bool _autoplayHandled = false;
   Offset? _primaryDownPosition;
-  int? _primaryPointer;
-  Timer? _rawLongPressTimer;
-  Offset? _rawLongPressStart;
-  bool _rawLongPressTriggered = false;
   bool _commentsOpen = false;
   bool _startedLocked = false;
   bool _cleanGestureHandled = false;
@@ -2096,7 +2092,7 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
       final controller = VideoPlayerController.networkUrl(
         Uri.parse(playbackUrl),
         httpHeaders: videoHeaders,
-        viewType: nativeVideoViewType,
+        viewType: preferredVideoViewType,
       );
       await controller.initialize();
       await controller.setLooping(!AppSettings.autoplayNext.value);
@@ -2190,7 +2186,6 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
 
   @override
   void dispose() {
-    _cancelRawLongPressTimer();
     _stopDwell();
     WidgetsBinding.instance.removeObserver(this);
     widget.commentsCloseSignal?.removeListener(_handleCommentsCloseSignal);
@@ -2276,44 +2271,18 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
 
   void _handlePointerDown(PointerDownEvent event) {
     if (_commentsOpen) return;
-    if (_pointers.isEmpty) {
-      _primaryDownPosition = event.localPosition;
-      _primaryPointer = event.pointer;
-      debugPrint('[feed-raw] down x=${event.localPosition.dx} y=${event.localPosition.dy}');
-    }
+    if (_pointers.isEmpty) _primaryDownPosition = event.localPosition;
     _pointers[event.pointer] = event.localPosition;
     if (_pointers.length == 2) {
       final values = _pointers.values.take(2).toList();
       _pinchStartDistance = (values[0] - values[1]).distance;
       _cleanGestureHandled = false;
-      _cancelRawLongPressTimer();
-    } else if (_pointers.length == 1) {
-      _scheduleRawLongPress();
     }
   }
 
   void _handlePointerMove(PointerMoveEvent event) {
     if (!_pointers.containsKey(event.pointer)) return;
     _pointers[event.pointer] = event.localPosition;
-    if (event.pointer == _primaryPointer) {
-      final start = _rawLongPressStart;
-      if (!_rawLongPressTriggered && start != null) {
-        if ((event.localPosition - start).distance > 18) {
-          _cancelRawLongPressTimer();
-        }
-      } else if (_rawLongPressTriggered &&
-          _longPressing &&
-          !_centerLongPressing &&
-          _longPressAction == null) {
-        if (event.localPosition.dy - _rawLongPressStart!.dy > 60) {
-          setState(
-            () => _longPressAction = _startedLocked
-                ? _LongPressSpeedAction.unlock
-                : _LongPressSpeedAction.lock,
-          );
-        }
-      }
-    }
     if (_commentsOpen || _cleanGestureHandled || _pointers.length < 2) return;
     final start = _pinchStartDistance;
     if (start == null || start <= 0) return;
@@ -2329,85 +2298,22 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
     }
   }
 
-  void _handlePointerUp(PointerEvent event, {bool cancelled = false}) {
-    final wasPrimary = event.pointer == _primaryPointer;
-    debugPrint('[feed-raw] up/cancel cancelled=$cancelled primary=$wasPrimary rawTriggered=$_rawLongPressTriggered pointers=${_pointers.length}');
+  void _handlePointerUp(PointerEvent event) {
     _pointers.remove(event.pointer);
-    if (_rawLongPressTriggered && wasPrimary) {
-      _rawLongPressTriggered = false;
-      if (cancelled) {
-        _handleLongPressCancel();
-      } else {
-        _handleLongPressEnd(
-          LongPressEndDetails(
-            globalPosition: event.position,
-            localPosition: event.localPosition,
-            velocity: Velocity.zero,
-          ),
-        );
-      }
-    }
     if (_pointers.length < 2) _pinchStartDistance = null;
     if (_pointers.isEmpty) {
       _cleanGestureHandled = false;
       _primaryDownPosition = null;
-      _primaryPointer = null;
-      _rawLongPressStart = null;
-      _cancelRawLongPressTimer();
     }
-  }
-
-  void _cancelRawLongPressTimer() {
-    _rawLongPressTimer?.cancel();
-    _rawLongPressTimer = null;
-    if (!_rawLongPressTriggered) _rawLongPressStart = null;
-  }
-
-  void _scheduleRawLongPress() {
-    _rawLongPressTimer?.cancel();
-    _rawLongPressTriggered = false;
-    _rawLongPressStart = null;
-    final controller = _controller;
-    if (controller == null ||
-        !controller.value.isInitialized ||
-        _commentsOpen ||
-        _centerLongPressing ||
-        _longPressing) {
-      return;
-    }
-    final down = _primaryDownPosition;
-    if (down == null) return;
-    _rawLongPressStart = down;
-    _rawLongPressTimer = Timer(const Duration(milliseconds: 520), () {
-      _rawLongPressTimer = null;
-      if (!mounted ||
-          _commentsOpen ||
-          _centerLongPressing ||
-          _longPressing ||
-          _pointers.length != 1) {
-        return;
-      }
-      final start = _rawLongPressStart;
-      final current = _pointers[_primaryPointer];
-      if (start == null || current == null || (current - start).distance > 18) {
-        return;
-      }
-      _rawLongPressTriggered = true;
-      debugPrint('[feed-raw] timer fired at $current');
-      _handleLongPressStart(
-        LongPressStartDetails(globalPosition: current, localPosition: current),
-      );
-    });
   }
 
   void _handleLongPressStart(LongPressStartDetails details) {
     final controller = _controller;
     if (controller == null || !controller.value.isInitialized) return;
-    if (_commentsOpen || _centerLongPressing || _longPressing) return;
+    if (_commentsOpen) return;
     final width = MediaQuery.sizeOf(context).width;
     final downX = (_primaryDownPosition ?? details.localPosition).dx;
     final isSide = downX <= width * 0.2 || downX >= width * 0.8;
-    debugPrint('[feed-raw] longpress start side=$isSide x=$downX');
     if (!isSide) {
       setState(() => _centerLongPressing = true);
       unawaited(HapticFeedback.lightImpact());
@@ -2860,8 +2766,8 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
     final video = Listener(
       onPointerDown: _handlePointerDown,
       onPointerMove: _handlePointerMove,
-      onPointerUp: (event) => _handlePointerUp(event),
-      onPointerCancel: (event) => _handlePointerUp(event, cancelled: true),
+      onPointerUp: _handlePointerUp,
+      onPointerCancel: _handlePointerUp,
       child: GestureDetector(
         onTap: widget.cleanMode
             ? () => widget.onCleanModeChanged?.call(false)
