@@ -3865,6 +3865,7 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
   ) {
     final raw = controller.value.size;
     final size = raw.width > 0 && raw.height > 0 ? raw : fallbackSize;
+    final platformView = controller.viewType == VideoViewType.platformView;
     final video = videoRenderPolicy.useNativeSurface
         ? AndroidVideoSurface(playerId: controller.playerId)
         : VideoPlayer(controller);
@@ -3873,7 +3874,7 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
         child: AspectRatio(aspectRatio: size.width / size.height, child: video),
       );
     }
-    if (videoRenderPolicy.useNativeSurface) {
+    if (videoRenderPolicy.useNativeSurface || platformView) {
       // Native platform views cannot be transformed through FittedBox. Keep the
       // native surface untransformed until its own scale/crop is applied.
       return SizedBox.expand(child: video);

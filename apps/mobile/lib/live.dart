@@ -1815,9 +1815,9 @@ class _LiveRoomPageState extends State<LiveRoomPage>
         alignment: alignment,
         child: AspectRatio(
           aspectRatio: aspect,
-          // Live rooms always use the Flutter texture output: native platform
-          // views (Android SurfaceView/TextureView and OHOS HCPP XComponent)
-          // are composed above Flutter and hide scrolling danmaku/controls.
+          // OHOS live uses HCPP platform view and was verified with scrolling
+          // danmaku, chat and fullscreen controls above it; Android uses the
+          // native surface attachment on the texture controller.
           child: VideoPlayer(controller),
         ),
       );

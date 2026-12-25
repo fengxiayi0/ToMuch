@@ -10,13 +10,15 @@ const bool _androidPlatformViewSetting = bool.fromEnvironment(
   defaultValue: true,
 );
 
-/// HarmonyOS live rooms use the Flutter texture path by default so that
-/// Flutter danmaku and fullscreen controls stay above the video. HCPP's
-/// native XComponent currently sits above Flutter widgets, which hides those
-/// overlays. Set OHOS_LIVE_NATIVE=true only for native-render experiments.
+/// HarmonyOS uses HCPP platform views for feed/live video. On the current
+/// engine + HCPP configuration the native XComponent is composited below the
+/// Flutter layer: feed/live overlays, comments, danmaku and fullscreen controls
+/// were verified on XTS. Platform view removes the external-texture path that
+/// repeatedly produced 40601000. Set OHOS_LIVE_NATIVE=false only for texture
+/// diagnostics.
 const bool _ohosLiveNativeSetting = bool.fromEnvironment(
   'OHOS_LIVE_NATIVE',
-  defaultValue: false,
+  defaultValue: true,
 );
 
 final bool _androidNativeSurface =
@@ -49,8 +51,12 @@ final VideoViewType liveVideoViewType =
     ? VideoViewType.platformView
     : VideoViewType.textureView;
 
-/// Feed playback controllers always use the texture-capable controller;
-/// Android swaps the output to its native surface.
-final VideoViewType feedVideoViewType = VideoViewType.textureView;
+/// Android keeps the texture controller and swaps output to its native
+/// surface. HarmonyOS feed uses HCPP platform view (verified with overlays and
+/// zero 40601000 in feed/live stress tests), avoiding the external-texture
+/// empty-buffer error.
+final VideoViewType feedVideoViewType = Platform.operatingSystem == 'ohos'
+    ? VideoViewType.platformView
+    : VideoViewType.textureView;
 
 final VideoViewType preferredVideoViewType = VideoViewType.textureView;
