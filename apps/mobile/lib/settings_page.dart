@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'design_tokens.dart';
+
 import 'glass.dart';
 import 'settings.dart';
 import 'video_stats_page.dart';
@@ -13,7 +15,7 @@ class SettingsPage extends StatelessWidget {
     return GlassScaffold(
       appBar: AppBar(
         title: const Text('设置'),
-        backgroundColor: Colors.transparent,
+        backgroundColor: AppColors.transparent,
         elevation: 0,
       ),
       body: ListView(
@@ -100,7 +102,10 @@ class SettingsPage extends StatelessWidget {
                         SizedBox(height: 2),
                         Text(
                           '推荐流使用游客身份，评论、点赞、关注仍用当前账号',
-                          style: TextStyle(fontSize: 12, color: Colors.white60),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: AppColors.white60,
+                          ),
                         ),
                       ],
                     ),
@@ -150,6 +155,42 @@ class SettingsPage extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 8),
+          ValueListenableBuilder<int>(
+            valueListenable: AppSettings.danmakuFps,
+            builder: (context, value, _) => GlassPanel(
+              margin: EdgeInsets.zero,
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    '滚动弹幕帧率',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    '横屏/竖屏共用，默认 30fps；更高更流畅，也更耗电。下方聊天列表不受影响。',
+                    style: TextStyle(fontSize: 12, color: AppColors.white60),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final option in AppSettings.danmakuFpsValues)
+                        ChoiceChip(
+                          label: Text('${option}fps'),
+                          selected: value == option,
+                          onSelected: (selected) {
+                            if (selected) AppSettings.setDanmakuFps(option);
+                          },
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
           ValueListenableBuilder<bool>(
             valueListenable: AppSettings.autoplayNext,
             builder: (context, value, _) => GlassPanel(
@@ -168,7 +209,10 @@ class SettingsPage extends StatelessWidget {
                         SizedBox(height: 2),
                         Text(
                           '关闭后当前视频循环播放；播放中长按中间也可修改',
-                          style: TextStyle(fontSize: 12, color: Colors.white60),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: AppColors.white60,
+                          ),
                         ),
                       ],
                     ),
@@ -192,7 +236,7 @@ class SettingsPage extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           Text(
-            '后续预加载数量（0–6，0 关闭）。越多切换越快，也更占内存和流量。',
+            '前后各预加载数量（0–6，0 关闭）。设置 3 即前后各 3 条、共 6 条；越多切换越快，也更占内存和流量。',
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
               height: 1.5,
@@ -229,7 +273,10 @@ class SettingsPage extends StatelessWidget {
                     ],
                   ),
                 ),
-                const Icon(Icons.chevron_right_rounded, color: Colors.white54),
+                const Icon(
+                  Icons.chevron_right_rounded,
+                  color: AppColors.white54,
+                ),
               ],
             ),
           ),
@@ -261,14 +308,16 @@ class _PreloadStepper extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '预加载数量',
+                  '预加载数量（前后各）',
                   style: theme.textTheme.bodyMedium?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  value == 0 ? '已关闭' : '后续 $value 条',
+                  value == 0
+                      ? '已关闭'
+                      : '前 $value 条 + 后 $value 条，共 ${value * 2} 条',
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -284,10 +333,10 @@ class _PreloadStepper extends StatelessWidget {
             style: IconButton.styleFrom(
               minimumSize: const Size(40, 40),
               padding: EdgeInsets.zero,
-              backgroundColor: Colors.white.withValues(alpha: 0.06),
-              disabledBackgroundColor: Colors.white.withValues(alpha: 0.03),
-              foregroundColor: Colors.white,
-              disabledForegroundColor: Colors.white24,
+              backgroundColor: AppColors.white.withValues(alpha: 0.06),
+              disabledBackgroundColor: AppColors.white.withValues(alpha: 0.03),
+              foregroundColor: AppColors.white,
+              disabledForegroundColor: AppColors.white24,
             ),
             icon: const Icon(Icons.remove, size: 20),
           ),
@@ -309,10 +358,10 @@ class _PreloadStepper extends StatelessWidget {
             style: IconButton.styleFrom(
               minimumSize: const Size(40, 40),
               padding: EdgeInsets.zero,
-              backgroundColor: Colors.white.withValues(alpha: 0.06),
-              disabledBackgroundColor: Colors.white.withValues(alpha: 0.03),
-              foregroundColor: Colors.white,
-              disabledForegroundColor: Colors.white24,
+              backgroundColor: AppColors.white.withValues(alpha: 0.06),
+              disabledBackgroundColor: AppColors.white.withValues(alpha: 0.03),
+              foregroundColor: AppColors.white,
+              disabledForegroundColor: AppColors.white24,
             ),
             icon: const Icon(Icons.add, size: 20),
           ),
@@ -355,7 +404,7 @@ class _OptionPanel extends StatelessWidget {
                       size: 20,
                       color: selected == options[i].$1
                           ? theme.colorScheme.primary
-                          : Colors.white54,
+                          : AppColors.white54,
                     ),
                     const SizedBox(width: 10),
                     Expanded(
@@ -423,7 +472,7 @@ class _MixRatioPreferenceState extends State<_MixRatioPreference> {
               ),
               Text(
                 'B站 $bili% · 抖音 ${100 - bili}%',
-                style: const TextStyle(fontSize: 12, color: Colors.white70),
+                style: const TextStyle(fontSize: 12, color: AppColors.white70),
               ),
             ],
           ),
@@ -446,7 +495,7 @@ class _MixRatioPreferenceState extends State<_MixRatioPreference> {
           const SizedBox(height: 4),
           const Text(
             '仅影响综合流；刷新后重新生成首页队列。',
-            style: TextStyle(fontSize: 12, color: Colors.white60),
+            style: TextStyle(fontSize: 12, color: AppColors.white60),
           ),
         ],
       ),

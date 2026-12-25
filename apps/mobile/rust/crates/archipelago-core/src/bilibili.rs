@@ -441,6 +441,16 @@ pub async fn live_danmaku_json(cookie: String, room_id: String) -> Result<String
                 "nickname": item["nickname"].as_str().unwrap_or_default(),
                 "isadmin": item["isadmin"].as_i64().unwrap_or(0) == 1,
                 "timeline": timeline,
+                "emoticon": if item["emoticon"].is_object() {
+                    item["emoticon"].clone()
+                } else {
+                    serde_json::Value::Null
+                },
+                "emots": if item["emots"].is_object() {
+                    item["emots"].clone()
+                } else {
+                    serde_json::Value::Null
+                },
             }));
         }
     }
@@ -650,9 +660,31 @@ fn normalize_url(raw: &str) -> String {
 
 fn normalize_comment(c: &Value) -> Value {
     let member = &c["member"];
+    // Bilibili attaches image emote metadata separately from the plain text:
+    // content.emote maps "[doge]" (or another token) to its image URL/size.
+    let emotes: Vec<Value> = c["content"]["emote"]
+        .as_object()
+        .map(|entries| {
+            entries
+                .iter()
+                .filter_map(|(token, emote)| {
+                    let url = normalize_url(emote["url"].as_str().unwrap_or_default());
+                    if token.is_empty() || url.is_empty() {
+                        return None;
+                    }
+                    Some(json!({
+                        "text": token,
+                        "url": url,
+                        "size": emote["meta"]["size"].as_i64().unwrap_or(1),
+                    }))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     json!({
         "id": value_as_string(&c["rpid"]),
         "text": c["content"]["message"].as_str().unwrap_or_default(),
+        "emotes": emotes,
         "like_count": c["like"].as_i64().unwrap_or(0),
         "reply_count": c["rcount"].as_i64().unwrap_or(0),
         "ctime": c["ctime"].as_i64().unwrap_or(0),

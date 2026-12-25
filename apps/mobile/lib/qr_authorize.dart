@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'design_tokens.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
@@ -113,8 +115,8 @@ class _QrAuthorizeEntryPageState extends State<QrAuthorizeEntryPage> {
                 width: 230,
                 height: 230,
                 decoration: BoxDecoration(
-                  border: Border.all(color: Colors.white, width: 2),
-                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: AppColors.white, width: 2),
+                  borderRadius: BorderRadius.circular(AppRadius.chip),
                 ),
               ),
             ),
@@ -128,7 +130,7 @@ class _QrAuthorizeEntryPageState extends State<QrAuthorizeEntryPage> {
               child: Text(
                 '扫描另一台设备上的 B站 / 抖音 / 斗鱼登录二维码，随后在平台确认页完成授权。',
                 textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.white),
+                style: TextStyle(color: AppColors.white),
               ),
             ),
           ),

@@ -105,5 +105,7 @@ flutter:
   # see https://flutter.dev/to/font-from-package
 
 dependency_overrides:
+  video_player_android:
+    path: packages/video_player_android
   webview_flutter_platform_interface:
     path: packages/webview_flutter_platform_interface

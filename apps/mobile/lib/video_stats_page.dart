@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'design_tokens.dart';
+
 import 'glass.dart';
 import 'video_stats.dart';
 
@@ -12,7 +14,7 @@ class VideoStatsPage extends StatelessWidget {
     return GlassScaffold(
       appBar: AppBar(
         title: const Text('观看统计'),
-        backgroundColor: Colors.transparent,
+        backgroundColor: AppColors.transparent,
         elevation: 0,
       ),
       body: ValueListenableBuilder<int>(
@@ -236,14 +238,16 @@ class _RankingPanel extends StatelessWidget {
                         ),
                         const SizedBox(height: 4),
                         ClipRRect(
-                          borderRadius: BorderRadius.circular(3),
+                          borderRadius: BorderRadius.circular(
+                            AppRadius.progress,
+                          ),
                           child: LinearProgressIndicator(
                             minHeight: 3,
                             value: maxDwell <= 0
                                 ? 0
                                 : ((row['dwellMs'] as num?)?.toInt() ?? 0) /
                                       maxDwell,
-                            backgroundColor: Colors.white12,
+                            backgroundColor: AppColors.white12,
                           ),
                         ),
                       ],

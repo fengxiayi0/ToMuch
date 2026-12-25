@@ -1,4 +1,7 @@
 import 'dart:convert';
+
+import 'design_tokens.dart';
+
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -11,9 +14,9 @@ import 'chat_media_cache.dart';
 import 'douyin_emoji.dart';
 import 'video_view_type.dart';
 
-const Color _dmMineColor = Color(0xC2344A86);
-const Color _dmCardColor = Color(0xE61A1F2E);
-const Color _dmCardBorder = Color(0x24FFFFFF);
+const Color _dmMineColor = AppColors.dmMineBubble;
+const Color _dmCardColor = AppColors.dmCard;
+const Color _dmCardBorder = AppColors.borderSubtle;
 
 String _textValue(Object? value) => (value ?? '').toString();
 
@@ -388,14 +391,18 @@ class _ImagePlaceholder extends StatelessWidget {
       width: width ?? 160,
       height: height ?? 120,
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.07),
-        borderRadius: BorderRadius.circular(14),
+        color: AppColors.white.withValues(alpha: 0.07),
+        borderRadius: BorderRadius.circular(AppRadius.cardSmall),
         border: Border.all(
-          color: Colors.white.withValues(alpha: 0.1),
+          color: AppColors.white.withValues(alpha: 0.1),
           width: 0.8,
         ),
       ),
-      child: const Icon(Icons.image_outlined, color: Colors.white38, size: 30),
+      child: const Icon(
+        Icons.image_outlined,
+        color: AppColors.white38,
+        size: 30,
+      ),
     );
   }
 }
@@ -475,10 +482,10 @@ class _DmBubble extends StatelessWidget {
           maxWidth: MediaQuery.sizeOf(context).width * 0.72,
         ),
         decoration: BoxDecoration(
-          color: mine ? _dmMineColor : Colors.white.withValues(alpha: 0.07),
-          borderRadius: BorderRadius.circular(14),
+          color: mine ? _dmMineColor : AppColors.white.withValues(alpha: 0.07),
+          borderRadius: BorderRadius.circular(AppRadius.cardSmall),
           border: Border.all(
-            color: Colors.white.withValues(alpha: 0.11),
+            color: AppColors.white.withValues(alpha: 0.11),
             width: 0.8,
           ),
         ),
@@ -512,17 +519,17 @@ class _DmShareCard extends StatelessWidget {
     final badgeChip = Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
       decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.64),
-        borderRadius: BorderRadius.circular(7),
+        color: AppColors.black.withValues(alpha: 0.64),
+        borderRadius: BorderRadius.circular(AppRadius.avatar),
         border: Border.all(
-          color: Colors.white.withValues(alpha: 0.18),
+          color: AppColors.white.withValues(alpha: 0.18),
           width: 0.7,
         ),
       ),
       child: Text(
         badge,
         style: const TextStyle(
-          color: Colors.white,
+          color: AppColors.white,
           fontSize: 12,
           fontWeight: FontWeight.w600,
         ),
@@ -546,16 +553,16 @@ class _DmShareCard extends StatelessWidget {
                 width: 40,
                 height: 40,
                 decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.5),
+                  color: AppColors.black.withValues(alpha: 0.5),
                   shape: BoxShape.circle,
                   border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.25),
+                    color: AppColors.white.withValues(alpha: 0.25),
                     width: 0.8,
                   ),
                 ),
                 child: const Icon(
                   Icons.play_arrow_rounded,
-                  color: Colors.white,
+                  color: AppColors.white,
                   size: 28,
                 ),
               ),
@@ -578,7 +585,7 @@ class _DmShareCard extends StatelessWidget {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    color: Colors.white,
+                    color: AppColors.white,
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
                     height: 1.25,
@@ -591,7 +598,7 @@ class _DmShareCard extends StatelessWidget {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.56),
+                      color: AppColors.white.withValues(alpha: 0.56),
                       fontSize: 12,
                       height: 1.25,
                     ),
@@ -606,7 +613,7 @@ class _DmShareCard extends StatelessWidget {
               child: Icon(
                 Icons.chevron_right_rounded,
                 size: 18,
-                color: Colors.white38,
+                color: AppColors.white38,
               ),
             ),
         ],
@@ -617,12 +624,12 @@ class _DmShareCard extends StatelessWidget {
       margin: const EdgeInsets.symmetric(vertical: 4),
       decoration: BoxDecoration(
         color: _dmCardColor,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
         border: Border.all(color: _dmCardBorder, width: 0.8),
       ),
       clipBehavior: Clip.antiAlias,
       child: Material(
-        color: Colors.transparent,
+        color: AppColors.transparent,
         child: InkWell(
           onTap: onTap,
           child: Column(
@@ -652,10 +659,10 @@ class _DmUserCard extends StatelessWidget {
         height: 42,
         child: avatar.isEmpty
             ? Container(
-                color: Colors.white.withValues(alpha: 0.08),
+                color: AppColors.white.withValues(alpha: 0.08),
                 child: const Icon(
                   Icons.person,
-                  color: Colors.white54,
+                  color: AppColors.white54,
                   size: 22,
                 ),
               )
@@ -665,10 +672,10 @@ class _DmUserCard extends StatelessWidget {
                 cacheWidth: 96,
                 headers: _headersForUrl(avatar),
                 errorBuilder: (_, __, ___) => Container(
-                  color: Colors.white.withValues(alpha: 0.08),
+                  color: AppColors.white.withValues(alpha: 0.08),
                   child: const Icon(
                     Icons.person,
-                    color: Colors.white54,
+                    color: AppColors.white54,
                     size: 22,
                   ),
                 ),
@@ -681,7 +688,7 @@ class _DmUserCard extends StatelessWidget {
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: _dmCardColor,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
         border: Border.all(color: _dmCardBorder, width: 0.8),
       ),
       child: Row(
@@ -697,7 +704,7 @@ class _DmUserCard extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    color: Colors.white,
+                    color: AppColors.white,
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
                   ),
@@ -706,7 +713,7 @@ class _DmUserCard extends StatelessWidget {
                 Text(
                   '抖音用户 · 分享名片',
                   style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.5),
+                    color: AppColors.white.withValues(alpha: 0.5),
                     fontSize: 12,
                   ),
                 ),
@@ -727,7 +734,7 @@ Widget _dmSystemNotice(String text) {
         text,
         textAlign: TextAlign.center,
         style: const TextStyle(
-          color: Colors.white54,
+          color: AppColors.white54,
           fontSize: 12,
           height: 1.4,
         ),
@@ -1415,10 +1422,10 @@ class _DmSenderAvatar extends StatelessWidget {
         height: 30,
         child: normalized.isEmpty
             ? Container(
-                color: Colors.white.withValues(alpha: 0.08),
+                color: AppColors.white.withValues(alpha: 0.08),
                 child: const Icon(
                   Icons.person,
-                  color: Colors.white54,
+                  color: AppColors.white54,
                   size: 17,
                 ),
               )
@@ -1427,10 +1434,10 @@ class _DmSenderAvatar extends StatelessWidget {
                 fit: BoxFit.cover,
                 headers: _headersForUrl(normalized),
                 errorBuilder: (_, __, ___) => Container(
-                  color: Colors.white.withValues(alpha: 0.08),
+                  color: AppColors.white.withValues(alpha: 0.08),
                   child: const Icon(
                     Icons.person,
-                    color: Colors.white54,
+                    color: AppColors.white54,
                     size: 17,
                   ),
                 ),
@@ -1464,7 +1471,7 @@ Widget wrapDmSender({
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.62),
+                    color: AppColors.white.withValues(alpha: 0.62),
                     fontSize: 12,
                     fontWeight: FontWeight.w500,
                   ),

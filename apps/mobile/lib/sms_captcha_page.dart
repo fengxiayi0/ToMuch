@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'design_tokens.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -194,7 +196,7 @@ class _BilibiliCaptchaPageState extends State<BilibiliCaptchaPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: AppColors.black,
       appBar: AppBar(
         title: const Text('B站安全验证'),
         actions: [
@@ -219,7 +221,7 @@ class _BilibiliCaptchaPageState extends State<BilibiliCaptchaPage> {
               _status,
               textAlign: TextAlign.center,
               style: TextStyle(
-                color: _failed ? Colors.orangeAccent : Colors.white70,
+                color: _failed ? AppColors.orangeAccent : AppColors.white70,
                 fontSize: 13,
               ),
             ),
@@ -227,7 +229,7 @@ class _BilibiliCaptchaPageState extends State<BilibiliCaptchaPage> {
           Expanded(
             child: ClipRRect(
               borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(18),
+                top: Radius.circular(AppRadius.chip),
               ),
               child: WebViewWidget(controller: _controller),
             ),

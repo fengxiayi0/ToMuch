@@ -36,6 +36,67 @@ abstract final class AppColors {
   static const textOnVideoMuted = Colors.white60;
   static const textOnVideoDisabled = Colors.white38;
 
+  // Primitive Material-compatible aliases. Pages use these instead of
+  // importing raw Colors.* so the palette has one traceable definition.
+  static const white = Colors.white;
+  static const white70 = Colors.white70;
+  static const white60 = Colors.white60;
+  static const white54 = Colors.white54;
+  static const white38 = Colors.white38;
+  static const white24 = Colors.white24;
+  static const white12 = Colors.white12;
+  static const white10 = Colors.white10;
+  static const black = Colors.black;
+  static const black87 = Colors.black87;
+  static const black54 = Colors.black54;
+  static const black45 = Colors.black45;
+  static const black26 = Colors.black26;
+  static const transparent = Colors.transparent;
+  static const orangeAccent = Colors.orangeAccent;
+  static const redAccent = Colors.redAccent;
+
+  // Platform/status accents extracted from existing page-level values.
+  static const like = Color(0xFFFF2D55);
+  static const likeSoft = Color(0xFFFF5C8A);
+  static const likePlay = Color(0xFFFF6F7D);
+  static const interactionBlue = Color(0xFF6C8CFF);
+  static const interactionCyan = Color(0xFF4AC7C7);
+  static const noticeText = Color(0xFFAABCFF);
+  static const noticeBg = Color(0xFF1E2A4D);
+  static const warningBg = Color(0xFF3A2A16);
+  static const warningText = Color(0xFFFFD08A);
+  static const warningOrange = Color(0xFFFF8A3D);
+  static const mediaBg = Color(0xFF3A1E26);
+  static const mediaPlaceholder = Color(0xFF1A1A1A);
+  static const iconChipBg = Color(0xFF171C2B);
+  static const navLightActive = Color(0xFF111318);
+  static const success = Color(0xFF7CFFB2);
+  static const liveGreen = Color(0xFF7FE08B);
+  static const liveBlue = Color(0xFF8AB4FF);
+  static const livePaleBlue = Color(0xFFA9C7FF);
+  static const livePurple = Color(0xFFD6A2FF);
+  static const liveOrange = Color(0xFFFFC16B);
+  static const liveRed = Color(0xFFFF6B6B);
+  static const livePink = Color(0xFFFF9CB2);
+  static const liveBadgeRed = Color(0xFFFF3B5C);
+  static const liveAdminGold = Color(0xFFFFD66B);
+  static const primaryLight = Color(0xFF9FB1FF);
+  static const secondarySoft = Color(0xFFB5C4FF);
+  static const secondaryLighter = Color(0xFFB9C7FF);
+  static const bilibiliBrand = Color(0xFF00AEEC);
+  static const douyinBrand = Color(0xFFFE2C55);
+  static const douyuBrand = Color(0xFFFF7A00);
+  static const dmMineBubble = Color(0xC2344A86);
+  static const dmCard = Color(0xE61A1F2E);
+  static const scrimFaint = Color(0x14000000);
+  static const scrimSoft = Color(0x4D000000);
+  static const scrimMedium = Color(0x7A000000);
+  static const primaryFaint = Color(0x5C6C7CFF);
+  static const navGlassTop = Color(0x9A1A1D24);
+  static const navGlassBottom = Color(0x8C0A0C10);
+  static const navGlassLightTop = Color(0xCCFFFFFF);
+  static const navGlassLightBottom = Color(0xA6EEF1F7);
+
   static const outline = Color(0xFF727A93);
   static const outlineVariant = Color(0xFF2B3246);
   static const divider = Color(0x17FFFFFF);
@@ -65,13 +126,22 @@ abstract final class AppSpacing {
 }
 
 abstract final class AppRadius {
+  static const hairline = 2.0;
+  static const progress = 3.0;
+  static const badgeSmall = 5.0;
+  static const badge = 6.0;
+  static const avatar = 7.0;
   static const xs = 8.0;
   static const sm = 10.0;
   static const md = 12.0;
   static const lg = 16.0;
   static const xl = 20.0;
+  static const cardSmall = 14.0;
   static const xxl = 22.0;
+  static const chip = 18.0;
   static const sheet = 24.0;
+  static const sheetCompact = 26.0;
+  static const sheetLarge = 28.0;
   static const pill = 999.0;
 }
 

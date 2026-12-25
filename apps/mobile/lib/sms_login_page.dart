@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'design_tokens.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -275,7 +277,7 @@ class _BilibiliSmsLoginPageState extends State<BilibiliSmsLoginPage> {
                         : Icons.info_outline_rounded,
                     size: 16,
                     color: _error
-                        ? Colors.orangeAccent
+                        ? AppColors.orangeAccent
                         : Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
                   const SizedBox(width: 6),
@@ -284,7 +286,7 @@ class _BilibiliSmsLoginPageState extends State<BilibiliSmsLoginPage> {
                       _status,
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: _error
-                            ? Colors.orangeAccent
+                            ? AppColors.orangeAccent
                             : Theme.of(context).colorScheme.onSurfaceVariant,
                         height: 1.4,
                       ),

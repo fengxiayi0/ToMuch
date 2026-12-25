@@ -11,15 +11,17 @@ class AppSettings {
   static const _fileName = 'archipelago_settings.json';
   static const defaultSource = 'mix';
   static const defaultQuality = '720p';
-  static const defaultPreloadCount = 4;
+  static const defaultPreloadCount = 3;
   static const maxPreloadCount = 6;
   static const defaultPlaybackSpeed = 1.0;
+  static const defaultDanmakuFps = 30;
   static const defaultAutoplayNext = true;
   static const defaultMixBiliRatio = 0.5;
   static const defaultGuestMode = false;
   static const sourceValues = {'mix', 'douyin', 'bilibili'};
   static const qualityValues = {'auto', '480p', '720p', '1080p'};
   static const speedValues = [0.75, 1.0, 1.25, 1.5, 2.0];
+  static const danmakuFpsValues = [20, 30, 60];
 
   static final ValueNotifier<String> source = ValueNotifier(defaultSource);
   static final ValueNotifier<String> quality = ValueNotifier(defaultQuality);
@@ -29,6 +31,7 @@ class AppSettings {
   static final ValueNotifier<double> playbackSpeed = ValueNotifier(
     defaultPlaybackSpeed,
   );
+  static final ValueNotifier<int> danmakuFps = ValueNotifier(defaultDanmakuFps);
   static final ValueNotifier<bool> autoplayNext = ValueNotifier(
     defaultAutoplayNext,
   );
@@ -59,6 +62,14 @@ class AppSettings {
       if (parsedSpeed != null &&
           speedValues.any((value) => (value - parsedSpeed).abs() < 0.001)) {
         playbackSpeed.value = parsedSpeed;
+      }
+      final savedDanmakuFps = decoded['danmakuFps'];
+      final parsedDanmakuFps = savedDanmakuFps is num
+          ? savedDanmakuFps.toInt()
+          : int.tryParse('${savedDanmakuFps ?? ''}');
+      if (parsedDanmakuFps != null &&
+          danmakuFpsValues.contains(parsedDanmakuFps)) {
+        danmakuFps.value = parsedDanmakuFps;
       }
       final savedAutoplay = decoded['autoplayNext'];
       if (savedAutoplay is bool) autoplayNext.value = savedAutoplay;
@@ -103,6 +114,7 @@ class AppSettings {
           'quality': quality.value,
           'preloadCount': preloadCount.value,
           'playbackSpeed': playbackSpeed.value,
+          'danmakuFps': danmakuFps.value,
           'autoplayNext': autoplayNext.value,
           'mixBiliRatio': mixBiliRatio.value,
           'guestMode': guestMode.value,
@@ -140,6 +152,12 @@ class AppSettings {
     }
     if ((playbackSpeed.value - next).abs() < 0.001) return;
     playbackSpeed.value = next;
+    unawaited(_save());
+  }
+
+  static void setDanmakuFps(int value) {
+    if (!danmakuFpsValues.contains(value) || danmakuFps.value == value) return;
+    danmakuFps.value = value;
     unawaited(_save());
   }
 

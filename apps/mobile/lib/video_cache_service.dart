@@ -162,6 +162,7 @@ class VideoCacheService {
   final Map<String, int> _pinRefs = <String, int>{};
   final LinkedHashSet<String> _pinOrder = LinkedHashSet<String>();
   final Set<String> _prefetching = <String>{};
+  Future<void> _lowPriorityPrefetchTail = Future<void>.value();
 
   bool get isReady => _server != null;
 
@@ -341,6 +342,37 @@ class VideoCacheService {
     required String url,
     required Map<String, String> headers,
     int durationMs = 0,
+    bool lowPriority = false,
+  }) async {
+    if (lowPriority) {
+      final completer = Completer<void>();
+      _lowPriorityPrefetchTail = _lowPriorityPrefetchTail.then((_) async {
+        try {
+          await _prefetchNow(
+            key: key,
+            url: url,
+            headers: headers,
+            durationMs: durationMs,
+          );
+        } finally {
+          if (!completer.isCompleted) completer.complete();
+        }
+      });
+      return completer.future;
+    }
+    return _prefetchNow(
+      key: key,
+      url: url,
+      headers: headers,
+      durationMs: durationMs,
+    );
+  }
+
+  Future<void> _prefetchNow({
+    required String key,
+    required String url,
+    required Map<String, String> headers,
+    int durationMs = 0,
   }) async {
     await ensureReady();
     final server = _server;
@@ -357,6 +389,7 @@ class VideoCacheService {
         await response.drain<void>();
       }
 
+      var warmedBytes = kVideoCachePrefetchBytes;
       await warm(kVideoCachePrefetchBytes);
       if (durationMs > 0) {
         final total = _store?.totalLength(key);
@@ -364,11 +397,13 @@ class VideoCacheService {
           final tenSecondBytes = (total * 10000 / durationMs).ceil();
           final target = tenSecondBytes.clamp(kVideoCachePrefetchBytes, total);
           if (target > kVideoCachePrefetchBytes) {
+            warmedBytes = target;
             await warm(target);
           }
         }
       }
       client.close(force: true);
+      debugPrint('[video-cache] prefetch done $key target=$warmedBytes');
     } catch (e) {
       debugPrint('[video-cache] prefetch failed: $e');
     } finally {

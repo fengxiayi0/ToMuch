@@ -113,7 +113,7 @@ class _HomeShellState extends State<HomeShell> {
       value: kAppOverlayStyle,
       child: AppBackdrop(
         child: Scaffold(
-          backgroundColor: Colors.transparent,
+          backgroundColor: AppColors.transparent,
           extendBody: true,
           body: IndexedStack(
             index: _index,
@@ -193,20 +193,20 @@ class _GlassBottomBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final activeColor = dark ? Colors.white : const Color(0xFF111318);
-    final idleColor = dark ? Colors.white60 : Colors.black54;
+    final activeColor = dark ? AppColors.white : AppColors.navLightActive;
+    final idleColor = dark ? AppColors.white60 : AppColors.black54;
     final highlight = dark
-        ? Colors.white.withValues(alpha: 0.14)
-        : Colors.black.withValues(alpha: 0.06);
+        ? AppColors.white.withValues(alpha: 0.14)
+        : AppColors.black.withValues(alpha: 0.06);
     final glassColors = dark
-        ? const [Color(0x9A1A1D24), Color(0x8C0A0C10)]
-        : [const Color(0xCCFFFFFF), const Color(0xA6EEF1F7)];
+        ? const [AppColors.navGlassTop, AppColors.navGlassBottom]
+        : [AppColors.navGlassLightTop, AppColors.navGlassLightBottom];
     final border = dark
-        ? Colors.white.withValues(alpha: 0.14)
-        : Colors.white.withValues(alpha: 0.9);
+        ? AppColors.white.withValues(alpha: 0.14)
+        : AppColors.white.withValues(alpha: 0.9);
     final shadow = dark
-        ? Colors.black.withValues(alpha: 0.34)
-        : Colors.black.withValues(alpha: 0.12);
+        ? AppColors.black.withValues(alpha: 0.34)
+        : AppColors.black.withValues(alpha: 0.12);
 
     return SafeArea(
       top: false,
@@ -262,8 +262,10 @@ class _GlassBottomBar extends StatelessWidget {
                                 decoration: BoxDecoration(
                                   color: i == selectedIndex
                                       ? highlight
-                                      : Colors.transparent,
-                                  borderRadius: BorderRadius.circular(18),
+                                      : AppColors.transparent,
+                                  borderRadius: BorderRadius.circular(
+                                    AppRadius.chip,
+                                  ),
                                 ),
                                 child: Column(
                                   mainAxisAlignment: MainAxisAlignment.center,
@@ -507,7 +509,7 @@ class _BilibiliVideoTile extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             ClipRRect(
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(AppRadius.xs),
               child: pic.isEmpty
                   ? const _CoverPlaceholder()
                   : Image.network(
@@ -637,7 +639,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
       appBar: AppBar(
         title: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis),
       ),
-      backgroundColor: Colors.black,
+      backgroundColor: AppColors.black,
       body: Center(
         child: _loading
             ? const CircularProgressIndicator()
@@ -646,11 +648,11 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
                 padding: const EdgeInsets.all(24),
                 child: Text(
                   '播放失败：$_error',
-                  style: const TextStyle(color: Colors.white),
+                  style: const TextStyle(color: AppColors.white),
                 ),
               )
             : _controller == null
-            ? const Text('无播放器', style: TextStyle(color: Colors.white))
+            ? const Text('无播放器', style: TextStyle(color: AppColors.white))
             : AspectRatio(
                 aspectRatio: _controller!.value.aspectRatio,
                 child: VideoPlayer(_controller!),
@@ -1504,12 +1506,12 @@ class _PersonSearchCard extends StatelessWidget {
         width: 122,
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
         decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.06),
-          borderRadius: BorderRadius.circular(16),
+          color: AppColors.white.withValues(alpha: 0.06),
+          borderRadius: BorderRadius.circular(AppRadius.lg),
           border: Border.all(
             color: item.live
-                ? const Color(0xFFFF2D55).withValues(alpha: 0.75)
-                : Colors.white.withValues(alpha: 0.08),
+                ? AppColors.like.withValues(alpha: 0.75)
+                : AppColors.white.withValues(alpha: 0.08),
           ),
         ),
         child: Column(
@@ -1521,9 +1523,7 @@ class _PersonSearchCard extends StatelessWidget {
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     border: Border.all(
-                      color: item.live
-                          ? const Color(0xFFFF2D55)
-                          : Colors.transparent,
+                      color: item.live ? AppColors.like : AppColors.transparent,
                       width: 2,
                     ),
                   ),
@@ -1541,14 +1541,14 @@ class _PersonSearchCard extends StatelessWidget {
                     child: Container(
                       padding: const EdgeInsets.symmetric(vertical: 2),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFFF2D55),
-                        borderRadius: BorderRadius.circular(8),
+                        color: AppColors.like,
+                        borderRadius: BorderRadius.circular(AppRadius.xs),
                       ),
                       child: const Text(
                         '直播中',
                         textAlign: TextAlign.center,
                         style: TextStyle(
-                          color: Colors.white,
+                          color: AppColors.white,
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
                         ),
@@ -1614,12 +1614,12 @@ class _UnifiedResultCard extends StatelessWidget {
           Stack(
             children: [
               ClipRRect(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(AppRadius.xs),
                 child: item.cover.isEmpty
                     ? Container(
                         width: 112,
                         height: 74,
-                        color: Colors.white10,
+                        color: AppColors.white10,
                         child: const Icon(Icons.image_outlined),
                       )
                     : Image.network(
@@ -1631,7 +1631,7 @@ class _UnifiedResultCard extends StatelessWidget {
                         errorBuilder: (_, _, _) => Container(
                           width: 112,
                           height: 74,
-                          color: Colors.white10,
+                          color: AppColors.white10,
                           child: const Icon(Icons.image_outlined),
                         ),
                       ),
@@ -1646,13 +1646,13 @@ class _UnifiedResultCard extends StatelessWidget {
                       vertical: 2,
                     ),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFFF2D55),
-                      borderRadius: BorderRadius.circular(6),
+                      color: AppColors.like,
+                      borderRadius: BorderRadius.circular(AppRadius.badge),
                     ),
                     child: const Text(
                       '直播',
                       style: TextStyle(
-                        color: Colors.white,
+                        color: AppColors.white,
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
                       ),
@@ -1920,18 +1920,20 @@ class _InboxTab extends StatelessWidget {
         duration: const Duration(milliseconds: 150),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
         decoration: BoxDecoration(
-          color: selected ? Colors.white : Colors.white.withValues(alpha: 0.06),
-          borderRadius: BorderRadius.circular(18),
+          color: selected
+              ? AppColors.white
+              : AppColors.white.withValues(alpha: 0.06),
+          borderRadius: BorderRadius.circular(AppRadius.chip),
           border: Border.all(
             color: selected
-                ? Colors.transparent
-                : Colors.white.withValues(alpha: 0.10),
+                ? AppColors.transparent
+                : AppColors.white.withValues(alpha: 0.10),
           ),
         ),
         child: Text(
           label,
           style: TextStyle(
-            color: selected ? Colors.black : Colors.white70,
+            color: selected ? AppColors.black : AppColors.white70,
             fontSize: 13,
             fontWeight: FontWeight.w700,
           ),
@@ -2270,18 +2272,20 @@ class _NotificationsSectionState extends State<NotificationsSection> {
         duration: const Duration(milliseconds: 150),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(
-          color: selected ? Colors.white : Colors.white.withValues(alpha: 0.06),
-          borderRadius: BorderRadius.circular(16),
+          color: selected
+              ? AppColors.white
+              : AppColors.white.withValues(alpha: 0.06),
+          borderRadius: BorderRadius.circular(AppRadius.lg),
           border: Border.all(
             color: selected
-                ? Colors.transparent
-                : Colors.white.withValues(alpha: 0.10),
+                ? AppColors.transparent
+                : AppColors.white.withValues(alpha: 0.10),
           ),
         ),
         child: Text(
           label,
           style: TextStyle(
-            color: selected ? Colors.black : Colors.white70,
+            color: selected ? AppColors.black : AppColors.white70,
             fontSize: 12,
             fontWeight: FontWeight.w700,
           ),
@@ -2313,9 +2317,9 @@ class _NotificationTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final color = switch (item.type) {
-      'like' => const Color(0xFFFF5C8A),
-      'reply' => const Color(0xFF6C8CFF),
-      _ => const Color(0xFF4AC7C7),
+      'like' => AppColors.likeSoft,
+      'reply' => AppColors.interactionBlue,
+      _ => AppColors.interactionCyan,
     };
     final icon = switch (item.type) {
       'like' => Icons.favorite_rounded,
@@ -2351,7 +2355,7 @@ class _NotificationTile extends StatelessWidget {
                   width: 17,
                   height: 17,
                   decoration: BoxDecoration(
-                    color: const Color(0xFF171C2B),
+                    color: AppColors.iconChipBg,
                     shape: BoxShape.circle,
                     border: Border.all(color: color, width: 1),
                   ),
@@ -2947,8 +2951,8 @@ class _UnifiedInboxSectionState extends State<UnifiedInboxSection> {
                     vertical: 6,
                   ),
                   decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.06),
-                    borderRadius: BorderRadius.circular(16),
+                    color: AppColors.white.withValues(alpha: 0.06),
+                    borderRadius: BorderRadius.circular(AppRadius.lg),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -3111,11 +3115,11 @@ class _UnifiedInboxTile extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(
                   color: Theme.of(context).colorScheme.error,
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(AppRadius.sm),
                 ),
                 child: Text(
                   '${entry.unread}',
-                  style: const TextStyle(color: Colors.white, fontSize: 12),
+                  style: const TextStyle(color: AppColors.white, fontSize: 12),
                 ),
               ),
             ),
@@ -3354,11 +3358,11 @@ class _BilibiliSessionTile extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
               decoration: BoxDecoration(
                 color: Theme.of(context).colorScheme.error,
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(AppRadius.sm),
               ),
               child: Text(
                 '$unread',
-                style: const TextStyle(color: Colors.white, fontSize: 12),
+                style: const TextStyle(color: AppColors.white, fontSize: 12),
               ),
             ),
         ],
@@ -3640,12 +3644,16 @@ class _BilibiliChatPageState extends State<BilibiliChatPage> {
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Row(
         children: [
-          Expanded(child: Divider(color: Colors.white.withValues(alpha: 0.12))),
+          Expanded(
+            child: Divider(color: AppColors.white.withValues(alpha: 0.12)),
+          ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10),
             child: Text(label, style: style),
           ),
-          Expanded(child: Divider(color: Colors.white.withValues(alpha: 0.12))),
+          Expanded(
+            child: Divider(color: AppColors.white.withValues(alpha: 0.12)),
+          ),
         ],
       ),
     );
@@ -3844,13 +3852,13 @@ class _BilibiliChatPageState extends State<BilibiliChatPage> {
             child: GlassPanel(
               margin: const EdgeInsets.fromLTRB(12, 6, 12, 10),
               padding: const EdgeInsets.fromLTRB(14, 2, 6, 2),
-              borderRadius: BorderRadius.circular(24),
+              borderRadius: BorderRadius.circular(AppRadius.sheet),
               child: Row(
                 children: [
                   Expanded(
                     child: TextField(
                       controller: _controller,
-                      style: const TextStyle(color: Colors.white),
+                      style: const TextStyle(color: AppColors.white),
                       decoration: const InputDecoration(
                         hintText: '发送私信',
                         border: InputBorder.none,
@@ -3869,7 +3877,7 @@ class _BilibiliChatPageState extends State<BilibiliChatPage> {
                     style: IconButton.styleFrom(
                       backgroundColor: theme.colorScheme.primary,
                       foregroundColor: theme.colorScheme.onPrimary,
-                      disabledBackgroundColor: Colors.white12,
+                      disabledBackgroundColor: AppColors.white12,
                       shape: const CircleBorder(),
                     ),
                     icon: _sending
@@ -4084,15 +4092,15 @@ class _SparkBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = state == 'to_recover'
-        ? Colors.white38
+        ? AppColors.white38
         : state == 'gray'
-        ? Colors.white60
-        : const Color(0xFFFF8A3D);
+        ? AppColors.white60
+        : AppColors.warningOrange;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(AppRadius.sm),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -4451,7 +4459,7 @@ class _DouyinChatPageState extends State<DouyinChatPage> {
                   children: [
                     const Text(
                       '连续聊天',
-                      style: TextStyle(fontSize: 12, color: Colors.white60),
+                      style: TextStyle(fontSize: 12, color: AppColors.white60),
                     ),
                     const SizedBox(width: 4),
                     _SparkBadge(
@@ -4561,7 +4569,7 @@ class _DouyinChatPageState extends State<DouyinChatPage> {
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
               decoration: BoxDecoration(
                 color: theme.colorScheme.errorContainer,
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(AppRadius.md),
               ),
               child: Text(
                 _sendError!,
@@ -4575,7 +4583,7 @@ class _DouyinChatPageState extends State<DouyinChatPage> {
             child: GlassPanel(
               margin: const EdgeInsets.fromLTRB(12, 6, 12, 10),
               padding: const EdgeInsets.fromLTRB(14, 2, 8, 2),
-              borderRadius: BorderRadius.circular(24),
+              borderRadius: BorderRadius.circular(AppRadius.sheet),
               child: Row(
                 children: [
                   Expanded(
@@ -4583,7 +4591,7 @@ class _DouyinChatPageState extends State<DouyinChatPage> {
                       controller: _controller,
                       focusNode: _inputFocus,
                       enabled: DouyinSession.isLoggedIn,
-                      style: const TextStyle(color: Colors.white),
+                      style: const TextStyle(color: AppColors.white),
                       minLines: 1,
                       maxLines: 4,
                       decoration: InputDecoration(
@@ -4663,11 +4671,11 @@ class _DouyuLoginCardState extends State<DouyuLoginCard> {
           Row(
             children: [
               const CircleAvatar(
-                backgroundColor: Color(0xFF3A2A16),
+                backgroundColor: AppColors.warningBg,
                 child: Text(
                   '鱼',
                   style: TextStyle(
-                    color: Color(0xFFFFD08A),
+                    color: AppColors.warningText,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
@@ -4778,7 +4786,7 @@ class _QrAuthorizeEntryCard extends StatelessWidget {
               ],
             ),
           ),
-          const Icon(Icons.chevron_right_rounded, color: Colors.white54),
+          const Icon(Icons.chevron_right_rounded, color: AppColors.white54),
         ],
       ),
     );
@@ -4820,7 +4828,7 @@ class _SettingsEntryCard extends StatelessWidget {
               ],
             ),
           ),
-          const Icon(Icons.chevron_right_rounded, color: Colors.white54),
+          const Icon(Icons.chevron_right_rounded, color: AppColors.white54),
         ],
       ),
     );
@@ -4896,11 +4904,11 @@ class _BilibiliLoginCardState extends State<BilibiliLoginCard> {
           Row(
             children: [
               const CircleAvatar(
-                backgroundColor: Color(0xFF1E2A4D),
+                backgroundColor: AppColors.noticeBg,
                 child: Text(
                   'B',
                   style: TextStyle(
-                    color: Color(0xFFAABCFF),
+                    color: AppColors.noticeText,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
@@ -5031,8 +5039,11 @@ class _DouyinLoginCardState extends State<DouyinLoginCard> {
           Row(
             children: [
               const CircleAvatar(
-                backgroundColor: Color(0xFF3A1E26),
-                child: Icon(Icons.play_arrow_rounded, color: Color(0xFFFF6F7D)),
+                backgroundColor: AppColors.mediaBg,
+                child: Icon(
+                  Icons.play_arrow_rounded,
+                  color: AppColors.likePlay,
+                ),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -5319,11 +5330,11 @@ class _DouyinLoginPageState extends State<DouyinLoginPage>
                 Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(12),
+                    color: AppColors.white,
+                    borderRadius: BorderRadius.circular(AppRadius.md),
                     boxShadow: const [
                       BoxShadow(
-                        color: Color(0x14000000),
+                        color: AppColors.scrimFaint,
                         blurRadius: 20,
                         offset: Offset(0, 6),
                       ),
@@ -5563,11 +5574,11 @@ class _BilibiliLoginPageState extends State<BilibiliLoginPage>
                 Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(18),
+                    color: AppColors.white,
+                    borderRadius: BorderRadius.circular(AppRadius.chip),
                     boxShadow: [
                       BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.35),
+                        color: AppColors.black.withValues(alpha: 0.35),
                         blurRadius: 28,
                         offset: const Offset(0, 12),
                       ),
@@ -5773,8 +5784,8 @@ class _DouyuLoginPageState extends State<DouyuLoginPage>
                 Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(14),
+                    color: AppColors.white,
+                    borderRadius: BorderRadius.circular(AppRadius.cardSmall),
                   ),
                   child: QrImageView(
                     data: url,

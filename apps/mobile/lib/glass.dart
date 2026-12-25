@@ -18,12 +18,12 @@ const Color kGlassAccentCyan = AppColors.accentCyan;
 const bool kUseGlassBlur = GlassPolicy.blurEnabled;
 
 const SystemUiOverlayStyle kAppOverlayStyle = SystemUiOverlayStyle(
-  statusBarColor: Colors.transparent,
+  statusBarColor: AppColors.transparent,
   statusBarIconBrightness: Brightness.light,
   statusBarBrightness: Brightness.dark,
-  systemNavigationBarColor: Colors.transparent,
+  systemNavigationBarColor: AppColors.transparent,
   systemNavigationBarIconBrightness: Brightness.light,
-  systemNavigationBarDividerColor: Colors.transparent,
+  systemNavigationBarDividerColor: AppColors.transparent,
 );
 
 ThemeData buildArchipelagoTheme() {
@@ -54,7 +54,7 @@ ThemeData buildArchipelagoTheme() {
         error: AppColors.error,
         errorContainer: AppColors.errorContainer,
         onErrorContainer: AppColors.onErrorContainer,
-        surfaceTint: Colors.transparent,
+        surfaceTint: AppColors.transparent,
       );
 
   return ThemeData(
@@ -64,23 +64,23 @@ ThemeData buildArchipelagoTheme() {
     scaffoldBackgroundColor: AppColors.background,
     canvasColor: AppColors.background,
     primaryColor: primary,
-    splashColor: Colors.white.withValues(alpha: 0.07),
-    highlightColor: Colors.white.withValues(alpha: 0.04),
-    hoverColor: Colors.white.withValues(alpha: 0.04),
-    focusColor: Colors.white.withValues(alpha: 0.06),
-    dividerColor: Colors.white.withValues(alpha: 0.09),
-    disabledColor: Colors.white.withValues(alpha: 0.28),
-    hintColor: Colors.white.withValues(alpha: 0.32),
-    iconTheme: const IconThemeData(color: Colors.white, size: 22),
+    splashColor: AppColors.white.withValues(alpha: 0.07),
+    highlightColor: AppColors.white.withValues(alpha: 0.04),
+    hoverColor: AppColors.white.withValues(alpha: 0.04),
+    focusColor: AppColors.white.withValues(alpha: 0.06),
+    dividerColor: AppColors.white.withValues(alpha: 0.09),
+    disabledColor: AppColors.white.withValues(alpha: 0.28),
+    hintColor: AppColors.white.withValues(alpha: 0.32),
+    iconTheme: const IconThemeData(color: AppColors.white, size: 22),
     appBarTheme: const AppBarTheme(
-      backgroundColor: Colors.transparent,
-      surfaceTintColor: Colors.transparent,
+      backgroundColor: AppColors.transparent,
+      surfaceTintColor: AppColors.transparent,
       elevation: 0,
       scrolledUnderElevation: 0,
-      foregroundColor: Colors.white,
-      iconTheme: IconThemeData(color: Colors.white, size: 22),
+      foregroundColor: AppColors.white,
+      iconTheme: IconThemeData(color: AppColors.white, size: 22),
       titleTextStyle: TextStyle(
-        color: Colors.white,
+        color: AppColors.white,
         fontSize: 20,
         fontWeight: FontWeight.w700,
         letterSpacing: 0.2,
@@ -88,7 +88,7 @@ ThemeData buildArchipelagoTheme() {
       systemOverlayStyle: kAppOverlayStyle,
     ),
     cardTheme: const CardThemeData(
-      color: Color(0xCC1A1F2E),
+      color: AppColors.surfaceCard,
       elevation: 0,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.all(Radius.circular(AppRadius.xxl)),
@@ -97,53 +97,57 @@ ThemeData buildArchipelagoTheme() {
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: Colors.white.withValues(alpha: 0.06),
-      hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.36)),
-      labelStyle: TextStyle(color: Colors.white.withValues(alpha: 0.72)),
-      prefixIconColor: Colors.white.withValues(alpha: 0.62),
-      suffixIconColor: Colors.white.withValues(alpha: 0.62),
+      fillColor: AppColors.white.withValues(alpha: 0.06),
+      hintStyle: TextStyle(color: AppColors.white.withValues(alpha: 0.36)),
+      labelStyle: TextStyle(color: AppColors.white.withValues(alpha: 0.72)),
+      prefixIconColor: AppColors.white.withValues(alpha: 0.62),
+      suffixIconColor: AppColors.white.withValues(alpha: 0.62),
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(16),
-        borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
+        borderSide: BorderSide(color: AppColors.white.withValues(alpha: 0.12)),
       ),
       enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(16),
-        borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
+        borderSide: BorderSide(color: AppColors.white.withValues(alpha: 0.12)),
       ),
       focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
         borderSide: const BorderSide(color: primary, width: 1.2),
       ),
       errorBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
         borderSide: BorderSide(color: scheme.error),
       ),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
         backgroundColor: primary,
-        foregroundColor: Colors.white,
-        disabledBackgroundColor: Colors.white.withValues(alpha: 0.1),
-        disabledForegroundColor: Colors.white.withValues(alpha: 0.35),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        foregroundColor: AppColors.white,
+        disabledBackgroundColor: AppColors.white.withValues(alpha: 0.1),
+        disabledForegroundColor: AppColors.white.withValues(alpha: 0.35),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.cardSmall),
+        ),
         textStyle: const TextStyle(fontWeight: FontWeight.w600),
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        foregroundColor: Colors.white,
-        disabledForegroundColor: Colors.white.withValues(alpha: 0.32),
-        side: BorderSide(color: Colors.white.withValues(alpha: 0.24)),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        foregroundColor: AppColors.white,
+        disabledForegroundColor: AppColors.white.withValues(alpha: 0.32),
+        side: BorderSide(color: AppColors.white.withValues(alpha: 0.24)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.cardSmall),
+        ),
         textStyle: const TextStyle(fontWeight: FontWeight.w600),
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
       ),
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
-        foregroundColor: const Color(0xFFAEBFFF),
+        foregroundColor: AppColors.primarySoft,
         textStyle: const TextStyle(fontWeight: FontWeight.w600),
       ),
     ),
@@ -151,110 +155,110 @@ ThemeData buildArchipelagoTheme() {
       style: ButtonStyle(
         foregroundColor: WidgetStateProperty.resolveWith(
           (states) => states.contains(WidgetState.disabled)
-              ? Colors.white.withValues(alpha: 0.28)
-              : Colors.white.withValues(alpha: 0.78),
+              ? AppColors.white.withValues(alpha: 0.28)
+              : AppColors.white.withValues(alpha: 0.78),
         ),
         overlayColor: WidgetStatePropertyAll(
-          Colors.white.withValues(alpha: 0.08),
+          AppColors.white.withValues(alpha: 0.08),
         ),
       ),
     ),
     chipTheme: ChipThemeData(
-      backgroundColor: Colors.white.withValues(alpha: 0.05),
+      backgroundColor: AppColors.white.withValues(alpha: 0.05),
       selectedColor: scheme.primary.withValues(alpha: 0.24),
-      disabledColor: Colors.white.withValues(alpha: 0.03),
-      side: BorderSide(color: Colors.white.withValues(alpha: 0.13)),
+      disabledColor: AppColors.white.withValues(alpha: 0.03),
+      side: BorderSide(color: AppColors.white.withValues(alpha: 0.13)),
       shape: const StadiumBorder(),
       labelStyle: TextStyle(
-        color: Colors.white.withValues(alpha: 0.72),
+        color: AppColors.white.withValues(alpha: 0.72),
         fontWeight: FontWeight.w600,
       ),
       secondaryLabelStyle: const TextStyle(
-        color: Colors.white,
+        color: AppColors.white,
         fontWeight: FontWeight.w600,
       ),
-      checkmarkColor: const Color(0xFFB9C7FF),
+      checkmarkColor: AppColors.secondaryLighter,
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      surfaceTintColor: Colors.transparent,
+      surfaceTintColor: AppColors.transparent,
     ),
     listTileTheme: ListTileThemeData(
-      tileColor: Colors.transparent,
-      textColor: Colors.white,
-      iconColor: Colors.white.withValues(alpha: 0.72),
+      tileColor: AppColors.transparent,
+      textColor: AppColors.white,
+      iconColor: AppColors.white.withValues(alpha: 0.72),
       titleTextStyle: const TextStyle(
-        color: Colors.white,
+        color: AppColors.white,
         fontSize: 15,
         fontWeight: FontWeight.w600,
       ),
       subtitleTextStyle: TextStyle(
-        color: Colors.white.withValues(alpha: 0.55),
+        color: AppColors.white.withValues(alpha: 0.55),
         fontSize: 13,
       ),
     ),
     dividerTheme: DividerThemeData(
-      color: Colors.white.withValues(alpha: 0.09),
+      color: AppColors.white.withValues(alpha: 0.09),
       thickness: 1,
       space: 1,
     ),
     bottomSheetTheme: const BottomSheetThemeData(
-      backgroundColor: Colors.transparent,
-      modalBackgroundColor: Colors.transparent,
-      surfaceTintColor: Colors.transparent,
+      backgroundColor: AppColors.transparent,
+      modalBackgroundColor: AppColors.transparent,
+      surfaceTintColor: AppColors.transparent,
       elevation: 0,
       modalElevation: 0,
     ),
     dialogTheme: const DialogThemeData(
-      backgroundColor: Color(0xF21A1F2D),
-      surfaceTintColor: Colors.transparent,
+      backgroundColor: AppColors.surfaceDialog,
+      surfaceTintColor: AppColors.transparent,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.all(Radius.circular(24)),
-        side: BorderSide(color: Color(0x24FFFFFF), width: 0.8),
+        borderRadius: BorderRadius.all(Radius.circular(AppRadius.sheet)),
+        side: BorderSide(color: AppColors.borderSubtle, width: 0.8),
       ),
       titleTextStyle: TextStyle(
-        color: Colors.white,
+        color: AppColors.white,
         fontSize: 18,
         fontWeight: FontWeight.w700,
       ),
-      contentTextStyle: TextStyle(color: Colors.white70, fontSize: 14),
+      contentTextStyle: TextStyle(color: AppColors.white70, fontSize: 14),
     ),
     snackBarTheme: SnackBarThemeData(
-      backgroundColor: const Color(0xF01A1F2D),
-      contentTextStyle: const TextStyle(color: Colors.white, fontSize: 13),
-      actionTextColor: const Color(0xFFB5C4FF),
+      backgroundColor: AppColors.surfaceSnack,
+      contentTextStyle: const TextStyle(color: AppColors.white, fontSize: 13),
+      actionTextColor: AppColors.secondarySoft,
       behavior: SnackBarBehavior.floating,
       elevation: 0,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
+        side: BorderSide(color: AppColors.white.withValues(alpha: 0.1)),
       ),
       insetPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
     ),
     popupMenuTheme: PopupMenuThemeData(
-      color: const Color(0xF01A1F2D),
-      surfaceTintColor: Colors.transparent,
+      color: AppColors.surfaceSnack,
+      surfaceTintColor: AppColors.transparent,
       elevation: 0,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
+        side: BorderSide(color: AppColors.white.withValues(alpha: 0.12)),
       ),
-      textStyle: const TextStyle(color: Colors.white, fontSize: 14),
+      textStyle: const TextStyle(color: AppColors.white, fontSize: 14),
     ),
     tooltipTheme: TooltipThemeData(
-      textStyle: const TextStyle(color: Colors.white, fontSize: 12),
+      textStyle: const TextStyle(color: AppColors.white, fontSize: 12),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+        border: Border.all(color: AppColors.white.withValues(alpha: 0.1)),
       ),
     ),
     progressIndicatorTheme: ProgressIndicatorThemeData(
-      color: const Color(0xFF9FB1FF),
-      linearTrackColor: Colors.white.withValues(alpha: 0.08),
-      circularTrackColor: Colors.white.withValues(alpha: 0.08),
+      color: AppColors.primaryLight,
+      linearTrackColor: AppColors.white.withValues(alpha: 0.08),
+      circularTrackColor: AppColors.white.withValues(alpha: 0.08),
     ),
     textSelectionTheme: TextSelectionThemeData(
-      cursorColor: const Color(0xFF9FB1FF),
-      selectionColor: const Color(0x5C6C7CFF),
-      selectionHandleColor: const Color(0xFF9FB1FF),
+      cursorColor: AppColors.primaryLight,
+      selectionColor: AppColors.primaryFaint,
+      selectionHandleColor: AppColors.primaryLight,
     ),
   );
 }
@@ -301,7 +305,11 @@ class AppBackdrop extends StatelessWidget {
             gradient: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              colors: [Color(0x00000000), Color(0x00000000), Color(0x7A000000)],
+              colors: [
+                AppColors.transparent,
+                AppColors.transparent,
+                AppColors.scrimMedium,
+              ],
               stops: [0, 0.62, 1],
             ),
           ),
@@ -355,7 +363,7 @@ class GlassScaffold extends StatelessWidget {
   Widget build(BuildContext context) {
     return AppBackdrop(
       child: Scaffold(
-        backgroundColor: Colors.transparent,
+        backgroundColor: AppColors.transparent,
         appBar: appBar,
         body: SafeArea(
           top: appBar == null,
@@ -425,8 +433,8 @@ class GlassPanel extends StatelessWidget {
         : InkWell(
             onTap: onTap,
             borderRadius: borderRadius,
-            splashColor: Colors.white.withValues(alpha: 0.08),
-            highlightColor: Colors.white.withValues(alpha: 0.04),
+            splashColor: AppColors.white.withValues(alpha: 0.08),
+            highlightColor: AppColors.white.withValues(alpha: 0.04),
             child: content,
           );
     return Padding(
@@ -436,7 +444,7 @@ class GlassPanel extends StatelessWidget {
           borderRadius: borderRadius,
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.34),
+              color: AppColors.black.withValues(alpha: 0.34),
               blurRadius: 28,
               offset: const Offset(0, 14),
             ),
@@ -458,11 +466,11 @@ class GlassPanel extends StatelessWidget {
                     ],
                   ),
                   border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.13),
+                    color: AppColors.white.withValues(alpha: 0.13),
                     width: 0.8,
                   ),
                 ),
-                child: Material(color: Colors.transparent, child: tappable),
+                child: Material(color: AppColors.transparent, child: tappable),
               );
               if (!GlassPolicy.allowsBlur(tier)) return content;
               final sigma = blur
@@ -496,18 +504,18 @@ class PlatformBadge extends StatelessWidget {
     final isDouyu = platform == 'douyu';
     final label = isDouyu ? '斗鱼' : (isDouyin ? '抖音' : 'B站');
     final color = isDouyu
-        ? const Color(0xFFFF7A00)
-        : (isDouyin ? const Color(0xFFFE2C55) : const Color(0xFF00AEEC));
+        ? AppColors.douyuBrand
+        : (isDouyin ? AppColors.douyinBrand : AppColors.bilibiliBrand);
     return Container(
       padding: EdgeInsets.symmetric(horizontal: compact ? 5 : 6, vertical: 2),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.92),
-        borderRadius: BorderRadius.circular(5),
+        borderRadius: BorderRadius.circular(AppRadius.badgeSmall),
       ),
       child: Text(
         label,
         style: TextStyle(
-          color: Colors.white,
+          color: AppColors.white,
           fontSize: compact ? 11 : 12,
           fontWeight: FontWeight.w700,
           height: 1.1,

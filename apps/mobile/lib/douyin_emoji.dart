@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'douyin_remote_emoji.dart';
+
 // Douyin default small-emoji map. Generated from the YiJio/emoji-chinese
 // `_map/dy.json` mapping; image files live under assets/douyin_emoji/.
 const Map<String, String> kDouyinBuiltinEmojis = {
@@ -230,21 +232,35 @@ class DouyinEmojiText extends StatelessWidget {
       }
       final token = match.group(0)!;
       final path = kDouyinBuiltinEmojis[token];
-      if (path == null) {
+      final remote = path == null ? kDouyinRemoteEmojis[token] : null;
+      if (path == null && remote == null) {
         spans.add(TextSpan(text: token));
       } else {
+        final size = path == null ? 24.0 : 21.0;
         spans.add(
           WidgetSpan(
             alignment: PlaceholderAlignment.middle,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 0.5),
-              child: Image.asset(
-                path,
-                width: 21,
-                height: 21,
-                fit: BoxFit.contain,
-                errorBuilder: (_, _, _) => Text(token, style: style),
-              ),
+              child: path != null
+                  ? Image.asset(
+                      path,
+                      width: size,
+                      height: size,
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, _, _) => Text(token, style: style),
+                    )
+                  : Image.network(
+                      remote!,
+                      width: size,
+                      height: size,
+                      fit: BoxFit.contain,
+                      headers: const {
+                        'Referer': 'https://www.douyin.com/',
+                        'User-Agent': 'Mozilla/5.0',
+                      },
+                      errorBuilder: (_, _, _) => Text(token, style: style),
+                    ),
             ),
           ),
         );

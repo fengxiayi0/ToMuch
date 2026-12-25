@@ -1,4 +1,7 @@
 import 'dart:async';
+
+import 'design_tokens.dart';
+
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -10,6 +13,7 @@ import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 
 import 'dm_cache.dart';
+import 'android_video_surface.dart';
 import 'douyin_emoji.dart';
 import 'glass.dart';
 import 'session.dart';
@@ -151,8 +155,8 @@ Future<void> showCommentsSheet(BuildContext context, ReelEntry item) {
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    barrierColor: Colors.black.withValues(alpha: 0.5),
-    backgroundColor: Colors.transparent,
+    barrierColor: AppColors.black.withValues(alpha: 0.5),
+    backgroundColor: AppColors.transparent,
     builder: (sheetContext) =>
         _sheetFrame(sheetContext, CommentsSheet(item: item)),
   );
@@ -167,8 +171,8 @@ Future<void> showRepliesSheet(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    barrierColor: Colors.black.withValues(alpha: 0.5),
-    backgroundColor: Colors.transparent,
+    barrierColor: AppColors.black.withValues(alpha: 0.5),
+    backgroundColor: AppColors.transparent,
     builder: (sheetContext) =>
         _sheetFrame(sheetContext, RepliesSheet(item: item, root: root)),
   );
@@ -182,7 +186,9 @@ Widget _sheetFrame(BuildContext context, Widget child) {
       heightFactor: 0.64,
       alignment: Alignment.bottomCenter,
       child: GlassPanel(
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        borderRadius: const BorderRadius.vertical(
+          top: Radius.circular(AppRadius.sheetLarge),
+        ),
         blur: 30,
         child: child,
       ),
@@ -232,10 +238,10 @@ Widget _glassCommentComposer({
           Expanded(
             child: Container(
               decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.06),
-                borderRadius: BorderRadius.circular(22),
+                color: AppColors.white.withValues(alpha: 0.06),
+                borderRadius: BorderRadius.circular(AppRadius.xxl),
                 border: Border.all(
-                  color: Colors.white.withValues(alpha: 0.12),
+                  color: AppColors.white.withValues(alpha: 0.12),
                   width: 0.8,
                 ),
               ),
@@ -243,7 +249,7 @@ Widget _glassCommentComposer({
               child: TextField(
                 controller: controller,
                 focusNode: focusNode,
-                style: const TextStyle(color: Colors.white),
+                style: const TextStyle(color: AppColors.white),
                 minLines: 1,
                 maxLines: 4,
                 decoration: InputDecoration(
@@ -268,7 +274,7 @@ Widget _glassCommentComposer({
                 style: IconButton.styleFrom(
                   backgroundColor: theme.colorScheme.primary,
                   foregroundColor: theme.colorScheme.onPrimary,
-                  disabledBackgroundColor: Colors.white12,
+                  disabledBackgroundColor: AppColors.white12,
                   shape: const CircleBorder(),
                 ),
                 icon: sending
@@ -624,10 +630,9 @@ class _FeedPageState extends State<FeedPage> {
   int _qualityQn = AppSettings.qualityQn;
   int _preloadAhead = _effectivePreloadAllowed(AppSettings.preloadCount.value);
   static int _effectivePreloadAllowed(int requested) {
-    // HarmonyOS external-texture players can exhaust decoder/GPU buffers when
-    // several AVPlayers are prepared at once. Keep the current page only there;
-    // Android keeps the user's configured preload window.
-    if (Platform.operatingSystem == 'ohos') return 0;
+    // Follow the user's configured preload window on every platform. HAP
+    // preload pages use direct URLs and warm bytes sequentially, so the
+    // configured number can be honored safely.
     return requested.clamp(0, AppSettings.maxPreloadCount).toInt();
   }
 
@@ -1345,7 +1350,7 @@ class _FeedPageState extends State<FeedPage> {
       },
       child: Scaffold(
         resizeToAvoidBottomInset: false,
-        backgroundColor: Colors.black,
+        backgroundColor: AppColors.black,
         body: Stack(
           children: [
             Positioned.fill(
@@ -1359,12 +1364,12 @@ class _FeedPageState extends State<FeedPage> {
                       clipBehavior: Clip.none,
                       scrollDirection: Axis.vertical,
                       allowImplicitScrolling: _preloadAhead > 0,
-                      physics: _commentsOpen
+                      physics:
+                          _commentsOpen || videoRenderPolicy.needsRawPageSwipes
                           ? const NeverScrollableScrollPhysics()
                           : null,
-                      // Build two pages beyond the current viewport so the
-                      // next two ReelViews can prepare their players before the
-                      // user swipes. Each player is capped to ~10s of buffer.
+                      // Build N pages on both sides so previous/next ReelViews
+                      // can prepare their players before the user swipes.
                       scrollCacheExtent: ScrollCacheExtent.viewport(
                         _preloadAhead.toDouble(),
                       ),
@@ -1386,17 +1391,13 @@ class _FeedPageState extends State<FeedPage> {
                               key: ValueKey('${entry.platform}:${entry.id}'),
                               entry: entry,
                               active: activeIndex == index,
-                              // Keep a small sliding window around the active
-                              // page: forward preloads plus the previous page,
-                              // so swiping back can reuse the already-initialized
-                              // controller. Older controllers outside this bounded
-                              // window are released.
+                              // Symmetric preload window: N pages before and N
+                              // pages after the active page. Older controllers
+                              // outside this bounded window are released.
                               preload:
                                   activeIndex >= 0 &&
                                   index != activeIndex &&
-                                  index >=
-                                      activeIndex -
-                                          (_preloadAhead <= 0 ? 0 : 1) &&
+                                  index >= activeIndex - _preloadAhead &&
                                   index <= activeIndex + _preloadAhead,
                               speedController: _speedController,
                               onImmersiveChanged: _handleImmersiveChanged,
@@ -1411,6 +1412,13 @@ class _FeedPageState extends State<FeedPage> {
                               onEntryUpdated: _saveQueue,
                               commentsCloseSignal: _closeCommentsSignal,
                               onAutoNext: _advanceToNext,
+                              onSwipeNext: videoRenderPolicy.needsRawPageSwipes
+                                  ? () => unawaited(_advanceToNext())
+                                  : null,
+                              onSwipePrevious:
+                                  videoRenderPolicy.needsRawPageSwipes
+                                  ? _showPrevious
+                                  : null,
                             );
                           },
                         );
@@ -1433,12 +1441,15 @@ class _FeedPageState extends State<FeedPage> {
                           vertical: 7,
                         ),
                         decoration: BoxDecoration(
-                          color: Colors.black54,
-                          borderRadius: BorderRadius.circular(18),
+                          color: AppColors.black54,
+                          borderRadius: BorderRadius.circular(AppRadius.chip),
                         ),
                         child: const Text(
                           '轻点屏幕或双指收拢退出清屏',
-                          style: TextStyle(color: Colors.white, fontSize: 12),
+                          style: TextStyle(
+                            color: AppColors.white,
+                            fontSize: 12,
+                          ),
                         ),
                       ),
                     ),
@@ -1465,7 +1476,7 @@ class _FeedPageState extends State<FeedPage> {
   Widget _buildEmptyState() {
     if (_loading) {
       return const Center(
-        child: CircularProgressIndicator(color: Colors.white),
+        child: CircularProgressIndicator(color: AppColors.white),
       );
     }
     return Center(
@@ -1474,7 +1485,7 @@ class _FeedPageState extends State<FeedPage> {
         children: [
           Text(
             _error ?? '推荐流暂无内容',
-            style: const TextStyle(color: Colors.white),
+            style: const TextStyle(color: AppColors.white),
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 12),
@@ -1503,6 +1514,8 @@ class ReelView extends StatefulWidget {
     this.onCleanModeChanged,
     this.commentsCloseSignal,
     this.onAutoNext,
+    this.onSwipeNext,
+    this.onSwipePrevious,
     this.onEntryUpdated,
   });
 
@@ -1521,6 +1534,8 @@ class ReelView extends StatefulWidget {
   final ValueChanged<bool>? onCleanModeChanged;
   final ValueNotifier<int>? commentsCloseSignal;
   final VoidCallback? onAutoNext;
+  final VoidCallback? onSwipeNext;
+  final VoidCallback? onSwipePrevious;
   final VoidCallback? onEntryUpdated;
 
   @override
@@ -1539,6 +1554,10 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
   bool _longPressing = false;
   bool _centerLongPressing = false;
   bool _settingsOpen = false;
+  double? _rawSwipeStartY;
+  int? _rawSwipePointer;
+  int _rawSwipeStartMs = 0;
+  bool _rawSwipeTriggered = false;
   bool _autoplayHandled = false;
   Offset? _primaryDownPosition;
   bool _commentsOpen = false;
@@ -1587,12 +1606,9 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
 
   void _schedulePreload() {
     if (!_appActive || _controller != null || _loading) return;
-    assert(() {
-      debugPrint(
-        '[preload] schedule ${widget.entry.platform}:${widget.entry.id}',
-      );
-      return true;
-    }());
+    debugPrint(
+      '[preload] schedule ${widget.entry.platform}:${widget.entry.id}',
+    );
     _preloadTimer ??= Timer(const Duration(milliseconds: 180), () {
       _preloadTimer = null;
       if (!mounted || widget.active || !widget.preload) return;
@@ -2069,7 +2085,26 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
       final videoHeaders = _videoHeaders(entry.platform);
       var playbackUrl = url;
       var localUsed = false;
-      if (!_disableLocalCache) {
+      final skipLocalCacheForPreload =
+          Platform.operatingSystem == 'ohos' &&
+          widget.preload &&
+          !widget.active;
+      if (skipLocalCacheForPreload) {
+        // HAP preloaded controllers stay on the direct URL for decoder
+        // stability, but still warm the upcoming video bytes in the unseen
+        // cache pool (first 10s / at least 3 MiB). The next swipe therefore
+        // has both a prepared controller and media bytes ready.
+        unawaited(
+          VideoCacheService.instance.prefetch(
+            key: cacheKey,
+            url: url,
+            headers: videoHeaders,
+            durationMs: entry.durationMs,
+            lowPriority: true,
+          ),
+        );
+      }
+      if (!_disableLocalCache && !skipLocalCacheForPreload) {
         final local = await VideoCacheService.instance.localUrl(
           key: cacheKey,
           url: url,
@@ -2092,7 +2127,7 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
       final controller = VideoPlayerController.networkUrl(
         Uri.parse(playbackUrl),
         httpHeaders: videoHeaders,
-        viewType: preferredVideoViewType,
+        viewType: feedVideoViewType,
       );
       await controller.initialize();
       await controller.setLooping(!AppSettings.autoplayNext.value);
@@ -2271,7 +2306,13 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
 
   void _handlePointerDown(PointerDownEvent event) {
     if (_commentsOpen) return;
-    if (_pointers.isEmpty) _primaryDownPosition = event.localPosition;
+    if (_pointers.isEmpty) {
+      _primaryDownPosition = event.localPosition;
+      _rawSwipeStartY = event.localPosition.dy;
+      _rawSwipePointer = event.pointer;
+      _rawSwipeStartMs = DateTime.now().millisecondsSinceEpoch;
+      _rawSwipeTriggered = false;
+    }
     _pointers[event.pointer] = event.localPosition;
     if (_pointers.length == 2) {
       final values = _pointers.values.take(2).toList();
@@ -2283,6 +2324,22 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
   void _handlePointerMove(PointerMoveEvent event) {
     if (!_pointers.containsKey(event.pointer)) return;
     _pointers[event.pointer] = event.localPosition;
+    if (_pointers.length == 1 &&
+        event.pointer == _rawSwipePointer &&
+        !_rawSwipeTriggered &&
+        !_commentsOpen &&
+        !_longPressing &&
+        !_centerLongPressing &&
+        (_rawSwipeStartY != null)) {
+      final dy = event.localPosition.dy - _rawSwipeStartY!;
+      if (dy < -110 && widget.onSwipeNext != null) {
+        _rawSwipeTriggered = true;
+        widget.onSwipeNext!.call();
+      } else if (dy > 110 && widget.onSwipePrevious != null) {
+        _rawSwipeTriggered = true;
+        widget.onSwipePrevious!.call();
+      }
+    }
     if (_commentsOpen || _cleanGestureHandled || _pointers.length < 2) return;
     final start = _pinchStartDistance;
     if (start == null || start <= 0) return;
@@ -2299,11 +2356,33 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
   }
 
   void _handlePointerUp(PointerEvent event) {
+    final wasRawSwipePointer = event.pointer == _rawSwipePointer;
+    final startY = _rawSwipeStartY;
+    if (wasRawSwipePointer &&
+        event is PointerUpEvent &&
+        !_rawSwipeTriggered &&
+        startY != null &&
+        !_commentsOpen &&
+        !_longPressing &&
+        !_centerLongPressing) {
+      final dy = event.localPosition.dy - startY;
+      final elapsed = DateTime.now().millisecondsSinceEpoch - _rawSwipeStartMs;
+      if (elapsed <= 900 && dy < -110 && widget.onSwipeNext != null) {
+        _rawSwipeTriggered = true;
+        widget.onSwipeNext!.call();
+      } else if (elapsed <= 900 && dy > 110 && widget.onSwipePrevious != null) {
+        _rawSwipeTriggered = true;
+        widget.onSwipePrevious!.call();
+      }
+    }
     _pointers.remove(event.pointer);
     if (_pointers.length < 2) _pinchStartDistance = null;
     if (_pointers.isEmpty) {
       _cleanGestureHandled = false;
       _primaryDownPosition = null;
+      _rawSwipeStartY = null;
+      _rawSwipePointer = null;
+      _rawSwipeTriggered = false;
     }
   }
 
@@ -2469,7 +2548,7 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
     ].join('\n');
     final action = await showModalBottomSheet<_ShareAction>(
       context: context,
-      backgroundColor: Colors.transparent,
+      backgroundColor: AppColors.transparent,
       useSafeArea: true,
       builder: (sheetContext) =>
           _ShareActionSheet(platform: entry.platform, title: entry.title),
@@ -2483,7 +2562,7 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
     final platform = action == _ShareAction.bilibili ? 'bilibili' : 'douyin';
     final friend = await showModalBottomSheet<String>(
       context: context,
-      backgroundColor: Colors.transparent,
+      backgroundColor: AppColors.transparent,
       isScrollControlled: true,
       useSafeArea: true,
       builder: (_) => _ShareFriendPicker(
@@ -2681,7 +2760,7 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
     try {
       await showModalBottomSheet<void>(
         context: context,
-        backgroundColor: Colors.transparent,
+        backgroundColor: AppColors.transparent,
         isScrollControlled: true,
         useSafeArea: true,
         builder: (sheetContext) => PlayerSettingsSheet(
@@ -2795,10 +2874,10 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
                       cacheWidth: 1080,
                       headers: _imageHeaders(entry.platform),
                       errorBuilder: (_, _, _) =>
-                          const ColoredBox(color: Colors.black),
+                          const ColoredBox(color: AppColors.black),
                     )
-                  : const ColoredBox(color: Colors.black),
-            if (initialized && letterbox)
+                  : const ColoredBox(color: AppColors.black),
+            if (initialized && _commentsOpen)
               Positioned.fill(
                 child: ClipRect(
                   child: Stack(
@@ -2807,14 +2886,14 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
                       Builder(
                         builder: (context) {
                           final cover = entry.cover.isEmpty
-                              ? const ColoredBox(color: Colors.black)
+                              ? const ColoredBox(color: AppColors.black)
                               : Image.network(
                                   entry.cover,
                                   fit: BoxFit.cover,
                                   cacheWidth: 540,
                                   headers: _imageHeaders(entry.platform),
                                   errorBuilder: (_, _, _) =>
-                                      const ColoredBox(color: Colors.black),
+                                      const ColoredBox(color: AppColors.black),
                                 );
                           if (!kUseGlassBlur) return cover;
                           return ImageFiltered(
@@ -2826,7 +2905,9 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
                           );
                         },
                       ),
-                      ColoredBox(color: Colors.black.withValues(alpha: 0.46)),
+                      ColoredBox(
+                        color: AppColors.black.withValues(alpha: 0.46),
+                      ),
                     ],
                   ),
                 ),
@@ -2838,7 +2919,8 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
             // Put a normal Flutter gesture layer above the platform view (but
             // below the controls) so tap/double-tap/long-press stay responsive.
             if (controller != null &&
-                controller.viewType == VideoViewType.platformView)
+                (controller.viewType == VideoViewType.platformView ||
+                    videoRenderPolicy.useNativeSurface))
               Positioned.fill(
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
@@ -2881,8 +2963,8 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
                         colors: [
-                          Colors.transparent,
-                          Colors.black.withValues(alpha: 0.42),
+                          AppColors.transparent,
+                          AppColors.black.withValues(alpha: 0.42),
                         ],
                       ),
                     ),
@@ -2930,7 +3012,7 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
                       },
                       child: const Icon(
                         Icons.favorite,
-                        color: Colors.redAccent,
+                        color: AppColors.redAccent,
                         size: 96,
                       ),
                     ),
@@ -2939,7 +3021,7 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
               ),
             if (_loading)
               const Center(
-                child: CircularProgressIndicator(color: Colors.white),
+                child: CircularProgressIndicator(color: AppColors.white),
               ),
             if (_error != null)
               Center(
@@ -2950,7 +3032,7 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
                     children: [
                       Text(
                         '播放失败：$_error',
-                        style: const TextStyle(color: Colors.white),
+                        style: const TextStyle(color: AppColors.white),
                         textAlign: TextAlign.center,
                       ),
                       const SizedBox(height: 12),
@@ -2965,8 +3047,8 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
                                 unawaited(_loadVideo());
                               },
                         style: OutlinedButton.styleFrom(
-                          foregroundColor: Colors.white,
-                          side: const BorderSide(color: Colors.white38),
+                          foregroundColor: AppColors.white,
+                          side: const BorderSide(color: AppColors.white38),
                         ),
                         child: const Text('重试'),
                       ),
@@ -2989,18 +3071,18 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
                           vertical: 6,
                         ),
                         decoration: BoxDecoration(
-                          color: Colors.black54,
-                          borderRadius: BorderRadius.circular(16),
+                          color: AppColors.black54,
+                          borderRadius: BorderRadius.circular(AppRadius.lg),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(badgeIcon, color: Colors.white, size: 16),
+                            Icon(badgeIcon, color: AppColors.white, size: 16),
                             const SizedBox(width: 6),
                             Text(
                               badgeText,
                               style: const TextStyle(
-                                color: Colors.white,
+                                color: AppColors.white,
                                 fontSize: 12,
                               ),
                             ),
@@ -3036,7 +3118,7 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
               ),
               child: GlassPanel(
                 borderRadius: const BorderRadius.vertical(
-                  top: Radius.circular(28),
+                  top: Radius.circular(AppRadius.sheetLarge),
                 ),
                 blur: 30,
                 child: CommentsSheet(
@@ -3057,13 +3139,18 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
   ) {
     final raw = controller.value.size;
     final size = raw.width > 0 && raw.height > 0 ? raw : fallbackSize;
+    final video = videoRenderPolicy.useNativeSurface
+        ? AndroidVideoSurface(playerId: controller.playerId)
+        : VideoPlayer(controller);
     if (landscape) {
       return Center(
-        child: AspectRatio(
-          aspectRatio: size.width / size.height,
-          child: VideoPlayer(controller),
-        ),
+        child: AspectRatio(aspectRatio: size.width / size.height, child: video),
       );
+    }
+    if (videoRenderPolicy.useNativeSurface) {
+      // Native platform views cannot be transformed through FittedBox. Keep the
+      // native surface untransformed until its own scale/crop is applied.
+      return SizedBox.expand(child: video);
     }
     return SizedBox.expand(
       child: FittedBox(
@@ -3086,6 +3173,12 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
     }
     final entry = widget.entry;
     final controller = _controller;
+    // Anchor the rail by top in portrait so collapsing the bottom nav during
+    // long-press/immersive mode cannot move it. Net position is the old rail
+    // raised by one tenth of the viewport (the previous 1/5 raise was too high).
+    final viewport = MediaQuery.sizeOf(context);
+    final useTopAnchor =
+        viewport.height >= 600 && viewport.height >= viewport.width;
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -3129,12 +3222,12 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
                       width: 52,
                       height: 52,
                       decoration: const BoxDecoration(
-                        color: Color(0x4D000000),
+                        color: AppColors.scrimSoft,
                         shape: BoxShape.circle,
                       ),
                       child: const Icon(
                         Icons.play_arrow_rounded,
-                        color: Colors.white,
+                        color: AppColors.white,
                         size: 34,
                       ),
                     ),
@@ -3145,7 +3238,8 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
           ),
         Positioned(
           right: 10,
-          bottom: 90,
+          top: useTopAnchor ? viewport.height * 0.33 : null,
+          bottom: useTopAnchor ? null : 90 + viewport.height / 10,
           child: SafeArea(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -3184,7 +3278,9 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
                 const SizedBox(height: 12),
                 _ReelAction(
                   icon: entry.liked ? Icons.favorite : Icons.favorite_border,
-                  iconColor: entry.liked ? Colors.redAccent : Colors.white,
+                  iconColor: entry.liked
+                      ? AppColors.redAccent
+                      : AppColors.white,
                   count: _formatCount(entry.likeCount),
                   onTap: _toggleLike,
                 ),
@@ -3218,11 +3314,11 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    color: Colors.white,
+                    color: AppColors.white,
                     fontSize: 17,
                     fontWeight: FontWeight.w700,
                     height: 1.3,
-                    shadows: [Shadow(blurRadius: 6, color: Colors.black)],
+                    shadows: [Shadow(blurRadius: 6, color: AppColors.black)],
                   ),
                 ),
                 const SizedBox(height: 6),
@@ -3234,9 +3330,11 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                          color: Colors.white70,
+                          color: AppColors.white70,
                           fontSize: 13,
-                          shadows: [Shadow(blurRadius: 4, color: Colors.black)],
+                          shadows: [
+                            Shadow(blurRadius: 4, color: AppColors.black),
+                          ],
                         ),
                       ),
                     ),
@@ -3260,9 +3358,9 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
                 controller,
                 allowScrubbing: true,
                 colors: const VideoProgressColors(
-                  playedColor: Colors.white,
-                  bufferedColor: Colors.white38,
-                  backgroundColor: Colors.white24,
+                  playedColor: AppColors.white,
+                  bufferedColor: AppColors.white38,
+                  backgroundColor: AppColors.white24,
                 ),
               ),
             ),
@@ -3276,7 +3374,7 @@ class _ReelAction extends StatelessWidget {
   const _ReelAction({
     required this.icon,
     required this.count,
-    this.iconColor = Colors.white,
+    this.iconColor = AppColors.white,
     this.onTap,
   });
 
@@ -3305,7 +3403,7 @@ class _ReelAction extends StatelessWidget {
             Text(
               '$count',
               style: const TextStyle(
-                color: Colors.white,
+                color: AppColors.white,
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
               ),
@@ -3340,14 +3438,14 @@ class _SearchButton extends StatelessWidget {
           width: 44,
           height: 44,
           decoration: BoxDecoration(
-            color: Colors.black.withValues(alpha: 0.5),
+            color: AppColors.black.withValues(alpha: 0.5),
             shape: BoxShape.circle,
             border: Border.all(
-              color: Colors.white.withValues(alpha: 0.16),
+              color: AppColors.white.withValues(alpha: 0.16),
               width: 0.8,
             ),
           ),
-          child: Icon(icon, color: Colors.white, size: 22),
+          child: Icon(icon, color: AppColors.white, size: 22),
         ),
       ),
     );
@@ -3377,7 +3475,9 @@ class _MixRatioSheetState extends State<_MixRatioSheet> {
     const presets = [0.4, 0.5, 0.6];
     return GlassPanel(
       margin: EdgeInsets.zero,
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+      borderRadius: const BorderRadius.vertical(
+        top: Radius.circular(AppRadius.sheetLarge),
+      ),
       padding: const EdgeInsets.fromLTRB(18, 10, 18, 14),
       child: SafeArea(
         top: false,
@@ -3489,7 +3589,9 @@ class PlayerSettingsSheet extends StatelessWidget {
     final theme = Theme.of(context);
     return GlassPanel(
       margin: EdgeInsets.zero,
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+      borderRadius: const BorderRadius.vertical(
+        top: Radius.circular(AppRadius.sheetLarge),
+      ),
       padding: const EdgeInsets.fromLTRB(18, 10, 18, 14),
       child: SafeArea(
         top: false,
@@ -3528,7 +3630,7 @@ class PlayerSettingsSheet extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 14),
-                _SettingsSectionLabel(label: '预加载数量'),
+                _SettingsSectionLabel(label: '预加载数量（前后各）'),
                 ValueListenableBuilder<int>(
                   valueListenable: AppSettings.preloadCount,
                   builder: (context, value, _) => Row(
@@ -3587,7 +3689,7 @@ class PlayerSettingsSheet extends StatelessWidget {
                   child: Text(
                     '当前视频立即重载；平台不支持的清晰度会自动降级。',
                     style: Theme.of(context).textTheme.labelSmall
-                        ?.copyWith(color: Colors.white60),
+                        ?.copyWith(color: AppColors.white60),
                   ),
                 ),
                 _SettingsSectionLabel(label: '播放速度'),
@@ -3626,7 +3728,7 @@ class PlayerSettingsSheet extends StatelessWidget {
                               '关闭后当前视频循环播放',
                               style: TextStyle(
                                 fontSize: 12,
-                                color: Colors.white60,
+                                color: AppColors.white60,
                               ),
                             ),
                           ],
@@ -3657,7 +3759,7 @@ class PlayerSettingsSheet extends StatelessWidget {
                               'B站 ${(ratio * 100).round()}% · 抖音 ${((1 - ratio) * 100).round()}%',
                               style: const TextStyle(
                                 fontSize: 12,
-                                color: Colors.white60,
+                                color: AppColors.white60,
                               ),
                             ),
                           ],
@@ -3666,7 +3768,7 @@ class PlayerSettingsSheet extends StatelessWidget {
                       TextButton(
                         onPressed: () => showModalBottomSheet<void>(
                           context: context,
-                          backgroundColor: Colors.transparent,
+                          backgroundColor: AppColors.transparent,
                           isScrollControlled: true,
                           useSafeArea: true,
                           builder: (_) => const _MixRatioSheet(),
@@ -3693,7 +3795,7 @@ class PlayerSettingsSheet extends StatelessWidget {
                               '推荐流使用游客身份，互动仍用当前账号',
                               style: TextStyle(
                                 fontSize: 12,
-                                color: Colors.white60,
+                                color: AppColors.white60,
                               ),
                             ),
                           ],
@@ -3765,11 +3867,11 @@ class _FollowPill extends StatelessWidget {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
               decoration: BoxDecoration(
-                color: followed ? Colors.white24 : const Color(0xFFFF2D55),
-                borderRadius: BorderRadius.circular(10),
+                color: followed ? AppColors.white24 : AppColors.like,
+                borderRadius: BorderRadius.circular(AppRadius.sm),
                 boxShadow: [
                   BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.24),
+                    color: AppColors.black.withValues(alpha: 0.24),
                     blurRadius: 4,
                     offset: const Offset(0, 1),
                   ),
@@ -3780,7 +3882,7 @@ class _FollowPill extends StatelessWidget {
                 maxLines: 1,
                 softWrap: false,
                 style: const TextStyle(
-                  color: Colors.white,
+                  color: AppColors.white,
                   fontSize: 12,
                   height: 1.0,
                   fontWeight: FontWeight.w700,
@@ -3843,12 +3945,12 @@ class _ProfileStat extends StatelessWidget {
         children: [
           TextSpan(
             text: '$label ',
-            style: const TextStyle(color: Colors.white54, fontSize: 12),
+            style: const TextStyle(color: AppColors.white54, fontSize: 12),
           ),
           TextSpan(
             text: _formatCount(value),
             style: const TextStyle(
-              color: Colors.white,
+              color: AppColors.white,
               fontSize: 14,
               fontWeight: FontWeight.w700,
             ),
@@ -4083,7 +4185,7 @@ class _AuthorProfilePageState extends State<AuthorProfilePage> {
             const SliverFillRemaining(
               hasScrollBody: false,
               child: Center(
-                child: CircularProgressIndicator(color: Colors.white),
+                child: CircularProgressIndicator(color: AppColors.white),
               ),
             )
           else if (_error != null && _videos.isEmpty)
@@ -4098,15 +4200,15 @@ class _AuthorProfilePageState extends State<AuthorProfilePage> {
                       child: Text(
                         _error!,
                         textAlign: TextAlign.center,
-                        style: const TextStyle(color: Colors.white70),
+                        style: const TextStyle(color: AppColors.white70),
                       ),
                     ),
                     const SizedBox(height: 12),
                     OutlinedButton(
                       onPressed: _loadMore,
                       style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.white,
-                        side: const BorderSide(color: Colors.white38),
+                        foregroundColor: AppColors.white,
+                        side: const BorderSide(color: AppColors.white38),
                       ),
                       child: const Text('重试'),
                     ),
@@ -4118,7 +4220,7 @@ class _AuthorProfilePageState extends State<AuthorProfilePage> {
             const SliverFillRemaining(
               hasScrollBody: false,
               child: Center(
-                child: Text('暂无视频', style: TextStyle(color: Colors.white54)),
+                child: Text('暂无视频', style: TextStyle(color: AppColors.white54)),
               ),
             )
           else
@@ -4169,7 +4271,7 @@ class _AuthorProfilePageState extends State<AuthorProfilePage> {
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
-                              color: Colors.white,
+                              color: AppColors.white,
                               fontSize: 20,
                               fontWeight: FontWeight.w800,
                             ),
@@ -4182,9 +4284,9 @@ class _AuthorProfilePageState extends State<AuthorProfilePage> {
                               onPressed: _followBusy ? null : _toggleFollow,
                               style: FilledButton.styleFrom(
                                 backgroundColor: _followed
-                                    ? Colors.white24
-                                    : const Color(0xFFFF2D55),
-                                foregroundColor: Colors.white,
+                                    ? AppColors.white24
+                                    : AppColors.like,
+                                foregroundColor: AppColors.white,
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 12,
                                 ),
@@ -4207,7 +4309,7 @@ class _AuthorProfilePageState extends State<AuthorProfilePage> {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                          color: Colors.white70,
+                          color: AppColors.white70,
                           fontSize: 12,
                           height: 1.35,
                         ),
@@ -4238,7 +4340,7 @@ class _AuthorProfilePageState extends State<AuthorProfilePage> {
     if (_loadingMore) {
       return const Padding(
         padding: EdgeInsets.all(16),
-        child: Center(child: CircularProgressIndicator(color: Colors.white)),
+        child: Center(child: CircularProgressIndicator(color: AppColors.white)),
       );
     }
     if (_error != null) {
@@ -4254,7 +4356,7 @@ class _AuthorProfilePageState extends State<AuthorProfilePage> {
     return const Padding(
       padding: EdgeInsets.all(16),
       child: Center(
-        child: Text('没有更多视频了', style: TextStyle(color: Colors.white54)),
+        child: Text('没有更多视频了', style: TextStyle(color: AppColors.white54)),
       ),
     );
   }
@@ -4272,26 +4374,26 @@ class _ProfileVideoCard extends StatelessWidget {
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(2),
+        borderRadius: BorderRadius.circular(AppRadius.hairline),
         child: Stack(
           fit: StackFit.expand,
           children: [
             entry.cover.isEmpty
-                ? const ColoredBox(color: Color(0xFF1A1A1A))
+                ? const ColoredBox(color: AppColors.mediaPlaceholder)
                 : Image.network(
                     entry.cover,
                     fit: BoxFit.cover,
                     cacheWidth: 480,
                     headers: _imageHeaders(entry.platform),
                     errorBuilder: (_, _, _) =>
-                        const ColoredBox(color: Color(0xFF1A1A1A)),
+                        const ColoredBox(color: AppColors.mediaPlaceholder),
                   ),
             const DecoratedBox(
               decoration: BoxDecoration(
                 gradient: LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
-                  colors: [Colors.transparent, Colors.black87],
+                  colors: [AppColors.transparent, AppColors.black87],
                   stops: [0.45, 1],
                 ),
               ),
@@ -4301,7 +4403,7 @@ class _ProfileVideoCard extends StatelessWidget {
               top: 5,
               child: Icon(
                 Icons.play_circle_fill,
-                color: Colors.white70,
+                color: AppColors.white70,
                 size: 18,
               ),
             ),
@@ -4314,7 +4416,7 @@ class _ProfileVideoCard extends StatelessWidget {
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
-                  color: Colors.white,
+                  color: AppColors.white,
                   fontSize: 12,
                   height: 1.25,
                   fontWeight: FontWeight.w600,
@@ -4411,7 +4513,7 @@ class _ReelPagerPageState extends State<ReelPagerPage> {
         value: SystemUiOverlayStyle.light,
         child: Scaffold(
           resizeToAvoidBottomInset: false,
-          backgroundColor: Colors.black,
+          backgroundColor: AppColors.black,
           body: Stack(
             children: [
               PageView.builder(
@@ -4419,7 +4521,7 @@ class _ReelPagerPageState extends State<ReelPagerPage> {
                 clipBehavior: Clip.none,
                 scrollDirection: Axis.vertical,
                 allowImplicitScrolling: true,
-                physics: _commentsOpen
+                physics: _commentsOpen || videoRenderPolicy.needsRawPageSwipes
                     ? const NeverScrollableScrollPhysics()
                     : null,
                 scrollCacheExtent: ScrollCacheExtent.viewport(
@@ -4442,8 +4544,7 @@ class _ReelPagerPageState extends State<ReelPagerPage> {
                         preload:
                             activeIndex >= 0 &&
                             index != activeIndex &&
-                            index >=
-                                activeIndex - (_preloadAhead <= 0 ? 0 : 1) &&
+                            index >= activeIndex - _preloadAhead &&
                             index <= activeIndex + _preloadAhead,
                         speedController: _speedController,
                         onImmersiveChanged: (hidden) {
@@ -4454,6 +4555,19 @@ class _ReelPagerPageState extends State<ReelPagerPage> {
                         },
                         commentsCloseSignal: _closeCommentsSignal,
                         onAutoNext: _advanceToNext,
+                        onSwipeNext: videoRenderPolicy.needsRawPageSwipes
+                            ? () => unawaited(_advanceToNext())
+                            : null,
+                        onSwipePrevious: videoRenderPolicy.needsRawPageSwipes
+                            ? () => _controller.animateToPage(
+                                (_current - 1).clamp(
+                                  0,
+                                  widget.items.length - 1,
+                                ),
+                                duration: const Duration(milliseconds: 240),
+                                curve: Curves.easeOutCubic,
+                              )
+                            : null,
                       );
                     },
                   );
@@ -4474,12 +4588,12 @@ class _ReelPagerPageState extends State<ReelPagerPage> {
                         child: Container(
                           padding: const EdgeInsets.all(8),
                           decoration: const BoxDecoration(
-                            color: Colors.black45,
+                            color: AppColors.black45,
                             shape: BoxShape.circle,
                           ),
                           child: const Icon(
                             Icons.arrow_back,
-                            color: Colors.white,
+                            color: AppColors.white,
                             size: 22,
                           ),
                         ),
@@ -4496,6 +4610,22 @@ class _ReelPagerPageState extends State<ReelPagerPage> {
   }
 }
 
+class CommentEmote {
+  const CommentEmote({required this.text, required this.url, this.size = 1});
+
+  final String text;
+  final String url;
+  final int size;
+
+  factory CommentEmote.fromJson(Map<String, dynamic> json) {
+    return CommentEmote(
+      text: _text(json['text']),
+      url: _normalizeUrl(_text(json['url'])),
+      size: _asInt(json['size']) <= 0 ? 1 : _asInt(json['size']),
+    );
+  }
+}
+
 class CommentData {
   CommentData({
     required this.id,
@@ -4508,6 +4638,7 @@ class CommentData {
     required this.liked,
     this.userId = '',
     this.userSecUid = '',
+    this.emotes = const [],
   });
 
   final String id;
@@ -4520,8 +4651,17 @@ class CommentData {
   final bool liked;
   final String userId;
   final String userSecUid;
+  final List<CommentEmote> emotes;
 
   factory CommentData.fromJson(Map<String, dynamic> json) {
+    final rawEmotes = json['emotes'];
+    final emotes = rawEmotes is List
+        ? rawEmotes
+              .whereType<Map<String, dynamic>>()
+              .map(CommentEmote.fromJson)
+              .where((emote) => emote.text.isNotEmpty && emote.url.isNotEmpty)
+              .toList(growable: false)
+        : const <CommentEmote>[];
     return CommentData(
       id: _text(json['id']),
       text: _text(json['text']),
@@ -4533,7 +4673,70 @@ class CommentData {
       liked: json['liked'] == true,
       userId: _text(json['user_id']),
       userSecUid: _text(json['user_sec_uid']),
+      emotes: emotes,
     );
+  }
+}
+
+/// Bilibili comments carry image emotes out-of-band in content.emote. Render
+/// the matching tokens as inline images instead of leaking "[doge]" as text.
+class BilibiliEmojiText extends StatelessWidget {
+  const BilibiliEmojiText({
+    super.key,
+    required this.text,
+    required this.emotes,
+    this.style,
+  });
+
+  final String text;
+  final List<CommentEmote> emotes;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
+    if (emotes.isEmpty || !text.contains('[')) {
+      return Text(text, style: style);
+    }
+    final byToken = <String, CommentEmote>{
+      for (final emote in emotes) emote.text: emote,
+    };
+    final spans = <InlineSpan>[];
+    final pattern = RegExp(r'\[[^\[\]]+\]');
+    var last = 0;
+    for (final match in pattern.allMatches(text)) {
+      if (match.start > last) {
+        spans.add(TextSpan(text: text.substring(last, match.start)));
+      }
+      final token = match.group(0)!;
+      final emote = byToken[token];
+      if (emote == null) {
+        spans.add(TextSpan(text: token));
+      } else {
+        final pixels = emote.size >= 2 ? 38.0 : 24.0;
+        spans.add(
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 1),
+              child: Image.network(
+                emote.url,
+                width: pixels,
+                height: pixels,
+                fit: BoxFit.contain,
+                cacheWidth: (pixels * 2).round(),
+                headers: _imageHeaders('bilibili'),
+                errorBuilder: (_, _, _) => Text(token, style: style),
+              ),
+            ),
+          ),
+        );
+      }
+      last = match.end;
+    }
+    if (last < text.length) {
+      spans.add(TextSpan(text: text.substring(last)));
+    }
+    return Text.rich(TextSpan(children: spans), style: style);
   }
 }
 
@@ -4594,6 +4797,7 @@ class CommentsSheet extends StatefulWidget {
 class _CommentsSheetState extends State<CommentsSheet> {
   final _input = TextEditingController();
   final _composerFocus = FocusNode();
+  final _scrollController = ScrollController();
   final _items = <CommentData>[];
   final _seen = <String>{};
   final _replies = <String, _CommentRepliesState>{};
@@ -4613,14 +4817,27 @@ class _CommentsSheetState extends State<CommentsSheet> {
     super.initState();
     _cursor = widget.item.isDouyin ? '0' : '1';
     _total = widget.item.commentCount;
-    _loadMore();
+    _scrollController.addListener(_handleCommentsScroll);
+    unawaited(_loadMore());
   }
 
   @override
   void dispose() {
+    _scrollController.removeListener(_handleCommentsScroll);
+    _scrollController.dispose();
     _input.dispose();
     _composerFocus.dispose();
     super.dispose();
+  }
+
+  void _handleCommentsScroll() {
+    if (!mounted || _loading || _loadingMore || !_hasMore) return;
+    if (!_scrollController.hasClients) return;
+    // Keep roughly five comment tiles ready below the viewport; the next API
+    // page is requested before the footer reaches the screen.
+    if (_scrollController.position.extentAfter <= 5 * 110) {
+      unawaited(_loadMore());
+    }
   }
 
   bool get _canSend => widget.item.isDouyin
@@ -4678,14 +4895,14 @@ class _CommentsSheetState extends State<CommentsSheet> {
               awemeId: widget.item.id,
               commentId: root.id,
               cursor: state.cursor,
-              count: widget.item.isDouyin ? 50 : 20,
+              count: 10,
             )
           : await bilibiliCommentRepliesJson(
               cookie: BilibiliSession.cookie ?? '',
               aid: widget.item.aid,
               root: root.id,
               page: int.tryParse(state.cursor) ?? 1,
-              pageSize: 20,
+              pageSize: 10,
             );
       final decoded = jsonDecode(raw) as Map<String, dynamic>;
       final list = (decoded['items'] as List? ?? const [])
@@ -4780,7 +4997,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
           cookie: '',
           awemeId: widget.item.id,
           cursor: _cursor,
-          count: 50,
+          count: 10,
         );
         decoded = jsonDecode(raw) as Map<String, dynamic>;
         list = (decoded['items'] as List? ?? const [])
@@ -4798,7 +5015,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
             cookie: '',
             awemeId: widget.item.id,
             cursor: _cursor,
-            count: 20,
+            count: 10,
           );
           final retryDecoded = jsonDecode(retryRaw) as Map<String, dynamic>;
           final retryList = (retryDecoded['items'] as List? ?? const [])
@@ -4816,7 +5033,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
           cookie: BilibiliSession.cookie ?? '',
           aid: widget.item.aid,
           page: int.tryParse(_cursor) ?? 1,
-          pageSize: 20,
+          pageSize: 10,
         );
         decoded = jsonDecode(raw) as Map<String, dynamic>;
         list = (decoded['items'] as List? ?? const [])
@@ -4846,7 +5063,12 @@ class _CommentsSheetState extends State<CommentsSheet> {
       setState(() => _error = _shortError(e));
     } finally {
       _loadingMore = false;
-      if (mounted) setState(() => _loading = false);
+      if (mounted) {
+        setState(() => _loading = false);
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => _handleCommentsScroll(),
+        );
+      }
     }
   }
 
@@ -5014,8 +5236,10 @@ class _CommentsSheetState extends State<CommentsSheet> {
       return const Center(child: Text('暂无评论'));
     }
     return ListView.builder(
+      controller: _scrollController,
       padding: const EdgeInsets.symmetric(vertical: 8),
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      cacheExtent: 5 * 110,
       itemCount: _items.length + 1,
       itemBuilder: (context, index) {
         if (index == _items.length) return _buildFooter();
@@ -5165,7 +5389,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
         if (root != null)
           Container(
             width: double.infinity,
-            color: Colors.white.withValues(alpha: 0.05),
+            color: AppColors.white.withValues(alpha: 0.05),
             padding: const EdgeInsets.fromLTRB(16, 4, 6, 2),
             child: Row(
               children: [
@@ -5212,6 +5436,7 @@ class RepliesSheet extends StatefulWidget {
 
 class _RepliesSheetState extends State<RepliesSheet> {
   final _input = TextEditingController();
+  final _scrollController = ScrollController();
   final _items = <CommentData>[];
   final _seen = <String>{};
   bool _loading = true;
@@ -5226,13 +5451,24 @@ class _RepliesSheetState extends State<RepliesSheet> {
   void initState() {
     super.initState();
     _cursor = widget.item.isDouyin ? '0' : '1';
-    _loadMore();
+    _scrollController.addListener(_handleRepliesScroll);
+    unawaited(_loadMore());
   }
 
   @override
   void dispose() {
+    _scrollController.removeListener(_handleRepliesScroll);
+    _scrollController.dispose();
     _input.dispose();
     super.dispose();
+  }
+
+  void _handleRepliesScroll() {
+    if (!mounted || _loading || _loadingMore || !_hasMore) return;
+    if (!_scrollController.hasClients) return;
+    if (_scrollController.position.extentAfter <= 5 * 110) {
+      unawaited(_loadMore());
+    }
   }
 
   bool get _canSend => widget.item.isDouyin
@@ -5265,14 +5501,14 @@ class _RepliesSheetState extends State<RepliesSheet> {
               awemeId: widget.item.id,
               commentId: widget.root.id,
               cursor: _cursor,
-              count: 20,
+              count: 10,
             )
           : await bilibiliCommentRepliesJson(
               cookie: BilibiliSession.cookie ?? '',
               aid: widget.item.aid,
               root: widget.root.id,
               page: int.tryParse(_cursor) ?? 1,
-              pageSize: 20,
+              pageSize: 10,
             );
       final decoded = jsonDecode(raw) as Map<String, dynamic>;
       final list = (decoded['items'] as List? ?? const [])
@@ -5298,7 +5534,12 @@ class _RepliesSheetState extends State<RepliesSheet> {
       setState(() => _error = _shortError(e));
     } finally {
       _loadingMore = false;
-      if (mounted) setState(() => _loading = false);
+      if (mounted) {
+        setState(() => _loading = false);
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => _handleRepliesScroll(),
+        );
+      }
     }
   }
 
@@ -5414,7 +5655,7 @@ class _RepliesSheetState extends State<RepliesSheet> {
         const Divider(height: 1),
         Container(
           width: double.infinity,
-          color: Colors.white.withValues(alpha: 0.05),
+          color: AppColors.white.withValues(alpha: 0.05),
           padding: const EdgeInsets.only(bottom: 4),
           child: _CommentTile(
             comment: widget.root,
@@ -5457,8 +5698,10 @@ class _RepliesSheetState extends State<RepliesSheet> {
       return const Center(child: Text('暂无回复'));
     }
     return ListView.builder(
+      controller: _scrollController,
       padding: const EdgeInsets.symmetric(vertical: 8),
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      cacheExtent: 5 * 110,
       itemCount: _items.length + 1,
       itemBuilder: (context, index) {
         if (index == _items.length) return _buildFooter();
@@ -5554,7 +5797,7 @@ class _CommentTile extends StatelessWidget {
                     Expanded(
                       child: InkWell(
                         onTap: onReply,
-                        borderRadius: BorderRadius.circular(8),
+                        borderRadius: BorderRadius.circular(AppRadius.xs),
                         child: Text(
                           comment.userName,
                           maxLines: 1,
@@ -5575,13 +5818,17 @@ class _CommentTile extends StatelessWidget {
                 const SizedBox(height: 4),
                 InkWell(
                   onTap: onReply,
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(AppRadius.xs),
                   child: platform == 'douyin'
                       ? DouyinEmojiText(
                           text: comment.text,
                           style: theme.textTheme.bodyMedium,
                         )
-                      : Text(comment.text, style: theme.textTheme.bodyMedium),
+                      : BilibiliEmojiText(
+                          text: comment.text,
+                          emotes: comment.emotes,
+                          style: theme.textTheme.bodyMedium,
+                        ),
                 ),
                 const SizedBox(height: 6),
                 Wrap(
@@ -5647,7 +5894,9 @@ class _ShareActionSheet extends StatelessWidget {
     return GlassPanel(
       margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
       padding: const EdgeInsets.fromLTRB(8, 12, 8, 12),
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+      borderRadius: const BorderRadius.vertical(
+        top: Radius.circular(AppRadius.sheetCompact),
+      ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -6002,7 +6251,9 @@ class _ShareFriendPickerState extends State<_ShareFriendPicker> {
     return GlassPanel(
       margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
       padding: const EdgeInsets.fromLTRB(8, 12, 8, 12),
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+      borderRadius: const BorderRadius.vertical(
+        top: Radius.circular(AppRadius.sheetCompact),
+      ),
       child: SizedBox(
         height: MediaQuery.sizeOf(context).height * 0.66,
         child: Column(

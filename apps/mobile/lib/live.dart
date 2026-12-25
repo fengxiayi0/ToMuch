@@ -1,6 +1,12 @@
 import 'dart:async';
+
+import 'design_tokens.dart';
+
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:archipelago/src/rust/api/simple.dart';
 import 'package:flutter/material.dart';
@@ -8,7 +14,8 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 
-import 'douyin_emoji.dart';
+import 'live_emoji.dart';
+import 'live_emoji_cache.dart';
 import 'feed.dart';
 import 'glass.dart';
 import 'session.dart';
@@ -762,18 +769,18 @@ class _LiveCard extends StatelessWidget {
         children: [
           Expanded(
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: BorderRadius.circular(AppRadius.lg),
               child: Stack(
                 fit: StackFit.expand,
                 children: [
                   room.cover.isEmpty
-                      ? const ColoredBox(color: Colors.black26)
+                      ? const ColoredBox(color: AppColors.black26)
                       : Image.network(
                           room.cover,
                           fit: BoxFit.cover,
                           headers: _liveImageHeaders(room.platform),
                           errorBuilder: (_, _, _) =>
-                              const ColoredBox(color: Colors.black26),
+                              const ColoredBox(color: AppColors.black26),
                         ),
                   const DecoratedBox(
                     decoration: BoxDecoration(
@@ -781,9 +788,9 @@ class _LiveCard extends StatelessWidget {
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
                         colors: [
-                          Colors.black45,
-                          Colors.transparent,
-                          Colors.black87,
+                          AppColors.black45,
+                          AppColors.transparent,
+                          AppColors.black87,
                         ],
                         stops: [0, 0.5, 1],
                       ),
@@ -806,8 +813,8 @@ class _LiveCard extends StatelessWidget {
                         vertical: 3,
                       ),
                       decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.55),
-                        borderRadius: BorderRadius.circular(8),
+                        color: AppColors.black.withValues(alpha: 0.55),
+                        borderRadius: BorderRadius.circular(AppRadius.xs),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
@@ -816,7 +823,7 @@ class _LiveCard extends StatelessWidget {
                             width: 6,
                             height: 6,
                             decoration: const BoxDecoration(
-                              color: Color(0xFFFF3B5C),
+                              color: AppColors.liveBadgeRed,
                               shape: BoxShape.circle,
                             ),
                           ),
@@ -824,7 +831,7 @@ class _LiveCard extends StatelessWidget {
                           const Text(
                             '直播',
                             style: TextStyle(
-                              color: Colors.white,
+                              color: AppColors.white,
                               fontSize: 12,
                               fontWeight: FontWeight.w700,
                             ),
@@ -842,7 +849,7 @@ class _LiveCard extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        color: Colors.white,
+                        color: AppColors.white,
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
                       ),
@@ -910,6 +917,9 @@ class _LiveRoomPageState extends State<LiveRoomPage>
   final _seen = <String>{};
   final _chat = <_LiveChatLine>[];
   final _chatRevision = ValueNotifier<int>(0);
+  late final LiveEmojiRegistry _biliLiveEmojis = LiveEmojiRegistry.bilibili();
+  late final LiveEmojiRegistry _douyinLiveEmojis = LiveEmojiRegistry.douyin();
+  late final LiveEmojiRegistry _douyuLiveEmojis = LiveEmojiRegistry.douyuLive();
   VideoPlayerController? _controller;
   Timer? _timer;
   bool _loading = true;
@@ -922,6 +932,11 @@ class _LiveRoomPageState extends State<LiveRoomPage>
   String? _error;
   String? _notice;
   String? _lastSentText;
+  String _biliRealRoomId = '';
+  WebSocket? _douyuSocket;
+  StreamSubscription<dynamic>? _douyuSubscription;
+  Timer? _douyuHeartbeat;
+  int _douyuGeneration = 0;
   DateTime? _lastSentAt;
   String _douyinCursor = '';
   String _douyinInternalExt = '';
@@ -1012,6 +1027,7 @@ class _LiveRoomPageState extends State<LiveRoomPage>
     _timer?.cancel();
     _timer = null;
     _polling = false;
+    _stopDouyuDanmaku();
     final controller = _controller;
     _controller = null;
     if (controller != null) {
@@ -1066,6 +1082,7 @@ class _LiveRoomPageState extends State<LiveRoomPage>
         );
         if (!mounted || generation != _liveGeneration) return;
         final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        _biliRealRoomId = _text(decoded['room_id']);
         url = _normalizeUrl(_text(decoded['video_url']));
       } else if (widget.room.platform == 'douyu') {
         final raw = await douyuLiveRoomJson(
@@ -1082,7 +1099,7 @@ class _LiveRoomPageState extends State<LiveRoomPage>
       }
       final controller = VideoPlayerController.networkUrl(
         Uri.parse(url),
-        viewType: nativeVideoViewType,
+        viewType: liveVideoViewType,
         httpHeaders: {
           'Referer': widget.room.isDouyin
               ? 'https://live.douyin.com/'
@@ -1115,6 +1132,9 @@ class _LiveRoomPageState extends State<LiveRoomPage>
       if (widget.room.isDouyin) {
         unawaited(_pollDouyinDanmaku());
       } else if (widget.room.platform == 'bilibili') {
+        if (_biliRealRoomId.isNotEmpty) {
+          unawaited(_loadBilibiliEmoteCatalog(_biliRealRoomId));
+        }
         unawaited(_pollDanmaku());
       }
       if (widget.room.isDouyin || widget.room.platform == 'bilibili') {
@@ -1130,12 +1150,215 @@ class _LiveRoomPageState extends State<LiveRoomPage>
           }
         });
       }
+      if (widget.room.platform == 'douyu') {
+        unawaited(_startDouyuDanmaku());
+      }
     } catch (e) {
       if (!mounted || generation != _liveGeneration) return;
       setState(() {
         _loading = false;
         _error = _short(e);
       });
+    }
+  }
+
+  Future<void> _loadBilibiliEmoteCatalog(String roomId) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+    try {
+      final uri = Uri.parse(
+        'https://api.live.bilibili.com/xlive/web-ucenter/v2/emoticon/GetEmoticons?platform=pc&room_id=$roomId',
+      );
+      final request = await client.getUrl(uri);
+      request.headers.set('Cookie', BilibiliSession.cookie ?? '');
+      request.headers.set('Referer', 'https://live.bilibili.com/');
+      request.headers.set('User-Agent', _biliLiveUA);
+      final response = await request.close().timeout(
+        const Duration(seconds: 10),
+      );
+      if (response.statusCode != 200) return;
+      final body = await response.transform(utf8.decoder).join();
+      final decoded = jsonDecode(body) as Map<String, dynamic>;
+      if (decoded['code'] != 0) return;
+      final data = decoded['data'];
+      final packages = data is Map ? data['data'] : null;
+      if (packages is! List) return;
+      for (final pkg in packages) {
+        if (pkg is! Map) continue;
+        final emotes = pkg['emoticons'];
+        if (emotes is! List) continue;
+        for (final emote in emotes) {
+          if (emote is! Map) continue;
+          final name = _text(emote['emoji']);
+          final url = _text(emote['url']);
+          if (name.isEmpty || url.isEmpty) continue;
+          _biliLiveEmojis.addBilibiliRoomEmote(
+            text: name,
+            url: url,
+            width: (emote['width'] as num?)?.toDouble() ?? 0,
+            height: (emote['height'] as num?)?.toDouble() ?? 0,
+            unique: _text(emote['emoticon_unique']),
+          );
+        }
+      }
+    } catch (_) {
+      // Room emote catalog is an enhancement; normal text still works.
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  void _stopDouyuDanmaku() {
+    _douyuGeneration++;
+    _douyuHeartbeat?.cancel();
+    _douyuHeartbeat = null;
+    final subscription = _douyuSubscription;
+    _douyuSubscription = null;
+    if (subscription != null) {
+      unawaited(subscription.cancel());
+    }
+    final socket = _douyuSocket;
+    _douyuSocket = null;
+    if (socket != null) {
+      unawaited(socket.close());
+    }
+  }
+
+  Uint8List _douyuPacket(String body) {
+    final payload = utf8.encode('$body\u0000');
+    final length = payload.length + 8;
+    final data = ByteData(12 + payload.length);
+    data.setInt32(0, length, Endian.little);
+    data.setInt32(4, length, Endian.little);
+    data.setUint16(8, 689, Endian.little);
+    data.setUint8(10, 0);
+    data.setUint8(11, 0);
+    for (var i = 0; i < payload.length; i++) {
+      data.setUint8(12 + i, payload[i]);
+    }
+    return data.buffer.asUint8List();
+  }
+
+  String _douyuUnescape(String value) =>
+      value.replaceAll('@S', '/').replaceAll('@A', '@');
+
+  Map<String, String> _douyuFields(String raw) {
+    final fields = <String, String>{};
+    for (final part in raw.split('/')) {
+      if (part.isEmpty) continue;
+      final split = part.indexOf('@=');
+      if (split <= 0) continue;
+      fields[part.substring(0, split)] = _douyuUnescape(
+        part.substring(split + 2),
+      );
+    }
+    return fields;
+  }
+
+  Color _douyuColor(String col) {
+    return switch (col) {
+      '1' => AppColors.liveRed,
+      '2' => AppColors.white,
+      '3' => AppColors.liveGreen,
+      '4' => AppColors.liveBlue,
+      '5' => AppColors.livePurple,
+      '6' => AppColors.liveOrange,
+      _ => AppColors.white,
+    };
+  }
+
+  void _handleDouyuFrame(Uint8List bytes) {
+    var offset = 0;
+    while (offset + 4 <= bytes.length) {
+      final view = ByteData.sublistView(bytes, offset);
+      final length = view.getUint32(0, Endian.little);
+      if (length < 9 || offset + 4 + length > bytes.length) break;
+      final bodyStart = offset + 12;
+      final bodyLength = length - 9;
+      if (bodyStart + bodyLength <= bytes.length) {
+        final raw = utf8.decode(
+          bytes.sublist(bodyStart, bodyStart + bodyLength),
+          allowMalformed: true,
+        );
+        final fields = _douyuFields(raw);
+        final type = fields['type'] ?? '';
+        if (type == 'pingreq') {
+          try {
+            _douyuSocket?.add(_douyuPacket('type@=mrkl/'));
+          } catch (_) {}
+        }
+        if (type == 'chatmsg' || type == 'comm_chatmsg') {
+          final text = (fields['txt'] ?? '').trim();
+          final nickname = (fields['nn'] ?? '').trim();
+          if (text.isNotEmpty) {
+            final cid = fields['cid'] ?? '';
+            final id = cid.isEmpty
+                ? 'douyu:${DateTime.now().microsecondsSinceEpoch}:$text'
+                : 'douyu:$cid';
+            if (_seen.add(id)) {
+              final color = _douyuColor(fields['col'] ?? '');
+              _addChatLine(
+                id: id,
+                platform: 'douyu',
+                nickname: nickname.isEmpty ? '用户' : nickname,
+                text: text,
+                uid: fields['uid'] ?? '',
+                secUid: '',
+                avatar: '',
+                color: color,
+              );
+              _danmakuKey.currentState?.add(
+                text,
+                color: color,
+                platform: 'douyu',
+              );
+            }
+          }
+        }
+      }
+      offset += 4 + length;
+    }
+  }
+
+  Future<void> _startDouyuDanmaku() async {
+    if (widget.room.platform != 'douyu') return;
+    final roomId = widget.room.roomId.trim();
+    if (roomId.isEmpty) return;
+    _stopDouyuDanmaku();
+    final generation = ++_douyuGeneration;
+    try {
+      final socket = await WebSocket.connect('wss://danmuproxy.douyu.com:8506')
+          .timeout(const Duration(seconds: 10));
+      if (!mounted || generation != _douyuGeneration) {
+        await socket.close();
+        return;
+      }
+      _douyuSocket = socket;
+      socket.add(_douyuPacket('type@=loginreq/roomid@=$roomId/'));
+      socket.add(_douyuPacket('type@=joingroup/rid@=$roomId/gid@=-9999/'));
+      _douyuHeartbeat = Timer.periodic(const Duration(seconds: 45), (_) {
+        try {
+          socket.add(_douyuPacket('type@=mrkl/'));
+        } catch (_) {}
+      });
+      _douyuSubscription = socket.listen(
+        (data) {
+          if (!mounted || generation != _douyuGeneration) return;
+          if (data is Uint8List) {
+            _handleDouyuFrame(data);
+          } else if (data is List<int>) {
+            _handleDouyuFrame(Uint8List.fromList(data));
+          }
+        },
+        onError: (_) {},
+        onDone: () {
+          if (generation == _douyuGeneration) {
+            _douyuSocket = null;
+          }
+        },
+        cancelOnError: false,
+      );
+    } catch (_) {
+      // Douyu danmaku is an enhancement; keep the live video usable.
     }
   }
 
@@ -1146,7 +1369,9 @@ class _LiveRoomPageState extends State<LiveRoomPage>
     try {
       final raw = await bilibiliLiveDanmakuJson(
         cookie: BilibiliSession.cookie ?? '',
-        roomId: widget.room.roomId,
+        roomId: _biliRealRoomId.isNotEmpty
+            ? _biliRealRoomId
+            : widget.room.roomId,
       );
       if (!mounted || generation != _liveGeneration) return;
       final decoded = jsonDecode(raw) as Map<String, dynamic>;
@@ -1172,7 +1397,36 @@ class _LiveRoomPageState extends State<LiveRoomPage>
           continue;
         }
         final admin = item['isadmin'] == true;
-        final color = admin ? const Color(0xFFFFD66B) : Colors.white;
+        final color = admin ? AppColors.liveAdminGold : AppColors.white;
+        final emots = item['emots'];
+        if (emots is Map) {
+          for (final entry in emots.entries) {
+            final value = entry.value;
+            if (value is! Map) continue;
+            final url = _text(value['url']);
+            if (url.isEmpty) continue;
+            _biliLiveEmojis.addBilibiliTokenEmoji(
+              token: '${entry.key}',
+              url: url,
+              width: (value['width'] as num?)?.toDouble() ?? 0,
+              height: (value['height'] as num?)?.toDouble() ?? 0,
+            );
+          }
+        }
+        final emoticon = item['emoticon'];
+        if (emoticon is Map) {
+          final emoteText = _text(emoticon['text']);
+          final emoteUrl = _text(emoticon['url']);
+          if (emoteUrl.isNotEmpty) {
+            _biliLiveEmojis.addBilibiliRoomEmote(
+              text: emoteText.isEmpty ? text : emoteText,
+              url: emoteUrl,
+              width: (emoticon['width'] as num?)?.toDouble() ?? 0,
+              height: (emoticon['height'] as num?)?.toDouble() ?? 0,
+              unique: _text(emoticon['emoticon_unique']),
+            );
+          }
+        }
         _addChatLine(
           id: _text(item['id']),
           platform: 'bilibili',
@@ -1230,7 +1484,7 @@ class _LiveRoomPageState extends State<LiveRoomPage>
           uid: _text(map['uid']),
           secUid: _text(map['secUid']),
           avatar: _text(map['avatar']),
-          color: Colors.white,
+          color: AppColors.white,
         );
         _danmakuKey.currentState?.add(text, platform: 'douyin');
       }
@@ -1245,7 +1499,7 @@ class _LiveRoomPageState extends State<LiveRoomPage>
     final text = _input.text.trim();
     if (text.isEmpty || _sending) return;
     if (widget.room.platform == 'douyu') {
-      setState(() => _notice = '斗鱼弹幕暂未接入');
+      setState(() => _notice = '斗鱼弹幕发送暂未接入');
       return;
     }
     if (widget.room.isDouyin && !DouyinSession.isLoggedIn) {
@@ -1293,12 +1547,12 @@ class _LiveRoomPageState extends State<LiveRoomPage>
         uid: '',
         secUid: '',
         avatar: '',
-        color: const Color(0xFF7CFFB2),
+        color: AppColors.success,
         isSelf: true,
       );
       _danmakuKey.currentState?.add(
         text,
-        color: const Color(0xFF7CFFB2),
+        color: AppColors.success,
         platform: widget.room.platform,
       );
       setState(() => _notice = null);
@@ -1454,7 +1708,7 @@ class _LiveRoomPageState extends State<LiveRoomPage>
         if (!didPop && _fullscreen) unawaited(_exitFullscreen());
       },
       child: Scaffold(
-        backgroundColor: Colors.black,
+        backgroundColor: AppColors.black,
         resizeToAvoidBottomInset: true,
         body: _fullscreen
             ? _buildFullscreen(room, aspect)
@@ -1473,8 +1727,11 @@ class _LiveRoomPageState extends State<LiveRoomPage>
         // mostly empty black area and also pushed the chat overlay too low.
         final topGap = MediaQuery.paddingOf(context).top + 64;
         final videoHeight = width / (aspect > 0 ? aspect : 16 / 9);
-        final overlayTop = (topGap + videoHeight * 0.82)
-            .clamp(height * 0.18, height * 0.62)
+        // Start the chat fade below the video instead of over its last fifth.
+        // Keep a small gap for rounding differences between the texture and
+        // the layout aspect ratio; at very tall videos leave some room for chat.
+        final overlayTop = (topGap + videoHeight + 4)
+            .clamp(height * 0.18, height * 0.72)
             .toDouble();
         final overlayHeight = height - overlayTop;
         return Stack(
@@ -1484,13 +1741,24 @@ class _LiveRoomPageState extends State<LiveRoomPage>
               top: topGap,
               child: _buildVideoLayer(room, alignment: Alignment.topCenter),
             ),
-            if (_danmakuVisible)
+            if (_danmakuVisible && overlayTop > topGap)
               Positioned(
                 left: 0,
                 right: 0,
                 top: topGap,
-                bottom: overlayHeight,
-                child: IgnorePointer(child: DanmakuOverlay(key: _danmakuKey)),
+                height: overlayTop - topGap,
+                child: IgnorePointer(
+                  child: DanmakuOverlay(
+                    key: _danmakuKey,
+                    registry: widget.room.platform == 'douyin'
+                        ? _douyinLiveEmojis
+                        : (widget.room.platform == 'bilibili'
+                              ? _biliLiveEmojis
+                              : (widget.room.platform == 'douyu'
+                                    ? _douyuLiveEmojis
+                                    : null)),
+                  ),
+                ),
               ),
             Positioned(
               left: 0,
@@ -1502,7 +1770,7 @@ class _LiveRoomPageState extends State<LiveRoomPage>
             _buildTopScrim(),
             if (_loading)
               const Center(
-                child: CircularProgressIndicator(color: Colors.white),
+                child: CircularProgressIndicator(color: AppColors.white),
               ),
             if (_error != null) _buildError(),
             _buildTopBar(room, fullscreen: false),
@@ -1521,11 +1789,24 @@ class _LiveRoomPageState extends State<LiveRoomPage>
           Positioned.fill(
             top: 70,
             bottom: 90,
-            child: IgnorePointer(child: DanmakuOverlay(key: _danmakuKey)),
+            child: IgnorePointer(
+              child: DanmakuOverlay(
+                key: _danmakuKey,
+                registry: widget.room.platform == 'douyin'
+                    ? _douyinLiveEmojis
+                    : (widget.room.platform == 'bilibili'
+                          ? _biliLiveEmojis
+                          : (widget.room.platform == 'douyu'
+                                ? _douyuLiveEmojis
+                                : null)),
+              ),
+            ),
           ),
         _buildTopScrim(),
         if (_loading)
-          const Center(child: CircularProgressIndicator(color: Colors.white)),
+          const Center(
+            child: CircularProgressIndicator(color: AppColors.white),
+          ),
         if (_error != null) _buildError(),
         if (!_fullscreenChrome)
           Positioned.fill(
@@ -1553,10 +1834,16 @@ class _LiveRoomPageState extends State<LiveRoomPage>
           : 16 / 9;
       return Align(
         alignment: alignment,
-        child: AspectRatio(aspectRatio: aspect, child: VideoPlayer(controller)),
+        child: AspectRatio(
+          aspectRatio: aspect,
+          // Live rooms always use the Flutter texture output: native platform
+          // views (Android SurfaceView/TextureView and OHOS HCPP XComponent)
+          // are composed above Flutter and hide scrolling danmaku/controls.
+          child: VideoPlayer(controller),
+        ),
       );
     }
-    if (room.cover.isEmpty) return const ColoredBox(color: Colors.black);
+    if (room.cover.isEmpty) return const ColoredBox(color: AppColors.black);
     return Align(
       alignment: alignment,
       child: Image.network(
@@ -1564,7 +1851,7 @@ class _LiveRoomPageState extends State<LiveRoomPage>
         fit: BoxFit.contain,
         cacheWidth: 1080,
         headers: _liveImageHeaders(room.platform),
-        errorBuilder: (_, _, _) => const ColoredBox(color: Colors.black),
+        errorBuilder: (_, _, _) => const ColoredBox(color: AppColors.black),
       ),
     );
   }
@@ -1579,7 +1866,7 @@ class _LiveRoomPageState extends State<LiveRoomPage>
             Text(
               '直播播放失败：$_error',
               textAlign: TextAlign.center,
-              style: const TextStyle(color: Colors.white70),
+              style: const TextStyle(color: AppColors.white70),
             ),
             const SizedBox(height: 12),
             OutlinedButton(onPressed: _start, child: const Text('重试')),
@@ -1602,8 +1889,8 @@ class _LiveRoomPageState extends State<LiveRoomPage>
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
               colors: [
-                Colors.black.withValues(alpha: 0.68),
-                Colors.transparent,
+                AppColors.black.withValues(alpha: 0.68),
+                AppColors.transparent,
               ],
             ),
           ),
@@ -1640,7 +1927,7 @@ class _LiveRoomPageState extends State<LiveRoomPage>
                     : () => Navigator.of(context).pop(),
                 icon: const Icon(
                   Icons.arrow_back,
-                  color: Colors.white,
+                  color: AppColors.white,
                   shadows: [Shadow(blurRadius: 6)],
                 ),
               ),
@@ -1653,10 +1940,12 @@ class _LiveRoomPageState extends State<LiveRoomPage>
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        color: Colors.white,
+                        color: AppColors.white,
                         fontSize: 14,
                         fontWeight: FontWeight.w700,
-                        shadows: [Shadow(blurRadius: 6, color: Colors.black54)],
+                        shadows: [
+                          Shadow(blurRadius: 6, color: AppColors.black54),
+                        ],
                       ),
                     ),
                     const SizedBox(height: 2),
@@ -1668,10 +1957,10 @@ class _LiveRoomPageState extends State<LiveRoomPage>
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
-                              color: Colors.white70,
+                              color: AppColors.white70,
                               fontSize: 12,
                               shadows: [
-                                Shadow(blurRadius: 5, color: Colors.black54),
+                                Shadow(blurRadius: 5, color: AppColors.black54),
                               ],
                             ),
                           ),
@@ -1687,9 +1976,9 @@ class _LiveRoomPageState extends State<LiveRoomPage>
                 Text(
                   '${_formatLiveCount(room.online)} 人看过',
                   style: const TextStyle(
-                    color: Colors.white70,
+                    color: AppColors.white70,
                     fontSize: 12,
-                    shadows: [Shadow(blurRadius: 5, color: Colors.black54)],
+                    shadows: [Shadow(blurRadius: 5, color: AppColors.black54)],
                   ),
                 ),
                 const SizedBox(width: 2),
@@ -1699,7 +1988,7 @@ class _LiveRoomPageState extends State<LiveRoomPage>
                 onPressed: _toggleDanmaku,
                 icon: Icon(
                   _danmakuVisible ? Icons.subtitles : Icons.subtitles_off,
-                  color: Colors.white,
+                  color: AppColors.white,
                   shadows: const [Shadow(blurRadius: 6)],
                 ),
               ),
@@ -1708,7 +1997,7 @@ class _LiveRoomPageState extends State<LiveRoomPage>
                 onPressed: () => unawaited(_toggleFullscreen()),
                 icon: Icon(
                   fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
-                  color: Colors.white,
+                  color: AppColors.white,
                   shadows: const [Shadow(blurRadius: 6)],
                 ),
               ),
@@ -1726,9 +2015,9 @@ class _LiveRoomPageState extends State<LiveRoomPage>
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: [
-            Colors.transparent,
-            Colors.black.withValues(alpha: 0.30),
-            Colors.black.withValues(alpha: 0.82),
+            AppColors.transparent,
+            AppColors.black.withValues(alpha: 0.30),
+            AppColors.black.withValues(alpha: 0.82),
           ],
           stops: const [0, 0.25, 1],
         ),
@@ -1740,7 +2029,11 @@ class _LiveRoomPageState extends State<LiveRoomPage>
               shaderCallback: (bounds) => const LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                colors: [Colors.transparent, Colors.white, Colors.white],
+                colors: [
+                  AppColors.transparent,
+                  AppColors.white,
+                  AppColors.white,
+                ],
                 stops: [0, 0.26, 1],
               ).createShader(bounds),
               blendMode: BlendMode.dstIn,
@@ -1758,10 +2051,16 @@ class _LiveRoomPageState extends State<LiveRoomPage>
 
   Widget _buildChatList() {
     if (_chat.isEmpty) {
-      return const Center(
+      var hint = '还没有弹幕，发一条试试';
+      if (widget.room.platform == 'bilibili' && !BilibiliSession.isLoggedIn) {
+        hint = '登录 B 站后查看弹幕';
+      } else if (widget.room.isDouyin && !DouyinSession.isLoggedIn) {
+        hint = '登录抖音后查看弹幕';
+      }
+      return Center(
         child: Text(
-          '还没有弹幕，发一条试试',
-          style: TextStyle(color: Colors.white38, fontSize: 12),
+          hint,
+          style: const TextStyle(color: AppColors.white38, fontSize: 12),
         ),
       );
     }
@@ -1773,6 +2072,11 @@ class _LiveRoomPageState extends State<LiveRoomPage>
         final line = _chat[_chat.length - 1 - index];
         return _LiveChatRow(
           line: line,
+          emojiRegistry: line.platform == 'douyin'
+              ? _douyinLiveEmojis
+              : (line.platform == 'bilibili'
+                    ? _biliLiveEmojis
+                    : (line.platform == 'douyu' ? _douyuLiveEmojis : null)),
           onNicknameTap: line.isSelf ? null : () => _openLiveChatProfile(line),
         );
       },
@@ -1791,24 +2095,24 @@ class _LiveRoomPageState extends State<LiveRoomPage>
               margin: const EdgeInsets.fromLTRB(12, 0, 12, 6),
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
               decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.55),
-                borderRadius: BorderRadius.circular(12),
+                color: AppColors.black.withValues(alpha: 0.55),
+                borderRadius: BorderRadius.circular(AppRadius.md),
               ),
               child: Text(
                 _notice!,
-                style: const TextStyle(color: Colors.white70, fontSize: 12),
+                style: const TextStyle(color: AppColors.white70, fontSize: 12),
               ),
             ),
           GlassPanel(
             margin: const EdgeInsets.fromLTRB(12, 4, 12, 10),
             padding: const EdgeInsets.fromLTRB(14, 2, 8, 2),
-            borderRadius: BorderRadius.circular(24),
+            borderRadius: BorderRadius.circular(AppRadius.sheet),
             child: Row(
               children: [
                 Expanded(
                   child: TextField(
                     controller: _input,
-                    style: const TextStyle(color: Colors.white),
+                    style: const TextStyle(color: AppColors.white),
                     minLines: 1,
                     maxLines: 3,
                     decoration: const InputDecoration(
@@ -1865,19 +2169,24 @@ class _LiveChatLine {
 }
 
 class _LiveChatRow extends StatelessWidget {
-  const _LiveChatRow({required this.line, this.onNicknameTap});
+  const _LiveChatRow({
+    required this.line,
+    this.emojiRegistry,
+    this.onNicknameTap,
+  });
 
   final _LiveChatLine line;
+  final LiveEmojiRegistry? emojiRegistry;
   final VoidCallback? onNicknameTap;
 
   @override
   Widget build(BuildContext context) {
     final nicknameColor = line.isSelf
         ? line.color
-        : line.color == Colors.white
+        : line.color == AppColors.white
         ? (line.platform == 'douyin'
-              ? const Color(0xFFFF9CB2)
-              : const Color(0xFFA9C7FF))
+              ? AppColors.livePink
+              : AppColors.livePaleBlue)
         : line.color;
     final contentStyle = TextStyle(
       color: line.color,
@@ -1920,13 +2229,73 @@ class _LiveChatRow extends StatelessWidget {
           ),
           const SizedBox(width: 7),
           Expanded(
-            child: line.platform == 'douyin'
-                ? DouyinEmojiText(text: line.text, style: contentStyle)
-                : Text(line.text, style: contentStyle),
+            child: LiveEmojiText(
+              text: line.text,
+              style: contentStyle,
+              registry: emojiRegistry,
+            ),
           ),
         ],
       ),
     );
+  }
+}
+
+final Map<String, ui.Image> _liveEmojiImageCache = {};
+final Set<String> _liveEmojiImageLoading = {};
+
+String _liveEmojiImageKey(LiveEmoji emoji) =>
+    emoji.asset ?? emoji.url ?? emoji.key;
+
+void _ensureLiveEmojiImage(LiveEmoji emoji, VoidCallback onLoaded) {
+  final key = _liveEmojiImageKey(emoji);
+  if (_liveEmojiImageCache.containsKey(key) ||
+      _liveEmojiImageLoading.contains(key)) {
+    return;
+  }
+  _liveEmojiImageLoading.add(key);
+  unawaited(
+    LiveEmojiCache.image(emoji).then((image) {
+      _liveEmojiImageLoading.remove(key);
+      if (image == null) return;
+      _liveEmojiImageCache[key] = image;
+      onLoaded();
+    }),
+  );
+}
+
+class _DanmakuRun {
+  _DanmakuRun.text({
+    required this.outline,
+    required this.fill,
+    required this.width,
+    required this.height,
+  }) : emoji = null,
+       fallbackOutline = null,
+       fallbackFill = null;
+
+  _DanmakuRun.emoji({
+    required this.emoji,
+    required this.fallbackOutline,
+    required this.fallbackFill,
+    required this.width,
+    required this.height,
+  }) : outline = null,
+       fill = null;
+
+  final TextPainter? outline;
+  final TextPainter? fill;
+  final TextPainter? fallbackOutline;
+  final TextPainter? fallbackFill;
+  final LiveEmoji? emoji;
+  final double width;
+  final double height;
+
+  void dispose() {
+    outline?.dispose();
+    fill?.dispose();
+    fallbackOutline?.dispose();
+    fallbackFill?.dispose();
   }
 }
 
@@ -1937,8 +2306,8 @@ class _LiveDanmaku {
     required this.endMs,
     required this.speed,
     required this.textWidth,
-    required this.outline,
-    required this.fill,
+    required this.height,
+    required this.runs,
   });
 
   final int lane;
@@ -1946,12 +2315,13 @@ class _LiveDanmaku {
   final double endMs;
   final double speed;
   final double textWidth;
-  final TextPainter outline;
-  final TextPainter fill;
+  final double height;
+  final List<_DanmakuRun> runs;
 
   void dispose() {
-    outline.dispose();
-    fill.dispose();
+    for (final run in runs) {
+      run.dispose();
+    }
   }
 }
 
@@ -1980,9 +2350,35 @@ class _DanmakuPainter extends CustomPainter {
       if (elapsed < 0) continue;
       final x = width - item.speed * elapsed;
       if (x > size.width || x + item.textWidth < 0) continue;
-      final offset = Offset(x, item.lane * laneHeight + 2);
-      item.outline.paint(canvas, offset);
-      item.fill.paint(canvas, offset);
+      final top = item.lane * laneHeight + (laneHeight - item.height) / 2;
+      var cursor = x;
+      for (final run in item.runs) {
+        final emoji = run.emoji;
+        if (emoji != null) {
+          final image = _liveEmojiImageCache[_liveEmojiImageKey(emoji)];
+          if (image != null) {
+            final paint = Paint()..filterQuality = FilterQuality.low;
+            canvas.drawImageRect(
+              image,
+              Rect.fromLTWH(
+                0,
+                0,
+                image.width.toDouble(),
+                image.height.toDouble(),
+              ),
+              Rect.fromLTWH(cursor, top, run.width, run.height),
+              paint,
+            );
+          } else {
+            run.fallbackOutline?.paint(canvas, Offset(cursor, top));
+            run.fallbackFill?.paint(canvas, Offset(cursor, top));
+          }
+        } else {
+          run.outline?.paint(canvas, Offset(cursor, top));
+          run.fill?.paint(canvas, Offset(cursor, top));
+        }
+        cursor += run.width;
+      }
     }
     canvas.restore();
   }
@@ -1992,7 +2388,9 @@ class _DanmakuPainter extends CustomPainter {
 }
 
 class DanmakuOverlay extends StatefulWidget {
-  const DanmakuOverlay({super.key});
+  const DanmakuOverlay({super.key, this.registry});
+
+  final LiveEmojiRegistry? registry;
 
   @override
   State<DanmakuOverlay> createState() => DanmakuOverlayState();
@@ -2006,7 +2404,10 @@ class DanmakuOverlay extends StatefulWidget {
 class DanmakuOverlayState extends State<DanmakuOverlay>
     with SingleTickerProviderStateMixin {
   static const _maxActive = 16;
-  static const _frameIntervalMs = 33; // 30fps is enough for scrolling text
+  // Re-reads the user setting each tick so changes apply without rebuilding
+  // the live page. Default is 30fps.
+  int get _frameIntervalMs =>
+      (1000 / AppSettings.danmakuFps.value).round().clamp(16, 100);
 
   final _items = <_LiveDanmaku>[];
   final _repaint = ValueNotifier<int>(0);
@@ -2079,7 +2480,7 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
 
   void add(
     String text, {
-    Color color = Colors.white,
+    Color color = AppColors.white,
     String platform = 'bilibili',
   }) {
     if (!mounted || text.trim().isEmpty) return;
@@ -2101,33 +2502,98 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
       height: 1.15,
     );
     final maxWidth = _width * 0.82;
-    final outline = TextPainter(
+    TextPainter outlinePainter(String value) => TextPainter(
       text: TextSpan(
-        text: normalized,
+        text: value,
         style: baseStyle.copyWith(
           foreground: Paint()
             ..style = PaintingStyle.stroke
             ..strokeWidth = 2.4
-            ..color = Colors.black.withValues(alpha: 0.88),
+            ..color = AppColors.black.withValues(alpha: 0.88),
         ),
       ),
       textDirection: TextDirection.ltr,
       maxLines: 1,
       ellipsis: '…',
     )..layout(maxWidth: maxWidth);
-    final fill = TextPainter(
+    TextPainter fillPainter(String value) => TextPainter(
       text: TextSpan(
-        text: normalized,
+        text: value,
         style: baseStyle.copyWith(color: color),
       ),
       textDirection: TextDirection.ltr,
       maxLines: 1,
       ellipsis: '…',
     )..layout(maxWidth: maxWidth);
-    final textWidth = math.max(outline.width, fill.width);
-    if (textWidth <= 0) {
-      outline.dispose();
-      fill.dispose();
+    final registry = widget.registry;
+    final spans = registry?.spans(normalized) ?? [LiveEmojiSpan(normalized)];
+    final runs = <_DanmakuRun>[];
+    var totalWidth = 0.0;
+    var maxHeight = 0.0;
+    for (final span in spans) {
+      final emoji = span.emoji;
+      if (emoji == null) {
+        if (span.text.isEmpty) continue;
+        final outline = outlinePainter(span.text);
+        final fill = fillPainter(span.text);
+        final width = math.max(outline.width, fill.width);
+        final height = math.max(outline.height, fill.height);
+        runs.add(
+          _DanmakuRun.text(
+            outline: outline,
+            fill: fill,
+            width: width,
+            height: height,
+          ),
+        );
+        totalWidth += width;
+        maxHeight = math.max(maxHeight, height);
+      } else {
+        final fallback = span.text.isEmpty ? emoji.key : span.text;
+        final fallbackOutline = TextPainter(
+          text: TextSpan(
+            text: fallback,
+            style: baseStyle.copyWith(
+              fontSize: 12,
+              foreground: Paint()
+                ..style = PaintingStyle.stroke
+                ..strokeWidth = 1.8
+                ..color = AppColors.black.withValues(alpha: 0.88),
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+          maxLines: 1,
+          ellipsis: '…',
+        )..layout(maxWidth: emoji.width);
+        final fallbackFill = TextPainter(
+          text: TextSpan(
+            text: fallback,
+            style: baseStyle.copyWith(fontSize: 12, color: color),
+          ),
+          textDirection: TextDirection.ltr,
+          maxLines: 1,
+          ellipsis: '…',
+        )..layout(maxWidth: emoji.width);
+        _ensureLiveEmojiImage(emoji, () {
+          if (mounted) _repaint.value++;
+        });
+        runs.add(
+          _DanmakuRun.emoji(
+            emoji: emoji,
+            fallbackOutline: fallbackOutline,
+            fallbackFill: fallbackFill,
+            width: emoji.width,
+            height: emoji.height,
+          ),
+        );
+        totalWidth += emoji.width;
+        maxHeight = math.max(maxHeight, emoji.height);
+      }
+    }
+    if (totalWidth <= 0 || runs.isEmpty) {
+      for (final run in runs) {
+        run.dispose();
+      }
       return;
     }
     final now = _clock.elapsedMilliseconds.toDouble();
@@ -2139,22 +2605,23 @@ class DanmakuOverlayState extends State<DanmakuOverlay>
       }
     }
     if (lane < 0) {
-      outline.dispose();
-      fill.dispose();
+      for (final run in runs) {
+        run.dispose();
+      }
       return;
     }
     final speed = math.max(60.0, _width / 9.0);
     final laneGap = 26.0;
-    _laneFreeAt[lane] = now + ((textWidth + laneGap) / speed) * 1000.0;
+    _laneFreeAt[lane] = now + ((totalWidth + laneGap) / speed) * 1000.0;
     _items.add(
       _LiveDanmaku(
         lane: lane,
         startMs: now,
-        endMs: now + ((_width + textWidth) / speed) * 1000.0,
+        endMs: now + ((_width + totalWidth) / speed) * 1000.0,
         speed: speed,
-        textWidth: textWidth,
-        outline: outline,
-        fill: fill,
+        textWidth: totalWidth,
+        height: maxHeight,
+        runs: runs,
       ),
     );
     _repaint.value++;
