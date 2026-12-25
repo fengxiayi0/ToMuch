@@ -36,6 +36,45 @@ void main() {
     expect(items.single.platform, ReadingPlatform.weibo);
   });
 
+  test('parses Zhihu direct hot-list fallback', () {
+    final items = parseZhihuHotPayload({
+      'data': [
+        {
+          'detail_text': '557 万热度',
+          'target': {
+            'id': 2119751514507964566,
+            'title': '如何看待这个问题？',
+            'url': 'https://api.zhihu.com/questions/2119751514507964566',
+            'excerpt': '问题描述',
+          },
+        },
+      ],
+    });
+    expect(items, hasLength(1));
+    expect(items.first.title, '如何看待这个问题？');
+    expect(items.first.url, contains('zhihu.com/question/'));
+    expect(items.first.hot, '557 万热度');
+  });
+
+  test('parses Weibo direct hot-search fallback', () {
+    final items = parseWeiboHotPayload({
+      'data': {
+        'realtime': [
+          {
+            'word': '测试热搜',
+            'note': '测试热搜',
+            'num': 2182942,
+            'word_scheme': '#测试热搜#',
+          },
+        ],
+      },
+    });
+    expect(items, hasLength(1));
+    expect(items.first.title, '测试热搜');
+    expect(items.first.hot, '2182942');
+    expect(items.first.url, contains('s.weibo.com'));
+  });
+
   test('throws when upstream reports an error', () {
     expect(
       () => parseReadingPayload('zhihu', {

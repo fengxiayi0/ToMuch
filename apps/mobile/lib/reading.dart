@@ -109,6 +109,69 @@ List<ReadingItem> parseReadingPayload(String platformKey, dynamic decoded) {
   return items;
 }
 
+/// Zhihu's public hot-list endpoint. Used only as a fallback when the
+/// aggregated source is rate-limited or unreachable.
+List<ReadingItem> parseZhihuHotPayload(dynamic decoded) {
+  if (decoded is! Map) return const [];
+  final data = decoded['data'];
+  if (data is! List) return const [];
+  final items = <ReadingItem>[];
+  for (var i = 0; i < data.length; i++) {
+    final row = data[i];
+    if (row is! Map) continue;
+    final target = row['target'];
+    if (target is! Map) continue;
+    final title = (target['title'] ?? '').toString().trim();
+    if (title.isEmpty) continue;
+    final id = (target['id'] ?? '').toString().trim();
+    final targetUrl = (target['url'] ?? row['url'] ?? '').toString().trim();
+    final url = id.isNotEmpty
+        ? 'https://www.zhihu.com/question/$id'
+        : targetUrl;
+    items.add(
+      ReadingItem(
+        platform: ReadingPlatform.zhihu,
+        title: title,
+        url: url,
+        rank: i + 1,
+        summary: (target['excerpt'] ?? '').toString().trim(),
+        hot: (row['detail_text'] ?? '').toString().trim(),
+      ),
+    );
+  }
+  return items;
+}
+
+/// Weibo's public hot-search endpoint. Used as a direct fallback when the
+/// shared aggregate host is slow or rate-limited.
+List<ReadingItem> parseWeiboHotPayload(dynamic decoded) {
+  if (decoded is! Map) return const [];
+  final data = decoded['data'];
+  if (data is! Map) return const [];
+  final realtime = data['realtime'];
+  if (realtime is! List) return const [];
+  final items = <ReadingItem>[];
+  for (var i = 0; i < realtime.length; i++) {
+    final row = realtime[i];
+    if (row is! Map) continue;
+    final word = (row['word'] ?? row['note'] ?? '').toString().trim();
+    if (word.isEmpty) continue;
+    final scheme = (row['word_scheme'] ?? '').toString().trim();
+    final query = scheme.isNotEmpty ? scheme : word;
+    items.add(
+      ReadingItem(
+        platform: ReadingPlatform.weibo,
+        title: word,
+        url: 'https://s.weibo.com/weibo?q=${Uri.encodeQueryComponent(query)}',
+        rank: i + 1,
+        summary: (row['note'] ?? '').toString().trim(),
+        hot: (row['num'] ?? '').toString().trim(),
+      ),
+    );
+  }
+  return items;
+}
+
 class ReadingCache {
   static final Map<ReadingPlatform, ReadingFetchResult> _results = {};
   static ReadingPlatform lastPlatform = ReadingPlatform.all;
@@ -143,7 +206,15 @@ class ReadingFetcher {
     ReadingPlatform.xiaohongshu => 'https://60s.viki.moe/v2/rednote',
   };
 
-  static Future<ReadingFetchResult> fetch(ReadingPlatform platform) async {
+  static Future<ReadingFetchResult> fetch(
+    ReadingPlatform platform, {
+    void Function(
+      ReadingPlatform source,
+      List<ReadingItem> items,
+      String? error,
+    )?
+    onSource,
+  }) async {
     final targets = platform == ReadingPlatform.all
         ? const [
             ReadingPlatform.zhihu,
@@ -151,25 +222,114 @@ class ReadingFetcher {
             ReadingPlatform.xiaohongshu,
           ]
         : [platform];
-    final results = await Future.wait(targets.map(_fetchOne));
+    final results = await Future.wait(
+      targets.map((source) async {
+        final result = await _fetchOne(source);
+        onSource?.call(source, result.$1, result.$2);
+        return result;
+      }),
+    );
     final items = <ReadingItem>[];
     final errors = <ReadingPlatform, String>{};
     for (final result in results) {
-      items.addAll(result.$1);
-      final error = result.$2;
-      if (error != null) errors[result.$3] = error;
+      var sourceItems = result.$1;
+      String? error = result.$2;
+      final source = result.$3;
+      if (source == ReadingPlatform.weibo && sourceItems.isEmpty) {
+        final direct = await _fetchWeiboDirect();
+        if (direct.$1.isNotEmpty) {
+          sourceItems = direct.$1;
+          error = null;
+        } else if (error == null) {
+          error = direct.$2;
+        }
+      }
+      items.addAll(sourceItems);
+      if (error != null) errors[source] = error;
     }
     return ReadingFetchResult(items: items, errors: errors);
+  }
+
+  static Future<(List<ReadingItem>, String?, ReadingPlatform)>
+  _fetchZhihuDirect() async {
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 10);
+    try {
+      final request = await client.getUrl(
+        Uri.parse('https://api.zhihu.com/topstory/hot-list?limit=20'),
+      );
+      _headers.forEach(request.headers.set);
+      request.headers.set(
+        HttpHeaders.refererHeader,
+        'https://www.zhihu.com/hot',
+      );
+      final response = await request.close().timeout(
+        const Duration(seconds: 12),
+      );
+      final body = await utf8.decoder.bind(response).join();
+      if (response.statusCode != 200) {
+        return (
+          <ReadingItem>[],
+          '知乎直连 HTTP ${response.statusCode}',
+          ReadingPlatform.zhihu,
+        );
+      }
+      final items = parseZhihuHotPayload(jsonDecode(body));
+      return (items, items.isEmpty ? '知乎直连返回空列表' : null, ReadingPlatform.zhihu);
+    } catch (e) {
+      final text = e.toString().replaceFirst('FormatException: ', '');
+      return (<ReadingItem>[], '知乎直连 $text', ReadingPlatform.zhihu);
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  static Future<(List<ReadingItem>, String?, ReadingPlatform)>
+  _fetchWeiboDirect() async {
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 10);
+    try {
+      final request = await client.getUrl(
+        Uri.parse('https://weibo.com/ajax/side/hotSearch'),
+      );
+      _headers.forEach(request.headers.set);
+      request.headers.set(HttpHeaders.refererHeader, 'https://weibo.com/');
+      final response = await request.close().timeout(
+        const Duration(seconds: 12),
+      );
+      final body = await utf8.decoder.bind(response).join();
+      if (response.statusCode != 200) {
+        return (
+          <ReadingItem>[],
+          '微博直连 HTTP ${response.statusCode}',
+          ReadingPlatform.weibo,
+        );
+      }
+      final items = parseWeiboHotPayload(jsonDecode(body));
+      return (items, items.isEmpty ? '微博直连返回空列表' : null, ReadingPlatform.weibo);
+    } catch (e) {
+      final text = e.toString().replaceFirst('FormatException: ', '');
+      return (<ReadingItem>[], '微博直连 $text', ReadingPlatform.weibo);
+    } finally {
+      client.close(force: true);
+    }
   }
 
   static Future<(List<ReadingItem>, String?, ReadingPlatform)> _fetchOne(
     ReadingPlatform platform,
   ) async {
+    // The direct Zhihu hot-list endpoint is more reliable than the shared
+    // aggregate host on HarmonyOS, so use it first and fall back to 60s.
+    if (platform == ReadingPlatform.zhihu) {
+      final direct = await _fetchZhihuDirect();
+      if (direct.$1.isNotEmpty) return direct;
+    }
     // HarmonyOS devices can have high packet loss / slow TLS handshakes to the
     // public aggregate host. Retry one transient transport failure before
     // surfacing an error so a single lost connection does not empty a source.
     String? lastError;
-    for (var attempt = 0; attempt < 2; attempt++) {
+    final attempts = platform == ReadingPlatform.xiaohongshu ? 1 : 2;
+    for (var attempt = 0; attempt < attempts; attempt++) {
       final client = HttpClient()
         ..connectionTimeout = const Duration(seconds: 10);
       try {
@@ -209,6 +369,7 @@ class _ReadingPageState extends State<ReadingPage> {
   List<ReadingItem> _items = const [];
   Map<ReadingPlatform, String> _errors = const {};
   bool _loading = true;
+  int _loadToken = 0;
 
   @override
   void initState() {
@@ -224,7 +385,9 @@ class _ReadingPageState extends State<ReadingPage> {
   }
 
   Future<void> _load() async {
-    final cached = ReadingCache.get(_platform);
+    final platform = _platform;
+    final token = ++_loadToken;
+    final cached = ReadingCache.get(platform);
     if (mounted) {
       setState(() {
         _loading = true;
@@ -234,10 +397,27 @@ class _ReadingPageState extends State<ReadingPage> {
         }
       });
     }
-    final result = await ReadingFetcher.fetch(_platform);
-    if (!mounted) return;
+    final partialItems = <ReadingPlatform, List<ReadingItem>>{};
+    final partialErrors = <ReadingPlatform, String>{};
+    final result = await ReadingFetcher.fetch(
+      platform,
+      onSource: (source, items, error) {
+        if (!mounted || token != _loadToken || _platform != platform) return;
+        partialItems[source] = items;
+        if (error == null) {
+          partialErrors.remove(source);
+        } else {
+          partialErrors[source] = error;
+        }
+        setState(() {
+          _items = _orderedItems(platform, partialItems);
+          _errors = Map<ReadingPlatform, String>.from(partialErrors);
+        });
+      },
+    );
+    if (!mounted || token != _loadToken || _platform != platform) return;
     if (result.items.isNotEmpty || cached == null) {
-      ReadingCache.put(_platform, result);
+      ReadingCache.put(platform, result);
     }
     setState(() {
       _items = result.items.isEmpty && cached != null
@@ -246,6 +426,20 @@ class _ReadingPageState extends State<ReadingPage> {
       _errors = result.errors;
       _loading = false;
     });
+  }
+
+  static List<ReadingItem> _orderedItems(
+    ReadingPlatform platform,
+    Map<ReadingPlatform, List<ReadingItem>> partial,
+  ) {
+    final order = platform == ReadingPlatform.all
+        ? const [
+            ReadingPlatform.zhihu,
+            ReadingPlatform.weibo,
+            ReadingPlatform.xiaohongshu,
+          ]
+        : [platform];
+    return [for (final source in order) ...?partial[source]];
   }
 
   void _select(ReadingPlatform platform) {
