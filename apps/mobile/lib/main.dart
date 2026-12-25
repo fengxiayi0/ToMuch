@@ -23,6 +23,7 @@ import 'platform_web_login.dart';
 import 'sms_login_page.dart';
 import 'video_view_type.dart';
 import 'qr_authorize.dart';
+import 'reading.dart';
 import 'live.dart';
 import 'session.dart';
 import 'settings.dart';
@@ -102,12 +103,16 @@ class _HomeShellState extends State<HomeShell> {
       context: context,
       backgroundColor: AppColors.transparent,
       barrierColor: AppColors.black.withValues(alpha: 0.5),
+      isScrollControlled: true,
       builder: (_) => const _QuickPanel(),
     );
     if (!mounted || action == null) return;
     switch (action) {
       case _QuickAction.search:
         await _openSearch();
+      case _QuickAction.reading:
+        await Navigator.of(context)
+            .push(MaterialPageRoute<void>(builder: (_) => const ReadingPage()));
       case _QuickAction.authorize:
         await Navigator.of(context).push(
           MaterialPageRoute<void>(builder: (_) => const QrAuthorizeEntryPage()),
@@ -176,7 +181,7 @@ class _HomeShellState extends State<HomeShell> {
   }
 }
 
-enum _QuickAction { search, authorize, account, settings }
+enum _QuickAction { search, reading, authorize, account, settings }
 
 class _CenterActionButton extends StatelessWidget {
   const _CenterActionButton({required this.onTap});
@@ -274,6 +279,12 @@ class _QuickPanel extends StatelessWidget {
                 title: '搜索',
                 subtitle: '人物 / 视频 / 直播',
                 action: _QuickAction.search,
+              ),
+              _QuickTile(
+                icon: Icons.article_outlined,
+                title: '阅读',
+                subtitle: '知乎 / 微博 / 小红书热榜',
+                action: _QuickAction.reading,
               ),
               _QuickTile(
                 icon: Icons.qr_code_scanner_rounded,

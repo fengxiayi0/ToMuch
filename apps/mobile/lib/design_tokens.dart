@@ -86,6 +86,9 @@ abstract final class AppColors {
   static const bilibiliBrand = Color(0xFF00AEEC);
   static const douyinBrand = Color(0xFFFE2C55);
   static const douyuBrand = Color(0xFFFF7A00);
+  static const zhihuBrand = Color(0xFF1772F6);
+  static const weiboBrand = Color(0xFFFF8200);
+  static const xiaohongshuBrand = Color(0xFFFF2442);
   static const dmMineBubble = Color(0xC2344A86);
   static const dmCard = Color(0xE61A1F2E);
   static const scrimFaint = Color(0x14000000);
