@@ -16,6 +16,8 @@ import 'package:video_player/video_player.dart';
 
 import 'dm_cache.dart';
 import 'dm_widgets.dart';
+import 'favorites.dart';
+import 'favorites_page.dart';
 import 'feed.dart';
 import 'glass.dart';
 import 'login_errors.dart';
@@ -39,6 +41,7 @@ Future<void> main() async {
   await DouyinSession.load();
   await DouyuSession.load();
   await AppSettings.load();
+  await FavoriteStore.load();
   unawaited(VideoCacheService.instance.ensureReady());
   await VideoStats.load();
   if (defaultTargetPlatform == TargetPlatform.android) {
@@ -111,6 +114,8 @@ class _HomeShellState extends State<HomeShell> {
     switch (action) {
       case _QuickAction.search:
         await _openSearch();
+      case _QuickAction.favorites:
+        await _openFavorites();
       case _QuickAction.account:
         _selectTab(4);
       case _QuickAction.settings:
@@ -128,6 +133,11 @@ class _HomeShellState extends State<HomeShell> {
   Future<void> _openReading() {
     return Navigator.of(context)
         .push(MaterialPageRoute<void>(builder: (_) => const ReadingPage()));
+  }
+
+  Future<void> _openFavorites() {
+    return Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => const FavoritesPage()));
   }
 
   void _openLoginFromComments() {
@@ -200,7 +210,7 @@ class _HomeShellState extends State<HomeShell> {
   }
 }
 
-enum _QuickAction { search, account, settings }
+enum _QuickAction { search, favorites, account, settings }
 
 class _CenterActionButton extends StatelessWidget {
   const _CenterActionButton({required this.onTap});
@@ -298,6 +308,12 @@ class _QuickPanel extends StatelessWidget {
                 title: '搜索',
                 subtitle: '人物 / 视频 / 直播',
                 action: _QuickAction.search,
+              ),
+              _QuickTile(
+                icon: Icons.star_outline_rounded,
+                title: '我的收藏',
+                subtitle: '本地收藏的视频',
+                action: _QuickAction.favorites,
               ),
               _QuickTile(
                 icon: Icons.manage_accounts_outlined,

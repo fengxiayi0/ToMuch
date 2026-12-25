@@ -23,6 +23,7 @@ import 'settings.dart';
 import 'video_cache_service.dart';
 import 'video_view_type.dart';
 import 'video_stats.dart';
+import 'favorites.dart';
 import 'feed_cache.dart';
 
 double _rootBottomInset(BuildContext context) =>
@@ -3342,6 +3343,12 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _toggleFavorite() async {
+    final nowFavorited = await FavoriteStore.toggle(widget.entry.toCacheJson());
+    if (!mounted) return;
+    _showMessage(nowFavorited ? '已收藏（本地）' : '已取消收藏');
+  }
+
   void _showMessage(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -4018,6 +4025,28 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
                   count: _formatCount(entry.commentCount),
                   onTap: _openComments,
                 ),
+                if (!isLandscape) ...[
+                  SizedBox(height: isLandscape ? 2 : 10),
+                  ValueListenableBuilder<List<Map<String, dynamic>>>(
+                    valueListenable: FavoriteStore.items,
+                    builder: (context, _, __) {
+                      final favorited = FavoriteStore.contains(
+                        entry.platform,
+                        entry.id,
+                      );
+                      return _ReelAction(
+                        icon: favorited
+                            ? Icons.star_rounded
+                            : Icons.star_border_rounded,
+                        iconColor: favorited
+                            ? AppColors.warningOrange
+                            : AppColors.white,
+                        count: '收藏',
+                        onTap: _toggleFavorite,
+                      );
+                    },
+                  ),
+                ],
                 SizedBox(height: isLandscape ? 2 : 10),
                 _ReelAction(
                   icon: Icons.share_outlined,
