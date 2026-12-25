@@ -5900,6 +5900,20 @@ class _CommentsSheetState extends State<CommentsSheet> {
     }
   }
 
+  Future<void> _verifyCommentVisibility(String rpid) async {
+    await Future<void>.delayed(const Duration(seconds: 8));
+    if (!mounted) return;
+    final visible = await bilibiliCommentVisibleToGuests(
+      aid: widget.item.aid,
+      rpid: rpid,
+      cookie: BilibiliSession.cookie,
+    );
+    if (!mounted || visible != false) return;
+    setState(() {
+      _notice = '评论已提交，但暂未在公开列表看到，可能正在审核或仅自己可见';
+    });
+  }
+
   Future<void> _toggleReplies(CommentData root) async {
     final state = _replyState(root);
     if (state.expanded) {
@@ -6258,6 +6272,12 @@ class _CommentsSheetState extends State<CommentsSheet> {
                 : null,
           );
         });
+        final rpid = rawComment is Map<String, dynamic>
+            ? _text(rawComment['id'])
+            : '';
+        if (rpid.isNotEmpty && replyRoot == null) {
+          unawaited(_verifyCommentVisibility(rpid));
+        }
       } else {
         setState(() => _notice = '发送失败：${decoded['message'] ?? code}');
       }
