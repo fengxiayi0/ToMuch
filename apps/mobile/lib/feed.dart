@@ -3603,27 +3603,32 @@ class _ReelAction extends StatelessWidget {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 2),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              color: iconColor,
-              size: 30,
-              shadows: const [Shadow(blurRadius: 6)],
-            ),
-            const SizedBox(height: 2),
-            Text(
-              '$count',
-              style: const TextStyle(
-                color: AppColors.white,
-                fontSize: AppTextSize.label,
-                fontWeight: FontWeight.w600,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                icon,
+                color: iconColor,
+                size: 30,
+                shadows: const [Shadow(blurRadius: 6)],
               ),
-            ),
-          ],
+              const SizedBox(height: 2),
+              Text(
+                '$count',
+                style: const TextStyle(
+                  color: AppColors.white,
+                  fontSize: AppTextSize.label,
+                  fontWeight: FontWeight.w600,
+                  shadows: [Shadow(blurRadius: 4, color: AppColors.black)],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
