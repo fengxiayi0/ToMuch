@@ -3972,6 +3972,27 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
               ),
             ),
           ),
+        // Keep the white interaction counts readable over bright video frames.
+        Positioned(
+          right: 0,
+          top: 0,
+          bottom: 0,
+          width: 104,
+          child: IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.centerLeft,
+                  end: Alignment.centerRight,
+                  colors: [
+                    AppColors.transparent,
+                    AppColors.black.withValues(alpha: 0.42),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
         Positioned(
           right: 10,
           top: useTopAnchor ? railTop : null,
