@@ -206,6 +206,7 @@ Widget _glassCommentComposer({
   required VoidCallback onSend,
   FocusNode? focusNode,
   VoidCallback? onLogin,
+  List<String> mentions = const [],
 }) {
   final theme = Theme.of(context);
   // FeedPage lives inside HomeShell's Scaffold; when the app tab bar is hidden
@@ -337,6 +338,17 @@ Widget _glassCommentComposer({
             ),
           ),
           const SizedBox(width: 2),
+          IconButton(
+            tooltip: '提及',
+            onPressed: () =>
+                _showCommentMentionPicker(context, controller, mentions),
+            icon: const Icon(
+              Icons.alternate_email_rounded,
+              color: AppColors.white70,
+              size: AppIconSize.lg,
+            ),
+          ),
+          const SizedBox(width: 2),
           ValueListenableBuilder<TextEditingValue>(
             valueListenable: controller,
             builder: (context, value, _) {
@@ -363,6 +375,76 @@ Widget _glassCommentComposer({
         ],
       ),
     ),
+  );
+}
+
+Future<void> _showCommentMentionPicker(
+  BuildContext context,
+  TextEditingController controller,
+  List<String> mentions,
+) async {
+  final names = mentions
+      .map((name) => name.trim())
+      .where((name) => name.isNotEmpty)
+      .toSet()
+      .take(30)
+      .toList();
+  if (names.isEmpty) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('暂无可提及的用户'), duration: Duration(seconds: 2)),
+    );
+    return;
+  }
+  final name = await showModalBottomSheet<String>(
+    context: context,
+    backgroundColor: AppColors.surface,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(
+        top: Radius.circular(AppRadius.sheetLarge),
+      ),
+    ),
+    builder: (sheetContext) => SafeArea(
+      top: false,
+      child: ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+        children: [
+          const Text(
+            '提及用户',
+            style: TextStyle(
+              color: AppColors.textPrimary,
+              fontSize: AppTextSize.titleSmall,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          for (final item in names)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(
+                Icons.alternate_email_rounded,
+                color: AppColors.white70,
+              ),
+              title: Text(
+                '@$item',
+                style: const TextStyle(color: AppColors.textPrimary),
+              ),
+              onTap: () => Navigator.of(sheetContext).pop(item),
+            ),
+        ],
+      ),
+    ),
+  );
+  if (name == null) return;
+  final selection = controller.selection;
+  final text = controller.text;
+  final start = selection.isValid ? selection.start : text.length;
+  final end = selection.isValid ? selection.end : text.length;
+  final insert = '@$name ';
+  final next = text.replaceRange(start, end, insert);
+  controller.value = TextEditingValue(
+    text: next,
+    selection: TextSelection.collapsed(offset: start + insert.length),
   );
 }
 
@@ -5899,6 +5981,12 @@ class _CommentsSheetState extends State<CommentsSheet> {
           sending: _sending,
           onSend: _send,
           focusNode: _composerFocus,
+          mentions: {
+            if (widget.item.authorName.trim().isNotEmpty)
+              widget.item.authorName.trim(),
+            for (final item in _items)
+              if (item.userName.trim().isNotEmpty) item.userName.trim(),
+          }.toList(),
           onLogin: widget.onOpenLogin == null
               ? null
               : () {
@@ -6240,6 +6328,13 @@ class _RepliesSheetState extends State<RepliesSheet> {
       canSend: _canSend,
       sending: _sending,
       onSend: _send,
+      mentions: {
+        if (widget.item.authorName.trim().isNotEmpty)
+          widget.item.authorName.trim(),
+        if (widget.root.userName.trim().isNotEmpty) widget.root.userName.trim(),
+        for (final item in _items)
+          if (item.userName.trim().isNotEmpty) item.userName.trim(),
+      }.toList(),
     );
   }
 }
