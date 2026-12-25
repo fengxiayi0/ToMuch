@@ -82,13 +82,43 @@ class _HomeShellState extends State<HomeShell> {
     super.dispose();
   }
 
-  void _selectTab(int index) {
-    if (index == _index) {
-      if (index == 0) setState(() => _homeRefreshToken++);
+  void _selectTab(int navIndex) {
+    if (navIndex == 2) {
+      unawaited(_openQuickPanel());
+      return;
+    }
+    final pageIndex = _pageByNavIndex[navIndex];
+    if (pageIndex == null) return;
+    if (pageIndex == _index) {
+      if (pageIndex == 0) setState(() => _homeRefreshToken++);
       return;
     }
     if (_navHidden.value) _navHidden.value = false;
-    setState(() => _index = index);
+    setState(() => _index = pageIndex);
+  }
+
+  Future<void> _openQuickPanel() async {
+    final action = await showModalBottomSheet<_QuickAction>(
+      context: context,
+      backgroundColor: AppColors.transparent,
+      barrierColor: AppColors.black.withValues(alpha: 0.5),
+      builder: (_) => const _QuickPanel(),
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case _QuickAction.search:
+        await _openSearch();
+      case _QuickAction.authorize:
+        await Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => const QrAuthorizeEntryPage()),
+        );
+      case _QuickAction.account:
+        _selectTab(4);
+      case _QuickAction.settings:
+        await Navigator.of(
+          context,
+        ).push(MaterialPageRoute<void>(builder: (_) => const SettingsPage()));
+    }
   }
 
   Future<void> _openSearch() {
@@ -133,7 +163,7 @@ class _HomeShellState extends State<HomeShell> {
               }
               return RepaintBoundary(
                 child: _GlassBottomBar(
-                  selectedIndex: _index,
+                  selectedIndex: _navByPageIndex[_index],
                   dark: true,
                   onSelected: _selectTab,
                 ),
@@ -146,6 +176,187 @@ class _HomeShellState extends State<HomeShell> {
   }
 }
 
+enum _QuickAction { search, authorize, account, settings }
+
+class _CenterActionButton extends StatelessWidget {
+  const _CenterActionButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: '快捷入口',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Container(
+          width: AppLayout.touchTarget,
+          height: AppLayout.touchTarget,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [AppColors.primary, AppColors.accentViolet],
+            ),
+            border: Border.all(
+              color: AppColors.white.withValues(alpha: 0.28),
+              width: 0.8,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: AppColors.primary.withValues(alpha: 0.28),
+                blurRadius: 16,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          child: const Icon(
+            Icons.add_rounded,
+            color: AppColors.white,
+            size: AppIconSize.xxl,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _QuickPanel extends StatelessWidget {
+  const _QuickPanel();
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.md,
+          0,
+          AppSpacing.md,
+          AppSpacing.md,
+        ),
+        child: GlassPanel(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.lg,
+            AppSpacing.sm,
+            AppSpacing.lg,
+            AppSpacing.sm,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: AppColors.white24,
+                  borderRadius: BorderRadius.circular(AppRadius.pill),
+                ),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              const Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  '快捷入口',
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: AppTextSize.title,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              _QuickTile(
+                icon: Icons.search_rounded,
+                title: '搜索',
+                subtitle: '人物 / 视频 / 直播',
+                action: _QuickAction.search,
+              ),
+              _QuickTile(
+                icon: Icons.qr_code_scanner_rounded,
+                title: '扫码授权其他设备',
+                subtitle: '扫描 TV / 电脑上的平台登录二维码',
+                action: _QuickAction.authorize,
+              ),
+              _QuickTile(
+                icon: Icons.manage_accounts_outlined,
+                title: '账号与登录',
+                subtitle: 'B站 / 抖音 / 斗鱼账号状态',
+                action: _QuickAction.account,
+              ),
+              _QuickTile(
+                icon: Icons.tune_rounded,
+                title: '设置',
+                subtitle: '来源、画质、预加载、观看统计',
+                action: _QuickAction.settings,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _QuickTile extends StatelessWidget {
+  const _QuickTile({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.action,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final _QuickAction action;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      minLeadingWidth: AppLayout.touchTarget,
+      leading: Container(
+        width: AppLayout.touchTarget,
+        height: AppLayout.touchTarget,
+        decoration: BoxDecoration(
+          color: AppColors.white.withValues(alpha: 0.08),
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: AppColors.white.withValues(alpha: 0.14),
+            width: 0.8,
+          ),
+        ),
+        child: Icon(icon, color: AppColors.primarySoft, size: AppIconSize.lg),
+      ),
+      title: Text(
+        title,
+        style: const TextStyle(
+          color: AppColors.textPrimary,
+          fontSize: AppTextSize.bodyLarge,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      subtitle: Text(
+        subtitle,
+        style: const TextStyle(
+          color: AppColors.textSecondary,
+          fontSize: AppTextSize.label,
+        ),
+      ),
+      trailing: const Icon(
+        Icons.chevron_right_rounded,
+        color: AppColors.textTertiary,
+        size: AppIconSize.md,
+      ),
+      onTap: () => Navigator.of(context).pop(action),
+    );
+  }
+}
+
 const double _navHeight = AppLayout.navHeight;
 const double _navBottomMargin = AppLayout.navBottomMargin;
 
@@ -154,11 +365,13 @@ class _NavItem {
     required this.icon,
     required this.selectedIcon,
     required this.label,
+    this.centerAction = false,
   });
 
   final IconData icon;
   final IconData selectedIcon;
   final String label;
+  final bool centerAction;
 }
 
 const _navItems = <_NavItem>[
@@ -173,12 +386,24 @@ const _navItems = <_NavItem>[
     label: '直播',
   ),
   _NavItem(
+    icon: Icons.add_rounded,
+    selectedIcon: Icons.add_rounded,
+    label: '快捷入口',
+    centerAction: true,
+  ),
+  _NavItem(
     icon: Icons.chat_bubble_outline,
     selectedIcon: Icons.chat_bubble,
     label: '消息',
   ),
   _NavItem(icon: Icons.person_outline, selectedIcon: Icons.person, label: '我的'),
 ];
+
+/// Bottom-nav index -> IndexedStack page index. Index 2 is the center '+' action.
+const List<int?> _pageByNavIndex = [0, 1, null, 2, 3];
+
+/// IndexedStack page index -> bottom-nav index.
+const List<int> _navByPageIndex = [0, 1, 3, 4];
 
 class _GlassBottomBar extends StatelessWidget {
   const _GlassBottomBar({
@@ -260,65 +485,72 @@ class _GlassBottomBar extends StatelessWidget {
                     children: [
                       for (var i = 0; i < _navItems.length; i++)
                         Expanded(
-                          child: Semantics(
-                            button: true,
-                            selected: i == selectedIndex,
-                            label: _navItems[i].label,
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: () => onSelected(i),
-                              child: AnimatedContainer(
-                                duration: AppMotion.normal,
-                                curve: AppMotion.curveStandard,
-                                margin: const EdgeInsets.symmetric(
-                                  horizontal: 4,
-                                  vertical: 6,
-                                ),
-                                decoration: BoxDecoration(
-                                  gradient: i == selectedIndex
-                                      ? selectedFill
-                                      : null,
-                                  border: Border.all(
-                                    color: i == selectedIndex
-                                        ? selectedBorder
-                                        : AppColors.transparent,
-                                    width: 0.8,
+                          child: _navItems[i].centerAction
+                              ? Center(
+                                  child: _CenterActionButton(
+                                    onTap: () => onSelected(i),
                                   ),
-                                  borderRadius: BorderRadius.circular(
-                                    AppRadius.chip,
-                                  ),
-                                ),
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Icon(
-                                      i == selectedIndex
-                                          ? _navItems[i].selectedIcon
-                                          : _navItems[i].icon,
-                                      size: 20,
-                                      color: i == selectedIndex
-                                          ? activeColor
-                                          : idleColor,
-                                    ),
-                                    const SizedBox(height: 1),
-                                    Text(
-                                      _navItems[i].label,
-                                      style: TextStyle(
-                                        fontSize: AppTextSize.label,
-                                        height: 1,
-                                        fontWeight: i == selectedIndex
-                                            ? FontWeight.w700
-                                            : FontWeight.w500,
-                                        color: i == selectedIndex
-                                            ? activeColor
-                                            : idleColor,
+                                )
+                              : Semantics(
+                                  button: true,
+                                  selected: i == selectedIndex,
+                                  label: _navItems[i].label,
+                                  child: GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: () => onSelected(i),
+                                    child: AnimatedContainer(
+                                      duration: AppMotion.normal,
+                                      curve: AppMotion.curveStandard,
+                                      margin: const EdgeInsets.symmetric(
+                                        horizontal: 4,
+                                        vertical: 6,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        gradient: i == selectedIndex
+                                            ? selectedFill
+                                            : null,
+                                        border: Border.all(
+                                          color: i == selectedIndex
+                                              ? selectedBorder
+                                              : AppColors.transparent,
+                                          width: 0.8,
+                                        ),
+                                        borderRadius: BorderRadius.circular(
+                                          AppRadius.chip,
+                                        ),
+                                      ),
+                                      child: Column(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                          Icon(
+                                            i == selectedIndex
+                                                ? _navItems[i].selectedIcon
+                                                : _navItems[i].icon,
+                                            size: 20,
+                                            color: i == selectedIndex
+                                                ? activeColor
+                                                : idleColor,
+                                          ),
+                                          const SizedBox(height: 1),
+                                          Text(
+                                            _navItems[i].label,
+                                            style: TextStyle(
+                                              fontSize: AppTextSize.label,
+                                              height: 1,
+                                              fontWeight: i == selectedIndex
+                                                  ? FontWeight.w700
+                                                  : FontWeight.w500,
+                                              color: i == selectedIndex
+                                                  ? activeColor
+                                                  : idleColor,
+                                            ),
+                                          ),
+                                        ],
                                       ),
                                     ),
-                                  ],
+                                  ),
                                 ),
-                              ),
-                            ),
-                          ),
                         ),
                     ],
                   ),
