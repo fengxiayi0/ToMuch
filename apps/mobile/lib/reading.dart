@@ -109,6 +109,27 @@ List<ReadingItem> parseReadingPayload(String platformKey, dynamic decoded) {
   return items;
 }
 
+class ReadingCache {
+  static final Map<ReadingPlatform, ReadingFetchResult> _results = {};
+  static ReadingPlatform lastPlatform = ReadingPlatform.all;
+  static const Duration maxAge = Duration(minutes: 10);
+  static DateTime? _updatedAt;
+
+  static ReadingFetchResult? get(ReadingPlatform platform) {
+    final updated = _updatedAt;
+    if (updated == null || DateTime.now().difference(updated) > maxAge) {
+      return null;
+    }
+    return _results[platform];
+  }
+
+  static void put(ReadingPlatform platform, ReadingFetchResult result) {
+    if (result.items.isEmpty) return;
+    _results[platform] = result;
+    _updatedAt = DateTime.now();
+  }
+}
+
 class ReadingFetcher {
   static const _headers = {
     'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
@@ -174,7 +195,7 @@ class ReadingPage extends StatefulWidget {
 }
 
 class _ReadingPageState extends State<ReadingPage> {
-  ReadingPlatform _platform = ReadingPlatform.all;
+  late ReadingPlatform _platform;
   List<ReadingItem> _items = const [];
   Map<ReadingPlatform, String> _errors = const {};
   bool _loading = true;
@@ -182,15 +203,36 @@ class _ReadingPageState extends State<ReadingPage> {
   @override
   void initState() {
     super.initState();
+    _platform = ReadingCache.lastPlatform;
+    final cached = ReadingCache.get(_platform);
+    if (cached != null) {
+      _items = cached.items;
+      _errors = cached.errors;
+      _loading = false;
+    }
     unawaited(_load());
   }
 
   Future<void> _load() async {
-    if (mounted) setState(() => _loading = true);
+    final cached = ReadingCache.get(_platform);
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        if (cached != null) {
+          _items = cached.items;
+          _errors = cached.errors;
+        }
+      });
+    }
     final result = await ReadingFetcher.fetch(_platform);
     if (!mounted) return;
+    if (result.items.isNotEmpty || cached == null) {
+      ReadingCache.put(_platform, result);
+    }
     setState(() {
-      _items = result.items;
+      _items = result.items.isEmpty && cached != null
+          ? cached.items
+          : result.items;
       _errors = result.errors;
       _loading = false;
     });
@@ -198,10 +240,12 @@ class _ReadingPageState extends State<ReadingPage> {
 
   void _select(ReadingPlatform platform) {
     if (_platform == platform) return;
+    ReadingCache.lastPlatform = platform;
+    final cached = ReadingCache.get(platform);
     setState(() {
       _platform = platform;
-      _items = const [];
-      _errors = const {};
+      _items = cached?.items ?? const [];
+      _errors = cached?.errors ?? const {};
     });
     unawaited(_load());
   }
@@ -275,6 +319,8 @@ class _ReadingPageState extends State<ReadingPage> {
                     .map((entry) => '${entry.key.label}：${entry.value}')
                     .join('；'),
                 compact: true,
+                actionLabel: _loading ? null : '重试',
+                onAction: _loading ? null : _load,
               ),
             ),
           Expanded(
