@@ -3322,8 +3322,8 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
                 ),
                 const SizedBox(height: 10),
                 _ReelAction(
-                  icon: Icons.link_rounded,
-                  count: '复制链接',
+                  icon: Icons.share_outlined,
+                  count: '分享',
                   onTap: _share,
                 ),
               ],
