@@ -70,8 +70,16 @@ class _PlatformWebLoginPageState extends State<PlatformWebLoginPage> {
             'fetchCookie',
             {'url': _normalizeCookieUrl(domain)},
           );
-          result.addAll(_parseCookieHeader(raw));
-        } catch (_) {
+          final native = _parseCookieHeader(raw);
+          debugPrint(
+            '[web-login] fetchCookie ${Uri.parse(domain).host} '
+            'count=${native.length} names=${native.keys.join(",")}',
+          );
+          result.addAll(native);
+        } catch (error) {
+          debugPrint(
+            '[web-login] fetchCookie ${Uri.parse(domain).host} failed: $error',
+          );
           // Fall through to the cross-platform cookie manager below.
         }
       }
