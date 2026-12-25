@@ -874,6 +874,8 @@ class _FeedPageState extends State<FeedPage> {
   bool _cleanHintVisible = false;
   bool _feedFullscreen = false;
   bool _feedChromeVisible = true;
+  bool _followingBusy = false;
+  bool _followingRouteOpen = false;
   Timer? _cleanHintTimer;
   Timer? _feedChromeTimer;
   String? _error;
@@ -1566,7 +1568,7 @@ class _FeedPageState extends State<FeedPage> {
       child: ReelView(
         key: ValueKey('${entry.platform}:${entry.id}'),
         entry: entry,
-        active: widget.active,
+        active: widget.active && !_followingRouteOpen,
         preload: false,
         speedController: _speedController,
         onImmersiveChanged: _handleImmersiveChanged,
@@ -1652,7 +1654,10 @@ class _FeedPageState extends State<FeedPage> {
                             return ReelView(
                               key: ValueKey('${entry.platform}:${entry.id}'),
                               entry: entry,
-                              active: activeIndex == index,
+                              active:
+                                  widget.active &&
+                                  activeIndex == index &&
+                                  !_followingRouteOpen,
                               // Symmetric preload window: N pages before and N
                               // pages after the active page. Older controllers
                               // outside this bounded window are released.
@@ -1840,32 +1845,53 @@ class _FeedPageState extends State<FeedPage> {
   }
 
   Future<void> _openFollowingChannel() async {
-    final localFollowed = _items
-        .where((entry) => entry.authorFollowed)
-        .toList();
-    final biliFollowed = BilibiliSession.isLoggedIn
-        ? await _fetchBilibiliFollowingEntries()
-        : const <ReelEntry>[];
-    final followed = <ReelEntry>[];
-    final seen = <String>{};
-    for (final entry in [...biliFollowed, ...localFollowed]) {
-      if (seen.add('${entry.platform}:${entry.id}')) followed.add(entry);
-    }
-    if (!mounted) return;
-    if (followed.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('当前没有可展示的关注视频，请先在 B站或推荐流关注作者'),
-          duration: Duration(seconds: 2),
-        ),
-      );
-      return;
-    }
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => ReelPagerPage(items: followed, initialIndex: 0),
+    if (_followingBusy) return;
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _followingBusy = true);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      const SnackBar(
+        content: Text('正在加载关注视频…'),
+        duration: Duration(seconds: 8),
       ),
     );
+    try {
+      final localFollowed = _items
+          .where((entry) => entry.authorFollowed)
+          .toList();
+      final biliFollowed = BilibiliSession.isLoggedIn
+          ? await _fetchBilibiliFollowingEntries()
+          : const <ReelEntry>[];
+      final followed = <ReelEntry>[];
+      final seen = <String>{};
+      for (final entry in [...biliFollowed, ...localFollowed]) {
+        if (seen.add('${entry.platform}:${entry.id}')) followed.add(entry);
+      }
+      if (!mounted) return;
+      messenger.hideCurrentSnackBar();
+      if (followed.isEmpty) {
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text('没有加载到关注视频；请检查网络，或在 B站/推荐流关注作者'),
+            duration: Duration(seconds: 3),
+          ),
+        );
+        return;
+      }
+      setState(() => _followingRouteOpen = true);
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => ReelPagerPage(items: followed, initialIndex: 0),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _followingBusy = false;
+          _followingRouteOpen = false;
+        });
+      }
+    }
   }
 
   Widget _buildEmptyState() {
