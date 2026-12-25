@@ -110,9 +110,6 @@ class _HomeShellState extends State<HomeShell> {
     switch (action) {
       case _QuickAction.search:
         await _openSearch();
-      case _QuickAction.reading:
-        await Navigator.of(context)
-            .push(MaterialPageRoute<void>(builder: (_) => const ReadingPage()));
       case _QuickAction.authorize:
         await Navigator.of(context).push(
           MaterialPageRoute<void>(builder: (_) => const QrAuthorizeEntryPage()),
@@ -131,6 +128,11 @@ class _HomeShellState extends State<HomeShell> {
         .push(MaterialPageRoute<void>(builder: (_) => const SearchScreen()));
   }
 
+  Future<void> _openReading() {
+    return Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => const ReadingPage()));
+  }
+
   @override
   Widget build(BuildContext context) {
     final pages = <Widget>[
@@ -140,6 +142,8 @@ class _HomeShellState extends State<HomeShell> {
         onImmersiveChanged: (hidden) => _navHidden.value = hidden,
         onSearch: _openSearch,
         onMenu: () => unawaited(_openQuickPanel()),
+        onOpenFollowing: () => _selectTab(1),
+        onOpenReading: () => unawaited(_openReading()),
       ),
       SafeArea(bottom: false, child: LivePage(active: _index == 1)),
       SafeArea(bottom: false, child: InboxPage(active: _index == 2)),
@@ -182,7 +186,7 @@ class _HomeShellState extends State<HomeShell> {
   }
 }
 
-enum _QuickAction { search, reading, authorize, account, settings }
+enum _QuickAction { search, authorize, account, settings }
 
 class _CenterActionButton extends StatelessWidget {
   const _CenterActionButton({required this.onTap});
@@ -280,12 +284,6 @@ class _QuickPanel extends StatelessWidget {
                 title: '搜索',
                 subtitle: '人物 / 视频 / 直播',
                 action: _QuickAction.search,
-              ),
-              _QuickTile(
-                icon: Icons.article_outlined,
-                title: '阅读',
-                subtitle: '知乎 / 微博 / 小红书热榜',
-                action: _QuickAction.reading,
               ),
               _QuickTile(
                 icon: Icons.qr_code_scanner_rounded,

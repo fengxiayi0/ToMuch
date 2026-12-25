@@ -625,6 +625,96 @@ class _FeedBatchResult {
   final String? error;
 }
 
+class _FeedChannelBar extends StatelessWidget {
+  const _FeedChannelBar({
+    this.onMenu,
+    this.onOpenFollowing,
+    this.onOpenReading,
+  });
+
+  final VoidCallback? onMenu;
+  final VoidCallback? onOpenFollowing;
+  final VoidCallback? onOpenReading;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (onMenu != null) ...[
+          AppGlassIconButton(
+            icon: Icons.menu_rounded,
+            onTap: onMenu!,
+            label: '菜单',
+          ),
+          const SizedBox(width: AppSpacing.sm),
+        ],
+        const _FeedChannelChip(label: '推荐', selected: true),
+        if (onOpenFollowing != null) ...[
+          const SizedBox(width: AppSpacing.xs),
+          _FeedChannelChip(label: '关注', onTap: onOpenFollowing),
+        ],
+        if (onOpenReading != null) ...[
+          const SizedBox(width: AppSpacing.xs),
+          _FeedChannelChip(label: '阅读', onTap: onOpenReading),
+        ],
+      ],
+    );
+  }
+}
+
+class _FeedChannelChip extends StatelessWidget {
+  const _FeedChannelChip({
+    required this.label,
+    this.selected = false,
+    this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final chip = Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.sm,
+        vertical: AppSpacing.xs,
+      ),
+      decoration: BoxDecoration(
+        color: selected
+            ? AppColors.primary.withValues(alpha: 0.28)
+            : AppColors.black.withValues(alpha: 0.36),
+        borderRadius: BorderRadius.circular(AppRadius.pill),
+        border: Border.all(
+          color: selected
+              ? AppColors.primarySoft.withValues(alpha: 0.55)
+              : AppColors.white.withValues(alpha: 0.16),
+          width: 0.8,
+        ),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: selected ? AppColors.white : AppColors.white70,
+          fontSize: AppTextSize.label,
+          fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
+        ),
+      ),
+    );
+    if (onTap == null) return chip;
+    return Semantics(
+      button: true,
+      label: label,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: chip,
+      ),
+    );
+  }
+}
+
 class FeedPage extends StatefulWidget {
   const FeedPage({
     super.key,
@@ -632,6 +722,8 @@ class FeedPage extends StatefulWidget {
     this.onImmersiveChanged,
     this.onSearch,
     this.onMenu,
+    this.onOpenFollowing,
+    this.onOpenReading,
     this.refreshToken = 0,
   });
 
@@ -640,6 +732,8 @@ class FeedPage extends StatefulWidget {
   final ValueChanged<bool>? onImmersiveChanged;
   final Future<void> Function()? onSearch;
   final VoidCallback? onMenu;
+  final VoidCallback? onOpenFollowing;
+  final VoidCallback? onOpenReading;
 
   @override
   State<FeedPage> createState() => _FeedPageState();
@@ -1476,7 +1570,9 @@ class _FeedPageState extends State<FeedPage> {
                     ),
             ),
 
-            if (widget.onMenu != null &&
+            if ((widget.onMenu != null ||
+                    widget.onOpenFollowing != null ||
+                    widget.onOpenReading != null) &&
                 !_commentsOpen &&
                 !_cleanMode &&
                 !_feedFullscreen &&
@@ -1485,10 +1581,10 @@ class _FeedPageState extends State<FeedPage> {
                 top: 8,
                 left: 12,
                 child: SafeArea(
-                  child: AppGlassIconButton(
-                    icon: Icons.menu_rounded,
-                    onTap: widget.onMenu!,
-                    label: '菜单',
+                  child: _FeedChannelBar(
+                    onMenu: widget.onMenu,
+                    onOpenFollowing: widget.onOpenFollowing,
+                    onOpenReading: widget.onOpenReading,
                   ),
                 ),
               ),
