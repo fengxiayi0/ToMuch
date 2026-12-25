@@ -136,8 +136,12 @@ pub async fn bilibili_comment_add_json(
     message: String,
     root: String,
     parent: String,
+    pictures: String,
 ) -> Result<String, String> {
-    archipelago_core::bilibili::comment_add_json(cookie, csrf, aid, message, root, parent).await
+    archipelago_core::bilibili::comment_add_json(
+        cookie, csrf, aid, message, root, parent, pictures,
+    )
+    .await
 }
 
 #[flutter_rust_bridge::frb]

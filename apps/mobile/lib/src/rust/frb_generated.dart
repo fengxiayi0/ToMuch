@@ -95,6 +95,7 @@ abstract class RustLibApi extends BaseApi {
     required String message,
     required String root,
     required String parent,
+    required String pictures,
   });
 
   Future<String> crateApiSimpleBilibiliCommentRepliesJson({
@@ -477,6 +478,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required String message,
     required String root,
     required String parent,
+    required String pictures,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -488,6 +490,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(message, serializer);
           sse_encode_String(root, serializer);
           sse_encode_String(parent, serializer);
+          sse_encode_String(pictures, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -500,7 +503,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_String,
         ),
         constMeta: kCrateApiSimpleBilibiliCommentAddJsonConstMeta,
-        argValues: [cookie, csrf, aid, message, root, parent],
+        argValues: [cookie, csrf, aid, message, root, parent, pictures],
         apiImpl: this,
       ),
     );
@@ -509,7 +512,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiSimpleBilibiliCommentAddJsonConstMeta =>
       const TaskConstMeta(
         debugName: "bilibili_comment_add_json",
-        argNames: ["cookie", "csrf", "aid", "message", "root", "parent"],
+        argNames: [
+          "cookie",
+          "csrf",
+          "aid",
+          "message",
+          "root",
+          "parent",
+          "pictures",
+        ],
       );
 
   @override

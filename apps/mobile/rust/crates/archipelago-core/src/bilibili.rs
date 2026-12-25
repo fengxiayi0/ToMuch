@@ -681,10 +681,30 @@ fn normalize_comment(c: &Value) -> Value {
                 .collect()
         })
         .unwrap_or_default();
+    let pictures: Vec<Value> = c["content"]["pictures"]
+        .as_array()
+        .map(|entries| {
+            entries
+                .iter()
+                .filter_map(|picture| {
+                    let url = normalize_url(picture["img_src"].as_str().unwrap_or_default());
+                    if url.is_empty() {
+                        return None;
+                    }
+                    Some(json!({
+                        "url": url,
+                        "width": picture["img_width"].as_i64().unwrap_or(0),
+                        "height": picture["img_height"].as_i64().unwrap_or(0),
+                    }))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     json!({
         "id": value_as_string(&c["rpid"]),
         "text": c["content"]["message"].as_str().unwrap_or_default(),
         "emotes": emotes,
+        "pictures": pictures,
         "like_count": c["like"].as_i64().unwrap_or(0),
         "reply_count": c["rcount"].as_i64().unwrap_or(0),
         "ctime": c["ctime"].as_i64().unwrap_or(0),
@@ -863,12 +883,14 @@ pub async fn comment_add_json(
     message: String,
     root: String,
     parent: String,
+    pictures: String,
 ) -> Result<String, String> {
     if cookie.trim().is_empty() || csrf.trim().is_empty() {
         return Err("login required".to_string());
     }
     let message = message.trim();
-    if message.is_empty() || message.chars().count() > 1000 {
+    let pictures = pictures.trim().to_string();
+    if (message.is_empty() && pictures.is_empty()) || message.chars().count() > 1000 {
         return Err("comment length invalid".to_string());
     }
     let cookie = effective_cookie(&cookie).await?;
@@ -885,8 +907,20 @@ pub async fn comment_add_json(
     if !parent.trim().is_empty() {
         form.push(("parent".to_string(), parent));
     }
+    if !pictures.trim().is_empty() {
+        form.push(("pictures".to_string(), pictures));
+    }
+    // Since 2026-11 Bilibili marks unsigned reply/add requests as self-only
+    // (state=17). Sign the query with WBI before submitting the form.
+    let (img, sub) = wbi_keys().await?;
+    let signed_pairs: Vec<(&str, String)> = form
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.clone()))
+        .collect();
+    let query = wbi_sign(&signed_pairs, &img, &sub);
+    let url = format!("https://api.bilibili.com/x/v2/reply/add?{query}");
     let value = post_form_json(
-        "https://api.bilibili.com/x/v2/reply/add",
+        &url,
         &cookie,
         &form,
         "https://www.bilibili.com/",

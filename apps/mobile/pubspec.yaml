@@ -47,6 +47,8 @@ dependencies:
   crypto: ^3.0.3
   webview_flutter:
     path: packages/webview_flutter
+  image_picker: ^1.2.4
+  image_picker_harmonyos: ^1.2.4
 
 dev_dependencies:
   flutter_test:

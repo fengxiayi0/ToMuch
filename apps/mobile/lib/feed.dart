@@ -10,12 +10,14 @@ import 'package:archipelago/src/rust/api/simple.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:video_player/video_player.dart';
 
 import 'dm_cache.dart';
 import 'android_video_surface.dart';
 import 'bilibili_comment_emote.dart';
 import 'bilibili_comment_actions.dart';
+import 'bilibili_comment_media.dart';
 import 'douyin_emoji.dart';
 import 'glass.dart';
 import 'search_discovery.dart';
@@ -207,12 +209,20 @@ Widget _glassCommentComposer({
   required bool canSend,
   required bool sending,
   required VoidCallback onSend,
+  VoidCallback? onPickImage,
   FocusNode? focusNode,
   VoidCallback? onLogin,
   List<String> mentions = const [],
   bool isDouyin = false,
 }) {
   final theme = Theme.of(context);
+  final toolStyle = IconButton.styleFrom(
+    minimumSize: const Size(38, 38),
+    padding: EdgeInsets.zero,
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    visualDensity: VisualDensity.compact,
+  );
+  const toolConstraints = BoxConstraints.tightFor(width: 38, height: 38);
   // FeedPage lives inside HomeShell's Scaffold; when the app tab bar is hidden
   // with extendBody the inherited MediaQuery can still have zero bottom
   // padding on Android, so use the root view padding as the safe-area base.
@@ -321,6 +331,7 @@ Widget _glassCommentComposer({
                 maxLines: 4,
                 decoration: InputDecoration(
                   hintText: hint,
+                  hintMaxLines: 1,
                   border: InputBorder.none,
                   enabledBorder: InputBorder.none,
                   focusedBorder: InputBorder.none,
@@ -331,9 +342,25 @@ Widget _glassCommentComposer({
               ),
             ),
           ),
+          if (onPickImage != null) ...[
+            const SizedBox(width: 2),
+            IconButton(
+              tooltip: '添加图片',
+              style: toolStyle,
+              constraints: toolConstraints,
+              onPressed: sending ? null : onPickImage,
+              icon: const Icon(
+                Icons.image_outlined,
+                color: AppColors.white70,
+                size: AppIconSize.lg,
+              ),
+            ),
+          ],
           const SizedBox(width: 2),
           IconButton(
             tooltip: '表情',
+            style: toolStyle,
+            constraints: toolConstraints,
             onPressed: () => _showCommentEmojiPicker(
               context,
               controller,
@@ -348,6 +375,8 @@ Widget _glassCommentComposer({
           const SizedBox(width: 2),
           IconButton(
             tooltip: '提及',
+            style: toolStyle,
+            constraints: toolConstraints,
             onPressed: () =>
                 _showCommentMentionPicker(context, controller, mentions),
             icon: const Icon(
@@ -369,6 +398,13 @@ Widget _glassCommentComposer({
                   foregroundColor: theme.colorScheme.onPrimary,
                   disabledBackgroundColor: AppColors.white12,
                   shape: const CircleBorder(),
+                  minimumSize: const Size(44, 44),
+                  padding: EdgeInsets.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                constraints: const BoxConstraints.tightFor(
+                  width: 44,
+                  height: 44,
                 ),
                 icon: sending
                     ? const SizedBox(
@@ -5483,6 +5519,7 @@ class CommentData {
     this.userId = '',
     this.userSecUid = '',
     this.emotes = const [],
+    this.pictures = const [],
   });
 
   final String id;
@@ -5497,6 +5534,7 @@ class CommentData {
   final String userId;
   final String userSecUid;
   final List<CommentEmote> emotes;
+  final List<String> pictures;
 
   factory CommentData.fromJson(Map<String, dynamic> json) {
     final rawEmotes = json['emotes'];
@@ -5520,6 +5558,11 @@ class CommentData {
       userId: _text(json['user_id']),
       userSecUid: _text(json['user_sec_uid']),
       emotes: emotes,
+      pictures: (json['pictures'] as List? ?? const [])
+          .whereType<Map>()
+          .map((picture) => _text(picture['url']))
+          .where((url) => url.isNotEmpty)
+          .toList(growable: false),
     );
   }
 }
@@ -5654,6 +5697,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
   final _seen = <String>{};
   final _replies = <String, _CommentRepliesState>{};
   final _commentActionBusy = <String>{};
+  XFile? _image;
   CommentData? _replyRoot;
   CommentData? _replyParent;
   bool _loading = true;
@@ -5891,6 +5935,10 @@ class _CommentsSheetState extends State<CommentsSheet> {
   }
 
   Future<void> _startReply(CommentData root, CommentData target) async {
+    if (_image != null) {
+      setState(() => _notice = '带图评论仅支持主评论，请先移除图片再回复');
+      return;
+    }
     final state = _replyState(root);
     if (!state.expanded) {
       setState(() => state.expanded = true);
@@ -6042,10 +6090,35 @@ class _CommentsSheetState extends State<CommentsSheet> {
     _loadMore();
   }
 
+  Future<void> _pickImage() async {
+    if (!_canReactComment || widget.item.isDouyin || _replyRoot != null) return;
+    try {
+      final picked = await ImagePicker().pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1600,
+        maxHeight: 1600,
+        imageQuality: 88,
+      );
+      if (!mounted || picked == null) return;
+      setState(() {
+        _image = picked;
+        _notice = null;
+      });
+    } catch (e) {
+      if (mounted) setState(() => _notice = '选择图片失败：${_shortError(e)}');
+    }
+  }
+
   Future<void> _send() async {
     if (_sending || !_canSend) return;
     final text = _input.text.trim();
-    if (text.isEmpty) return;
+    final image = _image;
+    if (text.isEmpty) {
+      if (image != null) {
+        setState(() => _notice = '图片评论需要填写文字');
+      }
+      return;
+    }
     final replyRoot = _replyRoot;
     final replyParent = _replyParent;
     if (widget.item.isDouyin) {
@@ -6103,6 +6176,24 @@ class _CommentsSheetState extends State<CommentsSheet> {
     }
     setState(() => _sending = true);
     try {
+      var pictures = '';
+      if (image != null) {
+        final bytes = await image.readAsBytes();
+        final uploaded = await uploadBilibiliCommentImage(
+          cookie: cookie,
+          csrf: csrf,
+          bytes: bytes,
+          filename: image.name,
+        );
+        pictures = jsonEncode([
+          {
+            'img_src': uploaded.url,
+            'img_width': uploaded.width,
+            'img_height': uploaded.height,
+            'img_size': uploaded.size,
+          },
+        ]);
+      }
       final raw = await bilibiliCommentAddJson(
         cookie: cookie,
         csrf: csrf,
@@ -6110,6 +6201,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
         message: text,
         root: replyRoot?.id ?? '',
         parent: replyParent?.id ?? '',
+        pictures: pictures,
       );
       final decoded = jsonDecode(raw) as Map<String, dynamic>;
       if (!mounted) return;
@@ -6119,6 +6211,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
         FocusScope.of(context).unfocus();
         final rawComment = decoded['comment'];
         setState(() {
+          _image = null;
           _applyPublishedComment(
             rawComment is Map<String, dynamic>
                 ? CommentData.fromJson(rawComment)
@@ -6379,6 +6472,52 @@ class _CommentsSheetState extends State<CommentsSheet> {
               ],
             ),
           ),
+        if (_image != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+            child: Row(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(AppRadius.sm),
+                  child: Image.file(
+                    File(_image!.path),
+                    width: 64,
+                    height: 64,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => Container(
+                      width: 64,
+                      height: 64,
+                      color: AppColors.white12,
+                      child: const Icon(
+                        Icons.image_not_supported_outlined,
+                        color: AppColors.white70,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    _image!.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.labelSmall,
+                  ),
+                ),
+                IconButton(
+                  tooltip: '移除图片',
+                  onPressed: _sending
+                      ? null
+                      : () => setState(() => _image = null),
+                  icon: const Icon(
+                    Icons.close,
+                    size: AppIconSize.sm,
+                    color: AppColors.white70,
+                  ),
+                ),
+              ],
+            ),
+          ),
         _glassCommentComposer(
           context: context,
           controller: _input,
@@ -6386,6 +6525,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
           canSend: _canSend,
           sending: _sending,
           onSend: _send,
+          onPickImage: _canReactComment && root == null ? _pickImage : null,
           focusNode: _composerFocus,
           isDouyin: widget.item.isDouyin,
           mentions: {
@@ -6584,6 +6724,7 @@ class _RepliesSheetState extends State<RepliesSheet> {
         message: text,
         root: widget.root.id,
         parent: widget.root.id,
+        pictures: '',
       );
       final decoded = jsonDecode(raw) as Map<String, dynamic>;
       final code = _asInt(decoded['code']);
@@ -6894,6 +7035,35 @@ class _CommentTile extends StatelessWidget {
                           style: theme.textTheme.bodyMedium,
                         ),
                 ),
+                if (comment.pictures.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final url in comment.pictures.take(9))
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(AppRadius.sm),
+                          child: Image.network(
+                            url,
+                            width: 112,
+                            height: 112,
+                            fit: BoxFit.cover,
+                            headers: _imageHeaders(platform),
+                            errorBuilder: (_, _, _) => Container(
+                              width: 112,
+                              height: 112,
+                              color: AppColors.white12,
+                              child: const Icon(
+                                Icons.image_not_supported_outlined,
+                                color: AppColors.white70,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 6),
                 Wrap(
                   crossAxisAlignment: WrapCrossAlignment.center,

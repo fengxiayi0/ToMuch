@@ -170,6 +170,7 @@ Future<String> bilibiliCommentAddJson({
   required String message,
   required String root,
   required String parent,
+  required String pictures,
 }) => RustLib.instance.api.crateApiSimpleBilibiliCommentAddJson(
   cookie: cookie,
   csrf: csrf,
@@ -177,6 +178,7 @@ Future<String> bilibiliCommentAddJson({
   message: message,
   root: root,
   parent: parent,
+  pictures: pictures,
 );
 
 Future<String> douyinFeedItemsJson({

@@ -120,6 +120,7 @@ fn wire__crate__api__simple__bilibili_comment_add_json_impl(
             let api_message = <String>::sse_decode(&mut deserializer);
             let api_root = <String>::sse_decode(&mut deserializer);
             let api_parent = <String>::sse_decode(&mut deserializer);
+            let api_pictures = <String>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, String>(
@@ -131,6 +132,7 @@ fn wire__crate__api__simple__bilibili_comment_add_json_impl(
                             api_message,
                             api_root,
                             api_parent,
+                            api_pictures,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
