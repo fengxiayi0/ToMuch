@@ -2101,7 +2101,11 @@ class _InboxPageState extends State<InboxPage> {
   Widget build(BuildContext context) {
     return ListView(
       padding: EdgeInsets.only(
-        bottom: MediaQuery.paddingOf(context).bottom + 16,
+        bottom:
+            MediaQuery.paddingOf(context).bottom +
+            _navHeight +
+            _navBottomMargin +
+            16,
       ),
       children: [
         const PageHeader(title: '消息', subtitle: '私信 · 互动提醒'),
@@ -4995,7 +4999,11 @@ class MePage extends StatelessWidget {
   Widget build(BuildContext context) {
     return ListView(
       padding: EdgeInsets.only(
-        bottom: MediaQuery.paddingOf(context).bottom + 16,
+        bottom:
+            MediaQuery.paddingOf(context).bottom +
+            _navHeight +
+            _navBottomMargin +
+            16,
       ),
       children: const [
         PageHeader(title: '我的', subtitle: '账号与登录'),
@@ -5187,9 +5195,9 @@ class _BilibiliLoginCardState extends State<BilibiliLoginCard> {
                     const SizedBox(height: 2),
                     Text(
                       loggedIn
-                          ? (DouyinSession.hasTicketGuard
+                          ? (BilibiliSession.canWrite
                                 ? '已登录'
-                                : '已登录 · 写操作证书缺失，请重新登录')
+                                : '已登录 · 写操作凭据缺失，请重新登录')
                           : '扫码 / 网页登录',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),

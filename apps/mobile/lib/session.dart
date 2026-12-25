@@ -12,6 +12,7 @@ class BilibiliSession {
   static String? refreshToken;
 
   static bool get isLoggedIn => cookie != null && cookie!.isNotEmpty;
+  static bool get canWrite => isLoggedIn && csrf != null && csrf!.isNotEmpty;
 
   static int? get uid {
     final c = cookie;

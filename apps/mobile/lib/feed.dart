@@ -215,17 +215,64 @@ Widget _glassCommentComposer({
   final keyboard = MediaQuery.viewInsetsOf(context).bottom;
   final bottomInset = keyboard > 0 ? 0.0 : rootBottom;
   if (!canSend) {
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(16, 10, 16, 14 + bottomInset),
-        child: Text(
-          hint,
-          style: theme.textTheme.bodyMedium?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+          child: AppInlineNotice(message: hint, compact: true),
+        ),
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(12, 6, 8, 10 + bottomInset),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Expanded(
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: AppColors.white.withValues(alpha: 0.04),
+                      borderRadius: BorderRadius.circular(AppRadius.xxl),
+                      border: Border.all(
+                        color: AppColors.white.withValues(alpha: 0.10),
+                        width: 0.8,
+                      ),
+                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    child: const TextField(
+                      enabled: false,
+                      minLines: 1,
+                      maxLines: 4,
+                      style: TextStyle(color: AppColors.white60),
+                      decoration: InputDecoration(
+                        hintText: '登录后可发送',
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        disabledBorder: InputBorder.none,
+                        filled: false,
+                        isDense: true,
+                        contentPadding: EdgeInsets.symmetric(vertical: 11),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                IconButton(
+                  onPressed: null,
+                  style: IconButton.styleFrom(
+                    backgroundColor: AppColors.white12,
+                    foregroundColor: AppColors.textTertiary,
+                    shape: const CircleBorder(),
+                  ),
+                  icon: const Icon(Icons.send),
+                ),
+              ],
+            ),
           ),
         ),
-      ),
+      ],
     );
   }
   return SafeArea(
@@ -268,7 +315,8 @@ Widget _glassCommentComposer({
           ValueListenableBuilder<TextEditingValue>(
             valueListenable: controller,
             builder: (context, value, _) {
-              final enabled = !sending && value.text.trim().isNotEmpty;
+              final enabled =
+                  canSend && !sending && value.text.trim().isNotEmpty;
               return IconButton(
                 onPressed: enabled ? onSend : null,
                 style: IconButton.styleFrom(
