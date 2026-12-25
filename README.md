@@ -2,11 +2,11 @@
 
 抖音 + B站 + 斗鱼 聚合客户端，HarmonyOS 优先并已补 Android 端，非官方接口，只产出安装包、不上架应用商店。
 
-> 项目知识（一句话事实）：[docs/knowledge/README.md](<docs/knowledge/README.md>)；项目经验（详细案例/手册）：[docs/experience/README.md](<docs/experience/README.md>)  
-> 当前阶段：Phase 0 spike 已跑通「Flutter-OH + Rust bridge + B站/抖音统一视频流/私信流 + 互动提醒 + 评论/点赞/关注 + 直播与弹幕 + 清屏模式 + 视频观看统计 + 设置/画质/来源偏好 + 全局暗色玻璃 UI」。  
-> 2026-12-24 增量：斗鱼扫码登录与直播、三端聚合搜索（人物优先）、直播「我的关注」、播放器长按分区/设置菜单/速度与自动下一个、互动提醒与预加载队列持久化；限制与验收记录见 [docs/requirements/需求-Bug-体验问题总表.xlsx](<docs/requirements/需求-Bug-体验问题总表.xlsx>)；验证截图、日志和安装包等产物仅保存在本地 `artifacts/`，不入库。  
-> 2026-12-24 后续直接反馈：B站/抖音比例控制与「陌生模式」（按 UX-010 收敛到长按播放设置与我的-设置，视频页仅保留搜索）、评论区浮层/底部安全区/点击评论直接回复修复、我的关注跨平台交叉混排、字节级双池视频缓存（未看/已看各 200MB）、首 10s 预热、离线冷启动播放、冷启动直链缓存复用与预加载首帧 seek、抖音 feed 多页缓冲供给、进度条底栏避让、双击点赞与乐观红心动画、滑回刚看视频 controller 复用、搜索人物/视频/直播筛选、最近搜索历史与综合/最新/热度排序、分享给 B站/抖音好友、直播间退出与路由覆盖资源释放、直播间沉浸全屏与弹幕开关、扫码 2046 明确提示、评论区点击视频返回、搜索结果按平台查看更多、直播关注定时器按前后台启停、视频页横屏全屏与 3 秒沉浸控制层、B站/斗鱼/抖音官方网页登录、相机扫码授权入口、B站 TV APP 凭证、DFX 基线、私聊富消息类型与未知消息占位/系统撤回识别、统一私信列表未读本地清除与抖音 mark_read 真实 badge；逐项状态见同一 Excel。  
-> Android 端：见 [docs/android-port.md](<docs/android-port.md>)，安装包 `artifacts/tomuch-android-release.apk`。  
+> 项目知识（一句话事实）：[docs/knowledge/README.md](<docs/knowledge/README.md>)；项目经验（详细案例/手册）：[docs/experience/README.md](<docs/experience/README.md>)
+> 当前阶段：Phase 0 spike 已跑通「Flutter-OH + Rust bridge + B站/抖音统一视频流/私信流 + 互动提醒 + 评论/点赞/关注 + 直播与弹幕 + 清屏模式 + 视频观看统计 + 设置/画质/来源偏好 + 全局暗色玻璃 UI」。
+> 2026-12-24 增量：斗鱼扫码登录与直播、三端聚合搜索（人物优先）、直播「我的关注」、播放器长按分区/设置菜单/速度与自动下一个、互动提醒与预加载队列持久化；限制与验收记录见 [docs/requirements/需求-Bug-体验问题总表.xlsx](<docs/requirements/需求-Bug-体验问题总表.xlsx>)；验证截图、日志和安装包等产物仅保存在本地 `artifacts/`，不入库。
+> 2026-12-24 后续直接反馈：B站/抖音比例控制与「陌生模式」（按 UX-010 收敛到长按播放设置与我的-设置，视频页仅保留搜索）、评论区浮层/底部安全区/点击评论直接回复修复、我的关注跨平台交叉混排、字节级双池视频缓存（未看/已看各 200MB）、首 10s 预热、离线冷启动播放、冷启动直链缓存复用与预加载首帧 seek、抖音 feed 多页缓冲供给、进度条底栏避让、双击点赞与乐观红心动画、滑回刚看视频 controller 复用、搜索人物/视频/直播筛选、最近搜索历史与综合/最新/热度排序、分享给 B站/抖音好友、直播间退出与路由覆盖资源释放、直播间沉浸全屏与弹幕开关、扫码 2046 明确提示、评论区点击视频返回、搜索结果按平台查看更多、直播关注定时器按前后台启停、视频页横屏全屏与 3 秒沉浸控制层、B站/斗鱼/抖音官方网页登录、DFX 基线、私聊富消息类型与未知消息占位/系统撤回识别、统一私信列表未读本地清除与抖音 mark_read 真实 badge；逐项状态见同一 Excel。
+> Android 端：见 [docs/android-port.md](<docs/android-port.md>)，安装包 `artifacts/tomuch-android-release.apk`。
 > 事项总表（Excel）：[docs/requirements/需求-Bug-体验问题总表.xlsx](<docs/requirements/需求-Bug-体验问题总表.xlsx>)
 
 ## 当前能跑什么

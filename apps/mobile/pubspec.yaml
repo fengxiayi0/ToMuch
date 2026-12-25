@@ -47,8 +47,6 @@ dependencies:
   crypto: ^3.0.3
   webview_flutter:
     path: packages/webview_flutter
-  mobile_scanner:
-    path: packages/mobile_scanner
 
 dev_dependencies:
   flutter_test:

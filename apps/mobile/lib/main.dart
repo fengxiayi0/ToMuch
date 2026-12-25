@@ -22,7 +22,6 @@ import 'login_errors.dart';
 import 'platform_web_login.dart';
 import 'sms_login_page.dart';
 import 'video_view_type.dart';
-import 'qr_authorize.dart';
 import 'reading.dart';
 import 'live.dart';
 import 'session.dart';
@@ -112,10 +111,6 @@ class _HomeShellState extends State<HomeShell> {
     switch (action) {
       case _QuickAction.search:
         await _openSearch();
-      case _QuickAction.authorize:
-        await Navigator.of(context).push(
-          MaterialPageRoute<void>(builder: (_) => const QrAuthorizeEntryPage()),
-        );
       case _QuickAction.account:
         _selectTab(4);
       case _QuickAction.settings:
@@ -205,7 +200,7 @@ class _HomeShellState extends State<HomeShell> {
   }
 }
 
-enum _QuickAction { search, authorize, account, settings }
+enum _QuickAction { search, account, settings }
 
 class _CenterActionButton extends StatelessWidget {
   const _CenterActionButton({required this.onTap});
@@ -303,12 +298,6 @@ class _QuickPanel extends StatelessWidget {
                 title: '搜索',
                 subtitle: '人物 / 视频 / 直播',
                 action: _QuickAction.search,
-              ),
-              _QuickTile(
-                icon: Icons.qr_code_scanner_rounded,
-                title: '扫码授权其他设备',
-                subtitle: '扫描 TV / 电脑上的平台登录二维码',
-                action: _QuickAction.authorize,
               ),
               _QuickTile(
                 icon: Icons.manage_accounts_outlined,
@@ -5247,7 +5236,6 @@ class MePage extends StatelessWidget {
         const BilibiliLoginCard(),
         const DouyinLoginCard(),
         const DouyuLoginCard(),
-        const _QrAuthorizeEntryCard(),
         const _SettingsEntryCard(),
       ],
     );
@@ -5442,49 +5430,6 @@ class _AccountSummaryRow extends StatelessWidget {
               ),
               child: Text(entry.loggedIn ? '重新登录' : '去登录'),
             ),
-        ],
-      ),
-    );
-  }
-}
-
-class _QrAuthorizeEntryCard extends StatelessWidget {
-  const _QrAuthorizeEntryCard();
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return GlassPanel(
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-      onTap: () => Navigator.of(context).push(
-        MaterialPageRoute<void>(builder: (_) => const QrAuthorizeEntryPage()),
-      ),
-      padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
-      child: Row(
-        children: [
-          Icon(Icons.qr_code_scanner_rounded, color: theme.colorScheme.primary),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '扫码授权其他设备登录',
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  '扫描 B站 / 抖音 / 斗鱼登录二维码',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const Icon(Icons.chevron_right_rounded, color: AppColors.white54),
         ],
       ),
     );
