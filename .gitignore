@@ -1,0 +1,42 @@
+# local toolchains
+/.toolchains
+
+# Flutter / Dart
+.dart_tool/
+.packages
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+*.iml
+.idea/
+
+# HarmonyOS
+oh_modules/
+.hvigor/
+.hvigor_cache/
+*.hap
+*.app
+*.hsp
+
+# Android / iOS
+.gradle/
+local.properties
+*.apk
+*.aab
+*.ipa
+*.xcworkspace/xcuserdata/
+Pods/
+
+# Rust
+target/
+
+# misc
+.DS_Store
+node_modules/
+*.log
+
+# Private verification artifacts and screenshots (not for VCS)
+/artifacts/
+/docs/images/
+/docs/review-20261223.md
+/docs/spike-log.md

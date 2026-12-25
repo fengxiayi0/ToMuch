@@ -1,0 +1,2195 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as math;
+
+import 'package:archipelago/src/rust/api/simple.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
+import 'package:video_player/video_player.dart';
+
+import 'douyin_emoji.dart';
+import 'feed.dart';
+import 'glass.dart';
+import 'session.dart';
+import 'settings.dart';
+import 'video_view_type.dart';
+
+final RouteObserver<ModalRoute<void>> appRouteObserver =
+    RouteObserver<ModalRoute<void>>();
+
+const _biliLiveUA =
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const _douyinLiveUA =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36';
+const _douyuLiveUA =
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+String _text(Object? value) => value == null ? '' : value.toString();
+
+String _liveFilterFromSetting(String value) {
+  if (value == 'bilibili') return 'bilibili';
+  if (value == 'douyin') return 'douyin';
+  return 'all';
+}
+
+int _asInt(Object? value) {
+  if (value is int) return value;
+  if (value is num) return value.toInt();
+  return int.tryParse('${value ?? ''}') ?? 0;
+}
+
+String _normalizeUrl(String raw) {
+  if (raw.startsWith('//')) return 'https:$raw';
+  if (raw.startsWith('http://')) return raw.replaceFirst('http://', 'https://');
+  return raw;
+}
+
+String _short(Object? error) {
+  final line = '$error'.split('\n').first;
+  return line.length > 180 ? '${line.substring(0, 180)}…' : line;
+}
+
+String _formatLiveCount(int value) {
+  if (value >= 100000000) return '${(value / 100000000).toStringAsFixed(1)}亿';
+  if (value >= 10000) return '${(value / 10000).toStringAsFixed(1)}万';
+  return value.toString();
+}
+
+class LiveRoom {
+  const LiveRoom({
+    required this.platform,
+    required this.roomId,
+    required this.title,
+    required this.anchor,
+    required this.avatar,
+    required this.cover,
+    required this.online,
+    required this.videoUrl,
+    required this.orientation,
+    this.startedAt = 0,
+    this.webRid = '',
+  });
+
+  final String platform;
+  final String roomId;
+  final String title;
+  final String anchor;
+  final String avatar;
+  final String cover;
+  final int online;
+  final String videoUrl;
+  final int orientation;
+  final int startedAt;
+  final String webRid;
+
+  bool get isDouyin => platform == 'douyin';
+
+  factory LiveRoom.fromMap(Map<String, dynamic> json) {
+    return LiveRoom(
+      platform: _text(json['platform']),
+      roomId: _text(json['room_id']),
+      title: _text(json['title']),
+      anchor: _text(json['anchor']),
+      avatar: _normalizeUrl(_text(json['avatar'])),
+      cover: _normalizeUrl(_text(json['cover'])),
+      online: _asInt(json['online']),
+      videoUrl: _normalizeUrl(_text(json['video_url'])),
+      orientation: _asInt(json['orientation']),
+      startedAt: _asInt(json['started_at']),
+      webRid: _text(json['web_rid']),
+    );
+  }
+}
+
+Map<String, String> _liveImageHeaders(String platform) {
+  if (platform == 'douyin') {
+    return {'Referer': 'https://live.douyin.com/', 'User-Agent': _douyinLiveUA};
+  }
+  if (platform == 'douyu') {
+    return {'Referer': 'https://www.douyu.com/', 'User-Agent': _douyuLiveUA};
+  }
+  return {'Referer': 'https://live.bilibili.com/', 'User-Agent': _biliLiveUA};
+}
+
+class LivePage extends StatefulWidget {
+  const LivePage({super.key, this.active = true});
+
+  final bool active;
+
+  @override
+  State<LivePage> createState() => _LivePageState();
+}
+
+class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
+  final _biliRooms = <LiveRoom>[];
+  final _douyinRooms = <LiveRoom>[];
+  final _douyuRooms = <LiveRoom>[];
+  final _rooms = <LiveRoom>[];
+  bool _loading = true;
+  bool _loadingMore = false;
+  bool _biliHasMore = true;
+  bool _douyinHasMore = true;
+  bool _douyuHasMore = true;
+  int _biliPage = 1;
+  int _douyinNext = 0;
+  int _douyuPage = 1;
+  String? _error;
+  String _filter = _liveFilterFromSetting(AppSettings.source.value);
+  bool _followSettings = true;
+  int _version = 0;
+  final _followRooms = <LiveRoom>[];
+  bool _followLoading = false;
+  bool _followLoaded = false;
+  String? _followError;
+  Timer? _followTimer;
+  bool _foreground = true;
+  bool _roomsRequested = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _foreground =
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.paused;
+    AppSettings.source.addListener(_handleSourceSettingChanged);
+    if (widget.active) {
+      _roomsRequested = true;
+      _load(refresh: true);
+      _loadFollows();
+      _startFollowTimer();
+    }
+  }
+
+  void _startFollowTimer() {
+    if (!widget.active || !_foreground || _followTimer != null) return;
+    _followTimer = Timer.periodic(
+      const Duration(seconds: 60),
+      (_) => _loadFollows(silent: true),
+    );
+    debugPrint(
+      '[live] follow timer started active=${widget.active} foreground=$_foreground',
+    );
+  }
+
+  void _stopFollowTimer() {
+    _followTimer?.cancel();
+    _followTimer = null;
+    debugPrint(
+      '[live] follow timer stopped active=${widget.active} foreground=$_foreground',
+    );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final foreground = state == AppLifecycleState.resumed;
+    if (foreground == _foreground) return;
+    _foreground = foreground;
+    if (foreground)
+      _startFollowTimer();
+    else
+      _stopFollowTimer();
+  }
+
+  @override
+  void didUpdateWidget(covariant LivePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active == oldWidget.active) return;
+    if (widget.active) {
+      if (!_roomsRequested) {
+        _roomsRequested = true;
+        _load(refresh: true);
+      }
+      if (!_followLoaded) _loadFollows();
+      _startFollowTimer();
+    } else {
+      _stopFollowTimer();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _stopFollowTimer();
+    AppSettings.source.removeListener(_handleSourceSettingChanged);
+    super.dispose();
+  }
+
+  Future<void> _loadFollows({bool silent = false}) async {
+    if (_followLoading) return;
+    final biliLogged = BilibiliSession.isLoggedIn;
+    final douyinLogged = DouyinSession.isLoggedIn;
+    final douyuLogged = DouyuSession.isLoggedIn;
+    if (!biliLogged && !douyinLogged && !douyuLogged) {
+      if (mounted) {
+        setState(() {
+          _followRooms.clear();
+          _followLoading = false;
+          _followLoaded = true;
+          _followError = null;
+        });
+      }
+      return;
+    }
+    if (!silent && mounted) {
+      setState(() {
+        _followLoading = true;
+        _followError = null;
+      });
+    } else {
+      _followLoading = true;
+    }
+    final errors = <String>[];
+    final rooms = <LiveRoom>[];
+    if (biliLogged) {
+      try {
+        final raw = await bilibiliLiveFollowedJson(
+          cookie: BilibiliSession.cookie ?? '',
+        );
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        final list = (decoded['items'] as List? ?? const [])
+            .whereType<Map>()
+            .map((item) => LiveRoom.fromMap(item.cast<String, dynamic>()))
+            .where((room) => room.roomId.isNotEmpty)
+            .toList();
+        rooms.addAll(list);
+      } catch (e) {
+        errors.add('B站：${_short(e)}');
+      }
+    }
+    if (douyinLogged) {
+      try {
+        final raw = await douyinLiveFollowTopJson();
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        final list = (decoded['items'] as List? ?? const [])
+            .whereType<Map>()
+            .map((item) => LiveRoom.fromMap(item.cast<String, dynamic>()))
+            .where((room) => room.roomId.isNotEmpty)
+            .toList();
+        rooms.addAll(list);
+      } catch (e) {
+        errors.add('抖音：${_short(e)}');
+      }
+    }
+    if (douyuLogged) {
+      try {
+        final raw = await douyuLiveFollowedJson(cookie: DouyuSession.cookie);
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        final list = (decoded['items'] as List? ?? const [])
+            .whereType<Map>()
+            .map((item) => LiveRoom.fromMap(item.cast<String, dynamic>()))
+            .where((room) => room.roomId.isNotEmpty)
+            .toList();
+        rooms.addAll(list);
+      } catch (e) {
+        errors.add('斗鱼：${_short(e)}');
+      }
+    }
+    final seen = <String>{};
+    final unique = rooms
+        .where((room) => seen.add('${room.platform}:${room.roomId}'))
+        .toList();
+    // The follow rail is mixed by platform instead of showing one platform to
+    // the end. Douyin -> Bilibili is the baseline; any additional platform
+    // (Douyu today) joins the same round-robin so future platforms inherit it.
+    const platformOrder = ['douyin', 'bilibili', 'douyu'];
+    final groups = <String, List<LiveRoom>>{};
+    for (final platform in platformOrder) {
+      final list = unique.where((room) => room.platform == platform).toList();
+      list.sort((a, b) {
+        final byStart = b.startedAt.compareTo(a.startedAt);
+        if (byStart != 0) return byStart;
+        return b.online.compareTo(a.online);
+      });
+      groups[platform] = list;
+    }
+    final interleaved = <LiveRoom>[];
+    var index = 0;
+    while (true) {
+      var added = false;
+      for (final platform in platformOrder) {
+        final list = groups[platform]!;
+        if (index < list.length) {
+          interleaved.add(list[index]);
+          added = true;
+        }
+      }
+      if (!added) break;
+      index++;
+    }
+    if (!mounted) return;
+    setState(() {
+      _followRooms
+        ..clear()
+        ..addAll(interleaved);
+      _followLoading = false;
+      _followLoaded = true;
+      _followError = errors.isEmpty ? null : errors.join('；');
+    });
+  }
+
+  void _handleSourceSettingChanged() {
+    if (!_followSettings) return;
+    final next = _liveFilterFromSetting(AppSettings.source.value);
+    if (!mounted || next == _filter) return;
+    setState(() => _filter = next);
+  }
+
+  void _selectFilter(String value) {
+    if (value == 'settings') {
+      setState(() {
+        _followSettings = true;
+        _filter = _liveFilterFromSetting(AppSettings.source.value);
+      });
+      return;
+    }
+    setState(() {
+      _followSettings = false;
+      _filter = value;
+    });
+  }
+
+  Future<void> _load({bool refresh = false}) async {
+    if (_loadingMore) return;
+    final version = ++_version;
+    if (refresh) {
+      _biliRooms.clear();
+      _douyinRooms.clear();
+      _douyuRooms.clear();
+      _rooms.clear();
+      _biliPage = 1;
+      _douyinNext = 0;
+      _douyuPage = 1;
+      _biliHasMore = true;
+      _douyinHasMore = true;
+      _douyuHasMore = true;
+    }
+    if (mounted) {
+      setState(() {
+        _loadingMore = true;
+        _loading = refresh || _rooms.isEmpty;
+        _error = null;
+      });
+    }
+    final errors = <String>[];
+    if (_biliHasMore) {
+      try {
+        final raw = await bilibiliLiveListJson(
+          cookie: BilibiliSession.cookie ?? '',
+          page: _biliPage,
+        );
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        final list = (decoded['items'] as List? ?? const [])
+            .whereType<Map>()
+            .map((item) => LiveRoom.fromMap(item.cast<String, dynamic>()))
+            .where((item) => item.roomId.isNotEmpty)
+            .toList();
+        final next = int.tryParse(_text(decoded['next']));
+        if (next != null) _biliPage = next;
+        _biliHasMore = decoded['has_more'] == true;
+        _biliRooms.addAll(list);
+      } catch (e) {
+        errors.add('B站直播：${_short(e)}');
+      }
+    }
+    if (DouyinSession.isLoggedIn && _douyinHasMore) {
+      try {
+        final raw = await douyinLiveListJson(maxtime: BigInt.from(_douyinNext));
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        final list = (decoded['items'] as List? ?? const [])
+            .whereType<Map>()
+            .map((item) => LiveRoom.fromMap(item.cast<String, dynamic>()))
+            .where((item) => item.roomId.isNotEmpty)
+            .toList();
+        final next = int.tryParse(_text(decoded['next']));
+        if (next != null) _douyinNext = next;
+        _douyinHasMore = decoded['has_more'] == true;
+        _douyinRooms.addAll(list);
+      } catch (e) {
+        errors.add('抖音直播：${_short(e)}');
+      }
+    }
+    if (DouyinSession.isLoggedIn == false) {
+      _douyinHasMore = false;
+    }
+    if (_douyuHasMore) {
+      try {
+        final raw = await douyuLiveListJson(page: _douyuPage);
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        final data = (decoded['data'] as Map?)?.cast<String, dynamic>() ?? {};
+        final rows = (data['rl'] as List? ?? const [])
+            .whereType<Map>()
+            .where((item) => _asInt(item['type']) == 1)
+            .toList();
+        final list = rows
+            .map((row) {
+              final item = row.cast<String, dynamic>();
+              return LiveRoom(
+                platform: 'douyu',
+                roomId: _text(item['rid']),
+                title: _text(item['rn']),
+                anchor: _text(item['nn']),
+                avatar: _normalizeUrl(_text(item['av'])),
+                cover: _normalizeUrl(
+                  _text(item['rs16'] ?? item['rs1'] ?? item['roomSrc']),
+                ),
+                online: _asInt(item['ol']),
+                videoUrl: '',
+                orientation: 1,
+              );
+            })
+            .where((room) => room.roomId.isNotEmpty)
+            .toList();
+        _douyuRooms.addAll(list);
+        _douyuPage++;
+        _douyuHasMore = list.isNotEmpty;
+      } catch (e) {
+        errors.add('斗鱼直播：${_short(e)}');
+      }
+    }
+    if (!mounted || version != _version) return;
+    final merged = _mergeRooms();
+    setState(() {
+      _rooms
+        ..clear()
+        ..addAll(merged);
+      _loading = false;
+      _loadingMore = false;
+      _error = errors.isEmpty ? null : errors.join('\n');
+    });
+  }
+
+  List<LiveRoom> _mergeRooms() {
+    final seen = <String>{};
+    final lists = [
+      _biliRooms.where((room) => seen.add('bilibili:${room.roomId}')).toList(),
+      _douyinRooms.where((room) => seen.add('douyin:${room.roomId}')).toList(),
+      _douyuRooms.where((room) => seen.add('douyu:${room.roomId}')).toList(),
+    ];
+    final out = <LiveRoom>[];
+    var index = 0;
+    while (true) {
+      var added = false;
+      for (final list in lists) {
+        if (index < list.length) {
+          out.add(list[index]);
+          added = true;
+        }
+      }
+      if (!added) break;
+      index++;
+    }
+    return out;
+  }
+
+  Future<void> _open(LiveRoom room) async {
+    await Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => LiveRoomPage(room: room)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final filtered = _rooms.where((room) {
+      if (_filter == 'bilibili') return room.platform == 'bilibili';
+      if (_filter == 'douyin') return room.platform == 'douyin';
+      if (_filter == 'douyu') return room.platform == 'douyu';
+      return true;
+    }).toList();
+    final hasMore = _filter == 'douyin'
+        ? _douyinHasMore
+        : (_filter == 'bilibili'
+              ? _biliHasMore
+              : (_filter == 'douyu'
+                    ? _douyuHasMore
+                    : _biliHasMore || _douyinHasMore || _douyuHasMore));
+    return ListView(
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.paddingOf(context).bottom + 96,
+      ),
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 18, 12, 6),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '直播',
+                      style: theme.textTheme.headlineMedium?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'B站 · 抖音 · 斗鱼直播',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                tooltip: '刷新直播',
+                onPressed: _loadingMore ? null : () => _load(refresh: true),
+                icon: _loadingMore
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.refresh),
+              ),
+            ],
+          ),
+        ),
+        _buildFollowsSection(theme),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    _filterChip('跟随设置', 'settings'),
+                    _filterChip('全部', 'all'),
+                    _filterChip('B站', 'bilibili'),
+                    _filterChip('抖音', 'douyin'),
+                    _filterChip('斗鱼', 'douyu'),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (_loading) const LinearProgressIndicator(minHeight: 2),
+        if (_error != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+            child: Text(
+              '直播加载失败：$_error',
+              style: TextStyle(color: theme.colorScheme.error),
+            ),
+          ),
+        if (!_loading && filtered.isEmpty)
+          Padding(
+            padding: const EdgeInsets.all(24),
+            child: Center(child: Text(_error == null ? '暂时没有直播' : '暂无可显示的直播')),
+          ),
+        if (filtered.isNotEmpty)
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              crossAxisSpacing: 12,
+              mainAxisSpacing: 12,
+              childAspectRatio: 0.76,
+            ),
+            itemCount: filtered.length,
+            itemBuilder: (context, index) => _LiveCard(
+              room: filtered[index],
+              onTap: () => _open(filtered[index]),
+            ),
+          ),
+        if (filtered.isNotEmpty && hasMore)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Center(
+              child: TextButton(
+                onPressed: _loadingMore ? null : () => _load(),
+                child: Text(_loadingMore ? '加载中…' : '加载更多直播'),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildFollowsSection(ThemeData theme) {
+    final biliLogged = BilibiliSession.isLoggedIn;
+    final douyinLogged = DouyinSession.isLoggedIn;
+    final douyuLogged = DouyuSession.isLoggedIn;
+    final noLogin = !biliLogged && !douyinLogged && !douyuLogged;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '我的关注',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              if (_followLoading)
+                const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              else
+                IconButton(
+                  tooltip: '刷新我的关注',
+                  onPressed: () => _loadFollows(),
+                  icon: const Icon(Icons.refresh, size: 20),
+                ),
+            ],
+          ),
+          if (noLogin)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text(
+                '登录 B站、抖音或斗鱼后，这里会显示正在直播的关注主播。',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            )
+          else if (_followError != null && _followRooms.isEmpty)
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '我的关注加载失败：$_followError',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: theme.colorScheme.error,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: _followLoading ? null : () => _loadFollows(),
+                  child: const Text('重试'),
+                ),
+              ],
+            )
+          else if (_followLoading && !_followLoaded)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 10),
+              child: LinearProgressIndicator(minHeight: 2),
+            )
+          else if (_followRooms.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text(
+                '关注的主播暂未开播，或还没有关注主播。',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            )
+          else ...[
+            SizedBox(
+              height: 220,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: _followRooms.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 10),
+                itemBuilder: (context, index) {
+                  final room = _followRooms[index];
+                  return SizedBox(
+                    width: 164,
+                    child: _LiveCard(room: room, onTap: () => _open(room)),
+                  );
+                },
+              ),
+            ),
+            if (_followError != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '部分平台刷新失败：$_followError',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.colorScheme.error,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _followLoading ? null : () => _loadFollows(),
+                      child: const Text('重试'),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _filterChip(String label, String value) {
+    final selected = value == 'settings'
+        ? _followSettings
+        : (!_followSettings && _filter == value);
+    return ChoiceChip(
+      label: Text(label),
+      selected: selected,
+      onSelected: (selected) {
+        if (!selected) return;
+        _selectFilter(value);
+      },
+    );
+  }
+}
+
+class _LiveCard extends StatelessWidget {
+  const _LiveCard({required this.room, required this.onTap});
+
+  final LiveRoom room;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return GestureDetector(
+      onTap: onTap,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  room.cover.isEmpty
+                      ? const ColoredBox(color: Colors.black26)
+                      : Image.network(
+                          room.cover,
+                          fit: BoxFit.cover,
+                          headers: _liveImageHeaders(room.platform),
+                          errorBuilder: (_, _, _) =>
+                              const ColoredBox(color: Colors.black26),
+                        ),
+                  const DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Colors.black45,
+                          Colors.transparent,
+                          Colors.black87,
+                        ],
+                        stops: [0, 0.5, 1],
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    left: 8,
+                    top: 8,
+                    child: PlatformBadge(
+                      platform: room.platform,
+                      compact: true,
+                    ),
+                  ),
+                  Positioned(
+                    right: 8,
+                    top: 8,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.55),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 6,
+                            height: 6,
+                            decoration: const BoxDecoration(
+                              color: Color(0xFFFF3B5C),
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          const Text(
+                            '直播',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    left: 8,
+                    right: 8,
+                    bottom: 7,
+                    child: Text(
+                      '${_formatLiveCount(room.online)} 人看过',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            room.title.isEmpty ? '直播间' : room.title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 3),
+          Row(
+            children: [
+              if (room.avatar.isNotEmpty)
+                ClipOval(
+                  child: Image.network(
+                    room.avatar,
+                    width: 18,
+                    height: 18,
+                    cacheWidth: 36,
+                    fit: BoxFit.cover,
+                    headers: _liveImageHeaders(room.platform),
+                    errorBuilder: (_, _, _) =>
+                        const Icon(Icons.person, size: 18),
+                  ),
+                ),
+              const SizedBox(width: 5),
+              Expanded(
+                child: Text(
+                  room.anchor.isEmpty ? '主播' : room.anchor,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelSmall,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class LiveRoomPage extends StatefulWidget {
+  const LiveRoomPage({super.key, required this.room});
+
+  final LiveRoom room;
+
+  @override
+  State<LiveRoomPage> createState() => _LiveRoomPageState();
+}
+
+class _LiveRoomPageState extends State<LiveRoomPage>
+    with RouteAware, WidgetsBindingObserver {
+  final _danmakuKey = GlobalKey<DanmakuOverlayState>();
+  final _input = TextEditingController();
+  final _seen = <String>{};
+  final _chat = <_LiveChatLine>[];
+  final _chatRevision = ValueNotifier<int>(0);
+  VideoPlayerController? _controller;
+  Timer? _timer;
+  bool _loading = true;
+  bool _sending = false;
+  bool _polling = false;
+  bool _fullscreen = false;
+  bool _danmakuVisible = true;
+  bool _fullscreenChrome = true;
+  Timer? _fullscreenChromeTimer;
+  String? _error;
+  String? _notice;
+  String? _lastSentText;
+  DateTime? _lastSentAt;
+  String _douyinCursor = '';
+  String _douyinInternalExt = '';
+  int _liveGeneration = 0;
+  ModalRoute<void>? _liveRoute;
+  bool _routeActive = true;
+  bool _appActive = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _appActive =
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.paused;
+    _start();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final active = state == AppLifecycleState.resumed;
+    if (active == _appActive) return;
+    _appActive = active;
+    if (!_routeActive) return;
+    if (active) {
+      unawaited(_start());
+    } else {
+      _stopLive();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    final typed = route is ModalRoute<void> ? route : null;
+    if (identical(typed, _liveRoute)) return;
+    if (_liveRoute != null) appRouteObserver.unsubscribe(this);
+    _liveRoute = typed;
+    if (typed != null) appRouteObserver.subscribe(this, typed);
+  }
+
+  @override
+  void didPushNext() {
+    _routeActive = false;
+    // The live route is still in the stack (e.g. opened an author profile or
+    // another overlay), but it is no longer visible. Stop the HLS player and
+    // polling so leaving the visible room does not keep downloading.
+    _stopLive();
+  }
+
+  @override
+  void didPopNext() {
+    _routeActive = true;
+    if (mounted && _appActive) unawaited(_start());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _fullscreenChromeTimer?.cancel();
+    _stopLive();
+    if (_liveRoute != null) {
+      appRouteObserver.unsubscribe(this);
+      _liveRoute = null;
+    }
+    _input.dispose();
+    _chatRevision.dispose();
+    if (_fullscreen) {
+      unawaited(
+        SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]),
+      );
+      unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
+    }
+    super.dispose();
+  }
+
+  Future<void> _disposeLiveController(VideoPlayerController controller) async {
+    try {
+      await controller.pause();
+    } catch (_) {}
+    try {
+      await controller.dispose();
+    } catch (_) {}
+  }
+
+  void _stopLive() {
+    _liveGeneration++;
+    _timer?.cancel();
+    _timer = null;
+    _polling = false;
+    final controller = _controller;
+    _controller = null;
+    if (controller != null) {
+      unawaited(_disposeLiveController(controller));
+    }
+    debugPrint(
+      '[live] stop generation=$_liveGeneration disposed=${controller != null}',
+    );
+  }
+
+  /// Live streams honour the same quality setting as VOD. Bilibili uses qn
+  /// (250 = 720p), Douyu uses rate (3 = 720p/超清); defaulting to 720p cuts
+  /// decode/network load on phones that were getting hot on 1080p60 streams.
+  String _liveRequestRoomId() {
+    final quality = AppSettings.quality.value;
+    switch (widget.room.platform) {
+      case 'bilibili':
+        final qn = switch (quality) {
+          '1080p' => 400,
+          '480p' => 150,
+          _ => 250,
+        };
+        return '${widget.room.roomId}|$qn';
+      case 'douyu':
+        final rate = switch (quality) {
+          '1080p' => 4,
+          '480p' => 2,
+          _ => 3,
+        };
+        return '${widget.room.roomId}|$rate';
+      default:
+        return widget.room.roomId;
+    }
+  }
+
+  Future<void> _start() async {
+    final generation = ++_liveGeneration;
+    debugPrint('[live] start generation=$generation');
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+        _notice = null;
+      });
+    }
+    try {
+      var url = widget.room.videoUrl;
+      if (widget.room.platform == 'bilibili') {
+        final raw = await bilibiliLiveRoomJson(
+          cookie: BilibiliSession.cookie ?? '',
+          roomId: _liveRequestRoomId(),
+        );
+        if (!mounted || generation != _liveGeneration) return;
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        url = _normalizeUrl(_text(decoded['video_url']));
+      } else if (widget.room.platform == 'douyu') {
+        final raw = await douyuLiveRoomJson(
+          roomId: _liveRequestRoomId(),
+          cookie: DouyuSession.cookie,
+        );
+        if (!mounted || generation != _liveGeneration) return;
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        url = _normalizeUrl(_text(decoded['video_url']));
+      }
+      if (!mounted || generation != _liveGeneration) return;
+      if (url.isEmpty) {
+        throw StateError('直播间没有可用播放地址');
+      }
+      final controller = VideoPlayerController.networkUrl(
+        Uri.parse(url),
+        viewType: nativeVideoViewType,
+        httpHeaders: {
+          'Referer': widget.room.isDouyin
+              ? 'https://live.douyin.com/'
+              : (widget.room.platform == 'douyu'
+                    ? 'https://www.douyu.com/'
+                    : 'https://live.bilibili.com/'),
+          'User-Agent': widget.room.isDouyin
+              ? _douyinLiveUA
+              : (widget.room.platform == 'douyu' ? _douyuLiveUA : _biliLiveUA),
+        },
+      );
+      _controller = controller;
+      await controller.initialize();
+      if (!mounted ||
+          generation != _liveGeneration ||
+          !identical(_controller, controller)) {
+        if (identical(_controller, controller)) _controller = null;
+        await _disposeLiveController(controller);
+        return;
+      }
+      await controller.play();
+      if (!mounted ||
+          generation != _liveGeneration ||
+          !identical(_controller, controller)) {
+        if (identical(_controller, controller)) _controller = null;
+        await _disposeLiveController(controller);
+        return;
+      }
+      setState(() => _loading = false);
+      if (widget.room.isDouyin) {
+        unawaited(_pollDouyinDanmaku());
+      } else if (widget.room.platform == 'bilibili') {
+        unawaited(_pollDanmaku());
+      }
+      if (widget.room.isDouyin || widget.room.platform == 'bilibili') {
+        _timer = Timer.periodic(const Duration(seconds: 4), (_) {
+          if (!mounted || generation != _liveGeneration) return;
+          // Fullscreen without danmaku has no chat surface at all: do not
+          // spend network/CPU polling invisible messages.
+          if (_fullscreen && !_danmakuVisible) return;
+          if (widget.room.isDouyin) {
+            unawaited(_pollDouyinDanmaku());
+          } else {
+            unawaited(_pollDanmaku());
+          }
+        });
+      }
+    } catch (e) {
+      if (!mounted || generation != _liveGeneration) return;
+      setState(() {
+        _loading = false;
+        _error = _short(e);
+      });
+    }
+  }
+
+  Future<void> _pollDanmaku() async {
+    if (_polling || widget.room.platform != 'bilibili') return;
+    _polling = true;
+    final generation = _liveGeneration;
+    try {
+      final raw = await bilibiliLiveDanmakuJson(
+        cookie: BilibiliSession.cookie ?? '',
+        roomId: widget.room.roomId,
+      );
+      if (!mounted || generation != _liveGeneration) return;
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      final items = decoded['items'] as List? ?? const [];
+      final incoming = <Map<String, dynamic>>[];
+      for (final item in items) {
+        if (item is! Map) continue;
+        final map = item.cast<String, dynamic>();
+        final id = _text(map['id']);
+        if (id.isEmpty || !_seen.add('bilibili:$id')) continue;
+        incoming.add(map);
+      }
+      if (_seen.length > 600) _seen.removeWhere((id) => id.isEmpty);
+      if (!mounted) return;
+      final now = DateTime.now();
+      for (final item in incoming) {
+        final text = _text(item['text']);
+        if (text.isEmpty) continue;
+        if (_lastSentText == text &&
+            _lastSentAt != null &&
+            now.difference(_lastSentAt!).inSeconds < 8) {
+          _lastSentText = null;
+          continue;
+        }
+        final admin = item['isadmin'] == true;
+        final color = admin ? const Color(0xFFFFD66B) : Colors.white;
+        _addChatLine(
+          id: _text(item['id']),
+          platform: 'bilibili',
+          nickname: _text(item['nickname']),
+          text: text,
+          uid: _text(item['uid']),
+          secUid: '',
+          avatar: '',
+          color: color,
+        );
+        _danmakuKey.currentState?.add(admin ? '【房管】$text' : text, color: color);
+      }
+    } catch (_) {
+      // Keep the live stream usable when a poll is rate-limited.
+    } finally {
+      if (generation == _liveGeneration) _polling = false;
+    }
+  }
+
+  Future<void> _pollDouyinDanmaku() async {
+    if (_polling || !widget.room.isDouyin) return;
+    _polling = true;
+    final generation = _liveGeneration;
+    try {
+      final raw = await douyinLiveChatJson(
+        roomId: widget.room.roomId,
+        cursor: _douyinCursor,
+        internalExt: _douyinInternalExt,
+      );
+      if (!mounted || generation != _liveGeneration) return;
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      _douyinCursor = _text(decoded['cursor']);
+      _douyinInternalExt = _text(decoded['internalExt']);
+      final items = decoded['items'] as List? ?? const [];
+      if (!mounted) return;
+      final now = DateTime.now();
+      for (final item in items) {
+        if (item is! Map) continue;
+        final map = item.cast<String, dynamic>();
+        final id = _text(map['id']);
+        if (id.isEmpty || !_seen.add('douyin:$id')) continue;
+        final text = _text(map['text']);
+        if (text.isEmpty) continue;
+        if (_lastSentText == text &&
+            _lastSentAt != null &&
+            now.difference(_lastSentAt!).inSeconds < 8) {
+          _lastSentText = null;
+          continue;
+        }
+        _addChatLine(
+          id: id,
+          platform: 'douyin',
+          nickname: _text(map['nickname']),
+          text: text,
+          uid: _text(map['uid']),
+          secUid: _text(map['secUid']),
+          avatar: _text(map['avatar']),
+          color: Colors.white,
+        );
+        _danmakuKey.currentState?.add(text, platform: 'douyin');
+      }
+    } catch (_) {
+      // The fetch endpoint is long-polling and can return empty batches.
+    } finally {
+      if (generation == _liveGeneration) _polling = false;
+    }
+  }
+
+  Future<void> _send() async {
+    final text = _input.text.trim();
+    if (text.isEmpty || _sending) return;
+    if (widget.room.platform == 'douyu') {
+      setState(() => _notice = '斗鱼弹幕暂未接入');
+      return;
+    }
+    if (widget.room.isDouyin && !DouyinSession.isLoggedIn) {
+      setState(() => _notice = '请先在「我的」登录抖音');
+      return;
+    }
+    if (!widget.room.isDouyin && !BilibiliSession.isLoggedIn) {
+      setState(() => _notice = '请先在「我的」登录 B站');
+      return;
+    }
+    setState(() => _sending = true);
+    try {
+      if (widget.room.isDouyin) {
+        final raw = await douyinLiveSendChatJson(
+          roomId: widget.room.roomId,
+          text: text,
+        );
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        if (decoded['ok'] != true) {
+          throw StateError(_text(decoded['message'] ?? '发送失败'));
+        }
+      } else {
+        final raw = await bilibiliLiveSendDanmakuJson(
+          cookie: BilibiliSession.cookie ?? '',
+          csrf: BilibiliSession.csrf ?? '',
+          roomId: widget.room.roomId,
+          text: text,
+        );
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        final code = _asInt(decoded['code']);
+        if (code != 0) {
+          throw StateError(_text(decoded['message'] ?? 'code=$code'));
+        }
+      }
+      if (!mounted) return;
+      _input.clear();
+      FocusScope.of(context).unfocus();
+      _lastSentText = text;
+      _lastSentAt = DateTime.now();
+      _addChatLine(
+        id: 'local:${DateTime.now().microsecondsSinceEpoch}',
+        platform: widget.room.platform,
+        nickname: '我',
+        text: text,
+        uid: '',
+        secUid: '',
+        avatar: '',
+        color: const Color(0xFF7CFFB2),
+        isSelf: true,
+      );
+      _danmakuKey.currentState?.add(
+        text,
+        color: const Color(0xFF7CFFB2),
+        platform: widget.room.platform,
+      );
+      setState(() => _notice = null);
+    } catch (e) {
+      if (mounted) setState(() => _notice = '弹幕发送失败：${_short(e)}');
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  void _showLiveMessage(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
+    );
+  }
+
+  void _addChatLine({
+    required String id,
+    required String platform,
+    required String nickname,
+    required String text,
+    required String uid,
+    required String secUid,
+    required String avatar,
+    required Color color,
+    bool isSelf = false,
+  }) {
+    if (text.trim().isEmpty) return;
+    _chat.add(
+      _LiveChatLine(
+        id: id,
+        platform: platform,
+        nickname: nickname.trim().isEmpty ? '用户' : nickname.trim(),
+        text: text,
+        uid: uid,
+        secUid: secUid,
+        avatar: avatar,
+        color: color,
+        isSelf: isSelf,
+      ),
+    );
+    if (_chat.length > 160) _chat.removeAt(0);
+    _chatRevision.value++;
+  }
+
+  void _openLiveChatProfile(_LiveChatLine line) {
+    if (line.isSelf) return;
+    final isBili = line.platform == 'bilibili';
+    final authorId = isBili ? line.uid : line.secUid;
+    if (authorId.isEmpty || authorId == '0') {
+      _showLiveMessage(isBili ? '该用户没有可用的 B站主页' : '该用户没有公开主页');
+      return;
+    }
+    final seed = ReelEntry(
+      platform: line.platform,
+      id: '',
+      aid: 0,
+      title: '',
+      authorName: line.nickname,
+      authorAvatar: line.avatar,
+      authorId: authorId,
+      authorUid: line.uid,
+      authorFollowed: false,
+      cover: '',
+      directVideoUrl: null,
+      likeCount: 0,
+      commentCount: 0,
+      shareCount: 0,
+      liked: false,
+      likeStateKnown: true,
+    );
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => AuthorProfilePage(seed: seed)),
+    );
+  }
+
+  Future<void> _toggleFullscreen() async {
+    if (_fullscreen) {
+      await _exitFullscreen();
+    } else {
+      await _enterFullscreen();
+    }
+  }
+
+  Future<void> _enterFullscreen() async {
+    if (_fullscreen) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _fullscreen = true;
+      _fullscreenChrome = true;
+    });
+    _scheduleFullscreenChromeHide();
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    try {
+      await SystemChrome.setPreferredOrientations([
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+    } catch (_) {
+      // Some HarmonyOS builds may ignore orientation requests.
+    }
+  }
+
+  Future<void> _exitFullscreen() async {
+    if (!_fullscreen) return;
+    _fullscreenChromeTimer?.cancel();
+    setState(() {
+      _fullscreen = false;
+      _fullscreenChrome = true;
+    });
+    try {
+      await SystemChrome.setPreferredOrientations([
+        DeviceOrientation.portraitUp,
+      ]);
+    } catch (_) {
+      // Keep the current orientation if the platform rejects it.
+    }
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  }
+
+  void _scheduleFullscreenChromeHide() {
+    _fullscreenChromeTimer?.cancel();
+    if (!_fullscreen) return;
+    _fullscreenChromeTimer = Timer(const Duration(seconds: 3), () {
+      if (!mounted || !_fullscreen) return;
+      if (MediaQuery.viewInsetsOf(context).bottom > 0) {
+        _scheduleFullscreenChromeHide();
+        return;
+      }
+      setState(() => _fullscreenChrome = false);
+    });
+  }
+
+  void _showFullscreenChrome() {
+    if (!_fullscreen) return;
+    if (!_fullscreenChrome) {
+      setState(() => _fullscreenChrome = true);
+    }
+    _scheduleFullscreenChromeHide();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final room = widget.room;
+    final controller = _controller;
+    final aspect = controller != null && controller.value.isInitialized
+        ? controller.value.aspectRatio
+        : 16 / 9;
+    return PopScope(
+      canPop: !_fullscreen,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _fullscreen) unawaited(_exitFullscreen());
+      },
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        resizeToAvoidBottomInset: true,
+        body: _fullscreen
+            ? _buildFullscreen(room, aspect)
+            : _buildPortrait(room, aspect),
+      ),
+    );
+  }
+
+  Widget _buildPortrait(LiveRoom room, double aspect) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final height = constraints.maxHeight;
+        // Keep the video directly under the top bar instead of reserving a
+        // fixed 20% of the screen. On portrait/vertical rooms that old gap was
+        // mostly empty black area and also pushed the chat overlay too low.
+        final topGap = MediaQuery.paddingOf(context).top + 64;
+        final videoHeight = width / (aspect > 0 ? aspect : 16 / 9);
+        final overlayTop = (topGap + videoHeight * 0.82)
+            .clamp(height * 0.18, height * 0.62)
+            .toDouble();
+        final overlayHeight = height - overlayTop;
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            Positioned.fill(
+              top: topGap,
+              child: _buildVideoLayer(room, alignment: Alignment.topCenter),
+            ),
+            if (_danmakuVisible)
+              Positioned(
+                left: 0,
+                right: 0,
+                top: topGap,
+                bottom: overlayHeight,
+                child: IgnorePointer(child: DanmakuOverlay(key: _danmakuKey)),
+              ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: overlayHeight,
+              child: _buildChatOverlay(),
+            ),
+            _buildTopScrim(),
+            if (_loading)
+              const Center(
+                child: CircularProgressIndicator(color: Colors.white),
+              ),
+            if (_error != null) _buildError(),
+            _buildTopBar(room, fullscreen: false),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildFullscreen(LiveRoom room, double aspect) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        _buildVideoLayer(room),
+        if (_danmakuVisible)
+          Positioned.fill(
+            top: 70,
+            bottom: 90,
+            child: IgnorePointer(child: DanmakuOverlay(key: _danmakuKey)),
+          ),
+        _buildTopScrim(),
+        if (_loading)
+          const Center(child: CircularProgressIndicator(color: Colors.white)),
+        if (_error != null) _buildError(),
+        if (!_fullscreenChrome)
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: _showFullscreenChrome,
+              child: const SizedBox.expand(),
+            ),
+          ),
+        if (_fullscreenChrome) _buildTopBar(room, fullscreen: true),
+        if (_fullscreenChrome)
+          Positioned(left: 0, right: 0, bottom: 0, child: _buildInputBar()),
+      ],
+    );
+  }
+
+  Widget _buildVideoLayer(
+    LiveRoom room, {
+    Alignment alignment = Alignment.center,
+  }) {
+    final controller = _controller;
+    if (controller != null && controller.value.isInitialized) {
+      final aspect = controller.value.aspectRatio > 0
+          ? controller.value.aspectRatio
+          : 16 / 9;
+      return Align(
+        alignment: alignment,
+        child: AspectRatio(aspectRatio: aspect, child: VideoPlayer(controller)),
+      );
+    }
+    if (room.cover.isEmpty) return const ColoredBox(color: Colors.black);
+    return Align(
+      alignment: alignment,
+      child: Image.network(
+        room.cover,
+        fit: BoxFit.contain,
+        cacheWidth: 1080,
+        headers: _liveImageHeaders(room.platform),
+        errorBuilder: (_, _, _) => const ColoredBox(color: Colors.black),
+      ),
+    );
+  }
+
+  Widget _buildError() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '直播播放失败：$_error',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.white70),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton(onPressed: _start, child: const Text('重试')),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTopScrim() {
+    return Positioned(
+      left: 0,
+      right: 0,
+      top: 0,
+      height: 160,
+      child: IgnorePointer(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                Colors.black.withValues(alpha: 0.68),
+                Colors.transparent,
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _toggleDanmaku() {
+    setState(() => _danmakuVisible = !_danmakuVisible);
+    if (_fullscreen && _danmakuVisible && mounted) {
+      if (widget.room.isDouyin) {
+        unawaited(_pollDouyinDanmaku());
+      } else if (widget.room.platform == 'bilibili') {
+        unawaited(_pollDanmaku());
+      }
+    }
+  }
+
+  Widget _buildTopBar(LiveRoom room, {required bool fullscreen}) {
+    return Positioned(
+      left: 0,
+      right: 0,
+      top: 0,
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+          child: Row(
+            children: [
+              IconButton(
+                onPressed: fullscreen
+                    ? () => unawaited(_exitFullscreen())
+                    : () => Navigator.of(context).pop(),
+                icon: const Icon(
+                  Icons.arrow_back,
+                  color: Colors.white,
+                  shadows: [Shadow(blurRadius: 6)],
+                ),
+              ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      room.title.isEmpty ? '直播间' : room.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        shadows: [Shadow(blurRadius: 6, color: Colors.black54)],
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            room.anchor.isEmpty ? '主播' : room.anchor,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white70,
+                              fontSize: 12,
+                              shadows: [
+                                Shadow(blurRadius: 5, color: Colors.black54),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        PlatformBadge(platform: room.platform, compact: true),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              if (MediaQuery.sizeOf(context).width >= 1060) ...[
+                Text(
+                  '${_formatLiveCount(room.online)} 人看过',
+                  style: const TextStyle(
+                    color: Colors.white70,
+                    fontSize: 12,
+                    shadows: [Shadow(blurRadius: 5, color: Colors.black54)],
+                  ),
+                ),
+                const SizedBox(width: 2),
+              ],
+              IconButton(
+                tooltip: _danmakuVisible ? '隐藏弹幕' : '显示弹幕',
+                onPressed: _toggleDanmaku,
+                icon: Icon(
+                  _danmakuVisible ? Icons.subtitles : Icons.subtitles_off,
+                  color: Colors.white,
+                  shadows: const [Shadow(blurRadius: 6)],
+                ),
+              ),
+              IconButton(
+                tooltip: fullscreen ? '退出全屏' : '全屏',
+                onPressed: () => unawaited(_toggleFullscreen()),
+                icon: Icon(
+                  fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
+                  color: Colors.white,
+                  shadows: const [Shadow(blurRadius: 6)],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildChatOverlay() {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Colors.transparent,
+            Colors.black.withValues(alpha: 0.30),
+            Colors.black.withValues(alpha: 0.82),
+          ],
+          stops: const [0, 0.25, 1],
+        ),
+      ),
+      child: Column(
+        children: [
+          Expanded(
+            child: ShaderMask(
+              shaderCallback: (bounds) => const LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Colors.transparent, Colors.white, Colors.white],
+                stops: [0, 0.26, 1],
+              ).createShader(bounds),
+              blendMode: BlendMode.dstIn,
+              child: ValueListenableBuilder<int>(
+                valueListenable: _chatRevision,
+                builder: (context, _, _) => _buildChatList(),
+              ),
+            ),
+          ),
+          _buildInputBar(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildChatList() {
+    if (_chat.isEmpty) {
+      return const Center(
+        child: Text(
+          '还没有弹幕，发一条试试',
+          style: TextStyle(color: Colors.white38, fontSize: 12),
+        ),
+      );
+    }
+    return ListView.builder(
+      reverse: true,
+      padding: const EdgeInsets.only(top: 4, bottom: 4),
+      itemCount: _chat.length,
+      itemBuilder: (context, index) {
+        final line = _chat[_chat.length - 1 - index];
+        return _LiveChatRow(
+          line: line,
+          onNicknameTap: line.isSelf ? null : () => _openLiveChatProfile(line),
+        );
+      },
+    );
+  }
+
+  Widget _buildInputBar() {
+    return SafeArea(
+      top: false,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (_notice != null)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.55),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                _notice!,
+                style: const TextStyle(color: Colors.white70, fontSize: 12),
+              ),
+            ),
+          GlassPanel(
+            margin: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+            padding: const EdgeInsets.fromLTRB(14, 2, 8, 2),
+            borderRadius: BorderRadius.circular(24),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _input,
+                    style: const TextStyle(color: Colors.white),
+                    minLines: 1,
+                    maxLines: 3,
+                    decoration: const InputDecoration(
+                      hintText: '发一条弹幕',
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      isDense: true,
+                      contentPadding: EdgeInsets.symmetric(vertical: 11),
+                    ),
+                  ),
+                ),
+                IconButton(
+                  onPressed: _sending ? null : _send,
+                  icon: _sending
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.send),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LiveChatLine {
+  const _LiveChatLine({
+    required this.id,
+    required this.platform,
+    required this.nickname,
+    required this.text,
+    required this.uid,
+    required this.secUid,
+    required this.avatar,
+    required this.color,
+    this.isSelf = false,
+  });
+
+  final String id;
+  final String platform;
+  final String nickname;
+  final String text;
+  final String uid;
+  final String secUid;
+  final String avatar;
+  final Color color;
+  final bool isSelf;
+}
+
+class _LiveChatRow extends StatelessWidget {
+  const _LiveChatRow({required this.line, this.onNicknameTap});
+
+  final _LiveChatLine line;
+  final VoidCallback? onNicknameTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final nicknameColor = line.isSelf
+        ? line.color
+        : line.color == Colors.white
+        ? (line.platform == 'douyin'
+              ? const Color(0xFFFF9CB2)
+              : const Color(0xFFA9C7FF))
+        : line.color;
+    final contentStyle = TextStyle(
+      color: line.color,
+      fontSize: 13,
+      height: 1.35,
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 3, 14, 3),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: MediaQuery.sizeOf(context).width * 0.33,
+            ),
+            child: Semantics(
+              button: onNicknameTap != null,
+              label: onNicknameTap == null
+                  ? line.nickname
+                  : '查看 ${line.nickname} 的主页',
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onNicknameTap,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 1),
+                  child: Text(
+                    line.nickname,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: nicknameColor,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      height: 1.35,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 7),
+          Expanded(
+            child: line.platform == 'douyin'
+                ? DouyinEmojiText(text: line.text, style: contentStyle)
+                : Text(line.text, style: contentStyle),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LiveDanmaku {
+  _LiveDanmaku({
+    required this.lane,
+    required this.startMs,
+    required this.endMs,
+    required this.speed,
+    required this.textWidth,
+    required this.outline,
+    required this.fill,
+  });
+
+  final int lane;
+  final double startMs;
+  final double endMs;
+  final double speed;
+  final double textWidth;
+  final TextPainter outline;
+  final TextPainter fill;
+
+  void dispose() {
+    outline.dispose();
+    fill.dispose();
+  }
+}
+
+class _DanmakuPainter extends CustomPainter {
+  _DanmakuPainter({
+    required this.items,
+    required this.clock,
+    required this.width,
+    required this.laneHeight,
+    super.repaint,
+  });
+
+  final List<_LiveDanmaku> items;
+  final Stopwatch clock;
+  final double width;
+  final double laneHeight;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final now = clock.elapsedMilliseconds.toDouble();
+    final clip = Offset.zero & size;
+    canvas.save();
+    canvas.clipRect(clip);
+    for (final item in items) {
+      final elapsed = (now - item.startMs) / 1000.0;
+      if (elapsed < 0) continue;
+      final x = width - item.speed * elapsed;
+      if (x > size.width || x + item.textWidth < 0) continue;
+      final offset = Offset(x, item.lane * laneHeight + 2);
+      item.outline.paint(canvas, offset);
+      item.fill.paint(canvas, offset);
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _DanmakuPainter oldDelegate) => false;
+}
+
+class DanmakuOverlay extends StatefulWidget {
+  const DanmakuOverlay({super.key});
+
+  @override
+  State<DanmakuOverlay> createState() => DanmakuOverlayState();
+}
+
+/// Draws all live danmaku with one ticker + one CustomPainter.
+///
+/// Compared with one AnimationController per message this avoids dozens of
+/// animated widgets/rebuilds, stops completely when there is nothing to draw,
+/// measures each message once and schedules lanes without overlap.
+class DanmakuOverlayState extends State<DanmakuOverlay>
+    with SingleTickerProviderStateMixin {
+  static const _maxActive = 16;
+  static const _frameIntervalMs = 33; // 30fps is enough for scrolling text
+
+  final _items = <_LiveDanmaku>[];
+  final _repaint = ValueNotifier<int>(0);
+  final _clock = Stopwatch();
+  late final Ticker _ticker;
+  double _width = 0;
+  double _height = 0;
+  double _laneHeight = 28;
+  int _lanes = 1;
+  List<double> _laneFreeAt = [0];
+  int _lastPaintMs = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _ticker = createTicker(_onTick)..stop();
+  }
+
+  void _reset({bool notify = true}) {
+    _ticker.stop();
+    _clock
+      ..stop()
+      ..reset();
+    for (final item in _items) {
+      item.dispose();
+    }
+    _items.clear();
+    _laneFreeAt = List<double>.filled(_lanes, 0);
+    _lastPaintMs = 0;
+    if (notify) _repaint.value++;
+  }
+
+  void _onTick(Duration _) {
+    if (_items.isEmpty) {
+      _reset();
+      return;
+    }
+    final now = _clock.elapsedMilliseconds;
+    final expired = <_LiveDanmaku>[];
+    _items.removeWhere((item) {
+      if (now >= item.endMs) {
+        expired.add(item);
+        return true;
+      }
+      return false;
+    });
+    for (final item in expired) {
+      item.dispose();
+    }
+    if (_items.isEmpty) {
+      _reset();
+      return;
+    }
+    if (now - _lastPaintMs >= _frameIntervalMs) {
+      _lastPaintMs = now;
+      _repaint.value++;
+    }
+  }
+
+  void _updateSize(double width, double height) {
+    if ((width - _width).abs() < 0.5 && (height - _height).abs() < 0.5) {
+      return;
+    }
+    _width = width;
+    _height = height;
+    _laneHeight = width >= 600 ? 30 : 27;
+    _lanes = math.max(1, math.min(6, (height / _laneHeight).floor()));
+    _reset(notify: false);
+  }
+
+  void add(
+    String text, {
+    Color color = Colors.white,
+    String platform = 'bilibili',
+  }) {
+    if (!mounted || text.trim().isEmpty) return;
+    if (_width <= 0 || _height <= 0) return;
+    if (_items.length >= _maxActive) return;
+    if (_items.isEmpty) {
+      _clock
+        ..reset()
+        ..start();
+      _laneFreeAt = List<double>.filled(_lanes, 0);
+      _lastPaintMs = 0;
+      if (!_ticker.isActive) _ticker.start();
+    }
+    final normalized = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final fontSize = _width >= 600 ? 16.0 : 14.0;
+    final baseStyle = TextStyle(
+      fontSize: fontSize,
+      fontWeight: platform == 'douyin' ? FontWeight.w600 : FontWeight.w700,
+      height: 1.15,
+    );
+    final maxWidth = _width * 0.82;
+    final outline = TextPainter(
+      text: TextSpan(
+        text: normalized,
+        style: baseStyle.copyWith(
+          foreground: Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2.4
+            ..color = Colors.black.withValues(alpha: 0.88),
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '…',
+    )..layout(maxWidth: maxWidth);
+    final fill = TextPainter(
+      text: TextSpan(
+        text: normalized,
+        style: baseStyle.copyWith(color: color),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '…',
+    )..layout(maxWidth: maxWidth);
+    final textWidth = math.max(outline.width, fill.width);
+    if (textWidth <= 0) {
+      outline.dispose();
+      fill.dispose();
+      return;
+    }
+    final now = _clock.elapsedMilliseconds.toDouble();
+    var lane = -1;
+    for (var i = 0; i < _laneFreeAt.length; i++) {
+      if (_laneFreeAt[i] <= now) {
+        lane = i;
+        break;
+      }
+    }
+    if (lane < 0) {
+      outline.dispose();
+      fill.dispose();
+      return;
+    }
+    final speed = math.max(60.0, _width / 9.0);
+    final laneGap = 26.0;
+    _laneFreeAt[lane] = now + ((textWidth + laneGap) / speed) * 1000.0;
+    _items.add(
+      _LiveDanmaku(
+        lane: lane,
+        startMs: now,
+        endMs: now + ((_width + textWidth) / speed) * 1000.0,
+        speed: speed,
+        textWidth: textWidth,
+        outline: outline,
+        fill: fill,
+      ),
+    );
+    _repaint.value++;
+  }
+
+  @override
+  void dispose() {
+    _ticker.dispose();
+    _clock.stop();
+    _repaint.dispose();
+    for (final item in _items) {
+      item.dispose();
+    }
+    _items.clear();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        _updateSize(constraints.maxWidth, constraints.maxHeight);
+        return RepaintBoundary(
+          child: CustomPaint(
+            painter: _DanmakuPainter(
+              items: _items,
+              clock: _clock,
+              width: _width,
+              laneHeight: _laneHeight,
+              repaint: _repaint,
+            ),
+            child: const SizedBox.expand(),
+          ),
+        );
+      },
+    );
+  }
+}

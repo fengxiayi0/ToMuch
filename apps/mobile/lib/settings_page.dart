@@ -1,0 +1,455 @@
+import 'package:flutter/material.dart';
+
+import 'glass.dart';
+import 'settings.dart';
+import 'video_stats_page.dart';
+
+class SettingsPage extends StatelessWidget {
+  const SettingsPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return GlassScaffold(
+      appBar: AppBar(
+        title: const Text('设置'),
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+      ),
+      body: ListView(
+        padding: EdgeInsets.fromLTRB(
+          16,
+          8,
+          16,
+          32 + MediaQuery.paddingOf(context).bottom,
+        ),
+        children: [
+          Text(
+            '视频来源',
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 8),
+          ValueListenableBuilder<String>(
+            valueListenable: AppSettings.source,
+            builder: (context, value, _) => _OptionPanel(
+              options: const [
+                ('mix', '综合', 'B站 + 抖音混排，默认'),
+                ('douyin', '抖音', '只刷抖音'),
+                ('bilibili', 'B站', '只刷 B站'),
+              ],
+              selected: value,
+              onSelected: AppSettings.setSource,
+            ),
+          ),
+          const SizedBox(height: 22),
+          Text(
+            '默认画质',
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 8),
+          ValueListenableBuilder<String>(
+            valueListenable: AppSettings.quality,
+            builder: (context, value, _) => _OptionPanel(
+              options: const [
+                ('auto', '自动', '按平台返回的可用清晰度'),
+                ('1080p', '1080p', '更清晰，消耗更多流量'),
+                ('720p', '720p', '默认，平衡清晰度和流量'),
+                ('480p', '480p', '省流量'),
+              ],
+              selected: value,
+              onSelected: AppSettings.setQuality,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            '综合是首页和直播的默认视图：首页混合 B站与抖音，直播还包含斗鱼。画质会用于 B站/抖音视频及 B站/斗鱼直播请求；直播默认 720p（抖音直播固定优先 HD1），1080p 消耗更多流量和性能。实际可用清晰度取决于平台、视频源和登录态。',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+              height: 1.5,
+            ),
+          ),
+          const SizedBox(height: 22),
+          Text(
+            '综合流与推荐',
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 8),
+          const _MixRatioPreference(),
+          const SizedBox(height: 8),
+          ValueListenableBuilder<bool>(
+            valueListenable: AppSettings.guestMode,
+            builder: (context, value, _) => GlassPanel(
+              margin: EdgeInsets.zero,
+              padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '陌生模式',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        SizedBox(height: 2),
+                        Text(
+                          '推荐流使用游客身份，评论、点赞、关注仍用当前账号',
+                          style: TextStyle(fontSize: 12, color: Colors.white60),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Switch(value: value, onChanged: AppSettings.setGuestMode),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 22),
+          Text(
+            '播放行为',
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 8),
+          ValueListenableBuilder<double>(
+            valueListenable: AppSettings.playbackSpeed,
+            builder: (context, value, _) => GlassPanel(
+              margin: EdgeInsets.zero,
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    '默认播放速度',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      for (final option in AppSettings.speedValues)
+                        ChoiceChip(
+                          label: Text('${option}x'),
+                          selected: (value - option).abs() < 0.001,
+                          onSelected: (selected) {
+                            if (selected) AppSettings.setPlaybackSpeed(option);
+                          },
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          ValueListenableBuilder<bool>(
+            valueListenable: AppSettings.autoplayNext,
+            builder: (context, value, _) => GlassPanel(
+              margin: EdgeInsets.zero,
+              padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '自动播放下一个',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        SizedBox(height: 2),
+                        Text(
+                          '关闭后当前视频循环播放；播放中长按中间也可修改',
+                          style: TextStyle(fontSize: 12, color: Colors.white60),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Switch(value: value, onChanged: AppSettings.setAutoplayNext),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 22),
+          Text(
+            '视频预加载',
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 8),
+          ValueListenableBuilder<int>(
+            valueListenable: AppSettings.preloadCount,
+            builder: (context, value, _) => _PreloadStepper(value: value),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            '后续预加载数量（0–6，0 关闭）。越多切换越快，也更占内存和流量。',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+              height: 1.5,
+            ),
+          ),
+          const SizedBox(height: 22),
+          Text(
+            '观看统计',
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 8),
+          GlassPanel(
+            margin: EdgeInsets.zero,
+            padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const VideoStatsPage()),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.insights_rounded, color: theme.colorScheme.primary),
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '观看记录与偏好',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      SizedBox(height: 2),
+                      Text('播放时长 · 标签 · 类型'),
+                    ],
+                  ),
+                ),
+                const Icon(Icons.chevron_right_rounded, color: Colors.white54),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PreloadStepper extends StatelessWidget {
+  const _PreloadStepper({required this.value});
+
+  final int value;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final canDecrease = value > 0;
+    final canIncrease = value < AppSettings.maxPreloadCount;
+    return GlassPanel(
+      margin: EdgeInsets.zero,
+      padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+      child: Row(
+        children: [
+          Icon(Icons.playlist_play_rounded, color: theme.colorScheme.primary),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '预加载数量',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  value == 0 ? '已关闭' : '后续 $value 条',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: '减少预加载',
+            onPressed: canDecrease
+                ? () => AppSettings.setPreloadCount(value - 1)
+                : null,
+            style: IconButton.styleFrom(
+              minimumSize: const Size(40, 40),
+              padding: EdgeInsets.zero,
+              backgroundColor: Colors.white.withValues(alpha: 0.06),
+              disabledBackgroundColor: Colors.white.withValues(alpha: 0.03),
+              foregroundColor: Colors.white,
+              disabledForegroundColor: Colors.white24,
+            ),
+            icon: const Icon(Icons.remove, size: 20),
+          ),
+          SizedBox(
+            width: 32,
+            child: Text(
+              '$value',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: '增加预加载',
+            onPressed: canIncrease
+                ? () => AppSettings.setPreloadCount(value + 1)
+                : null,
+            style: IconButton.styleFrom(
+              minimumSize: const Size(40, 40),
+              padding: EdgeInsets.zero,
+              backgroundColor: Colors.white.withValues(alpha: 0.06),
+              disabledBackgroundColor: Colors.white.withValues(alpha: 0.03),
+              foregroundColor: Colors.white,
+              disabledForegroundColor: Colors.white24,
+            ),
+            icon: const Icon(Icons.add, size: 20),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _OptionPanel extends StatelessWidget {
+  const _OptionPanel({
+    required this.options,
+    required this.selected,
+    required this.onSelected,
+  });
+
+  final List<(String, String, String)> options;
+  final String selected;
+  final ValueChanged<String> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return GlassPanel(
+      margin: EdgeInsets.zero,
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Column(
+        children: [
+          for (var i = 0; i < options.length; i++)
+            InkWell(
+              onTap: () => onSelected(options[i].$1),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(14, 11, 12, 11),
+                child: Row(
+                  children: [
+                    Icon(
+                      selected == options[i].$1
+                          ? Icons.radio_button_checked
+                          : Icons.radio_button_unchecked,
+                      size: 20,
+                      color: selected == options[i].$1
+                          ? theme.colorScheme.primary
+                          : Colors.white54,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            options[i].$2,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            options[i].$3,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MixRatioPreference extends StatefulWidget {
+  const _MixRatioPreference();
+
+  @override
+  State<_MixRatioPreference> createState() => _MixRatioPreferenceState();
+}
+
+class _MixRatioPreferenceState extends State<_MixRatioPreference> {
+  late double _ratio;
+
+  @override
+  void initState() {
+    super.initState();
+    _ratio = AppSettings.mixBiliRatio.value.clamp(0.0, 1.0);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bili = (_ratio * 100).round();
+    return GlassPanel(
+      margin: EdgeInsets.zero,
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'B站视频比例',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+              Text(
+                'B站 $bili% · 抖音 ${100 - bili}%',
+                style: const TextStyle(fontSize: 12, color: Colors.white70),
+              ),
+            ],
+          ),
+          Slider(
+            value: _ratio,
+            min: 0,
+            max: 1,
+            divisions: 20,
+            label: 'B站 $bili%',
+            onChanged: (value) => setState(() => _ratio = value),
+            onChangeEnd: AppSettings.setMixBiliRatio,
+          ),
+          const Row(
+            children: [
+              Text('B站', style: TextStyle(fontSize: 12)),
+              Spacer(),
+              Text('抖音', style: TextStyle(fontSize: 12)),
+            ],
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            '仅影响综合流；刷新后重新生成首页队列。',
+            style: TextStyle(fontSize: 12, color: Colors.white60),
+          ),
+        ],
+      ),
+    );
+  }
+}

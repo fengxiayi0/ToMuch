@@ -1,0 +1,27 @@
+[package]
+name = "archipelago-core"
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "http2", "charset"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+md5 = "0.7"
+hex = "0.4"
+sm3 = "0.5"
+url = "2"
+percent-encoding = "2"
+uuid = { version = "1", features = ["v4"] }
+base64 = "0.22"
+ring = "0.17"
+p256 = { version = "0.13", features = ["ecdh", "pem"] }
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc", "block-padding"] }
+rsa = "0.9"

@@ -1,0 +1,10 @@
+{
+  "module": {
+    "name": "rust_lib_archipelago",
+    "type": "har",
+    "deviceTypes": [
+      "default",
+      "tablet"
+    ]
+  }
+}

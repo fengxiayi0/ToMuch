@@ -1,0 +1,6222 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:archipelago/src/rust/api/simple.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
+import 'package:flutter/services.dart';
+import 'package:video_player/video_player.dart';
+
+import 'dm_cache.dart';
+import 'douyin_emoji.dart';
+import 'glass.dart';
+import 'session.dart';
+import 'settings.dart';
+import 'video_cache_service.dart';
+import 'video_view_type.dart';
+import 'video_stats.dart';
+import 'feed_cache.dart';
+
+double _rootBottomInset(BuildContext context) =>
+    MediaQueryData.fromView(View.of(context)).viewPadding.bottom;
+
+const _bilibiliVideoUA =
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const _douyinVideoUA =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36';
+
+int _asInt(dynamic value) {
+  if (value is int) return value;
+  if (value is num) return value.toInt();
+  return int.tryParse('${value ?? ''}') ?? 0;
+}
+
+String _text(dynamic value) => value == null ? '' : value.toString();
+
+List<String> _hashtagsFromText(String text) {
+  final result = <String>[];
+  final seen = <String>{};
+  for (final match in RegExp(r'#([^\s#]+)').allMatches(text)) {
+    final tag = (match.group(1) ?? '').trim();
+    if (tag.isNotEmpty && seen.add(tag)) result.add(tag);
+  }
+  return result;
+}
+
+List<String> _tagsFromItem(Map<String, dynamic> item) {
+  final raw = item['tags'];
+  if (raw is List) {
+    final tags = raw
+        .whereType<Object>()
+        .map((value) => value.toString().trim())
+        .where((value) => value.isNotEmpty)
+        .toList();
+    if (tags.isNotEmpty) return tags;
+  }
+  return _hashtagsFromText(_text(item['title']));
+}
+
+String _orientationFromSize(int width, int height) {
+  if (width <= 0 || height <= 0 || width == height) return '';
+  return width > height ? 'landscape' : 'portrait';
+}
+
+FeedSource _feedSourceFromSetting(String value) {
+  switch (value) {
+    case 'douyin':
+      return FeedSource.douyin;
+    case 'bilibili':
+      return FeedSource.bilibili;
+    default:
+      return FeedSource.mix;
+  }
+}
+
+String _normalizeUrl(String raw) {
+  if (raw.startsWith('//')) return 'https:$raw';
+  if (raw.startsWith('http://')) {
+    return raw.replaceFirst('http://', 'https://');
+  }
+  return raw;
+}
+
+Map<String, String> _imageHeaders(String platform) {
+  return platform == 'bilibili'
+      ? const {'Referer': 'https://www.bilibili.com/'}
+      : const {'Referer': 'https://www.douyin.com/'};
+}
+
+Map<String, String> _videoHeaders(String platform) {
+  return platform == 'bilibili'
+      ? const {
+          'Referer': 'https://www.bilibili.com/',
+          'User-Agent': _bilibiliVideoUA,
+        }
+      : const {
+          'Referer': 'https://www.douyin.com/',
+          'User-Agent': _douyinVideoUA,
+        };
+}
+
+bool _needsDouyinResolve(String url) {
+  final uri = Uri.tryParse(url);
+  if (uri == null) return true;
+  final host = uri.host.toLowerCase();
+  // Quality-specific bit_rate URLs are already signed CDN URLs. Sending them
+  // through the redirect resolver adds a Range request that these hosts
+  // reject with 403, so let the player fetch them directly.
+  if (host.contains('douyinvod.com') || uri.path.contains('/video/tos/')) {
+    return false;
+  }
+  return uri.path.contains('/aweme/v1/play') ||
+      host.contains('douyin.com') ||
+      host.contains('iesdouyin.com');
+}
+
+String _formatCount(int value) {
+  if (value <= 0) return '0';
+  if (value < 1000) return '$value';
+  String unit(double v) {
+    final text = v >= 100 ? v.toStringAsFixed(0) : v.toStringAsFixed(1);
+    return text.endsWith('.0') ? text.substring(0, text.length - 2) : text;
+  }
+
+  if (value >= 1000000000) return '${unit(value / 1000000000)}b';
+  if (value >= 1000000) return '${unit(value / 1000000)}m';
+  return '${unit(value / 1000)}k';
+}
+
+String _shortError(Object error) {
+  final line = error.toString().split('\n').first;
+  return line.length > 180 ? '${line.substring(0, 180)}…' : line;
+}
+
+String _relativeTime(int seconds) {
+  if (seconds <= 0) return '';
+  final time = DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+  final diff = DateTime.now().difference(time);
+  if (diff.isNegative || diff.inMinutes < 1) return '刚刚';
+  if (diff.inHours < 1) return '${diff.inMinutes}分钟前';
+  if (diff.inDays < 1) return '${diff.inHours}小时前';
+  if (diff.inDays < 30) return '${diff.inDays}天前';
+  final month = time.month.toString().padLeft(2, '0');
+  final day = time.day.toString().padLeft(2, '0');
+  return '${time.year}-$month-$day';
+}
+
+Future<void> showCommentsSheet(BuildContext context, ReelEntry item) {
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    barrierColor: Colors.black.withValues(alpha: 0.5),
+    backgroundColor: Colors.transparent,
+    builder: (sheetContext) =>
+        _sheetFrame(sheetContext, CommentsSheet(item: item)),
+  );
+}
+
+Future<void> showRepliesSheet(
+  BuildContext context,
+  ReelEntry item,
+  CommentData root,
+) {
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    barrierColor: Colors.black.withValues(alpha: 0.5),
+    backgroundColor: Colors.transparent,
+    builder: (sheetContext) =>
+        _sheetFrame(sheetContext, RepliesSheet(item: item, root: root)),
+  );
+}
+
+Widget _sheetFrame(BuildContext context, Widget child) {
+  final bottom = MediaQuery.viewInsetsOf(context).bottom;
+  return Padding(
+    padding: EdgeInsets.only(bottom: bottom),
+    child: FractionallySizedBox(
+      heightFactor: 0.64,
+      alignment: Alignment.bottomCenter,
+      child: GlassPanel(
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        blur: 30,
+        child: child,
+      ),
+    ),
+  );
+}
+
+Widget _glassCommentComposer({
+  required BuildContext context,
+  required TextEditingController controller,
+  required String hint,
+  required bool canSend,
+  required bool sending,
+  required VoidCallback onSend,
+  FocusNode? focusNode,
+}) {
+  final theme = Theme.of(context);
+  // FeedPage lives inside HomeShell's Scaffold; when the app tab bar is hidden
+  // with extendBody the inherited MediaQuery can still have zero bottom
+  // padding on Android, so use the root view padding as the safe-area base.
+  final rootBottom = MediaQueryData.fromView(View.of(context))
+      .viewPadding
+      .bottom;
+  final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+  final bottomInset = keyboard > 0 ? 0.0 : rootBottom;
+  if (!canSend) {
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(16, 10, 16, 14 + bottomInset),
+        child: Text(
+          hint,
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ),
+    );
+  }
+  return SafeArea(
+    top: false,
+    child: Padding(
+      padding: EdgeInsets.fromLTRB(12, 6, 8, 10 + bottomInset),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Expanded(
+            child: Container(
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.06),
+                borderRadius: BorderRadius.circular(22),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.12),
+                  width: 0.8,
+                ),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: TextField(
+                controller: controller,
+                focusNode: focusNode,
+                style: const TextStyle(color: Colors.white),
+                minLines: 1,
+                maxLines: 4,
+                decoration: InputDecoration(
+                  hintText: hint,
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  filled: false,
+                  isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(vertical: 11),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: controller,
+            builder: (context, value, _) {
+              final enabled = !sending && value.text.trim().isNotEmpty;
+              return IconButton(
+                onPressed: enabled ? onSend : null,
+                style: IconButton.styleFrom(
+                  backgroundColor: theme.colorScheme.primary,
+                  foregroundColor: theme.colorScheme.onPrimary,
+                  disabledBackgroundColor: Colors.white12,
+                  shape: const CircleBorder(),
+                ),
+                icon: sending
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.send),
+              );
+            },
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class _SheetHeader extends StatelessWidget {
+  const _SheetHeader({required this.title, this.onClose});
+
+  final String title;
+  final VoidCallback? onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 4, 0),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              IconButton(
+                onPressed: onClose ?? () => Navigator.of(context).pop(),
+                icon: const Icon(Icons.close),
+                tooltip: '关闭',
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class ReelEntry {
+  ReelEntry({
+    required this.platform,
+    required this.id,
+    required this.aid,
+    required this.title,
+    required this.authorName,
+    required this.authorAvatar,
+    required this.authorId,
+    this.authorUid = '',
+    required this.authorFollowed,
+    required this.cover,
+    required this.directVideoUrl,
+    required this.likeCount,
+    required this.commentCount,
+    required this.shareCount,
+    required this.liked,
+    required this.likeStateKnown,
+    this.tags = const [],
+    this.category = '',
+    this.contentType = 'video',
+    this.orientation = '',
+    this.durationMs = 0,
+    this.selectedQualityQn = 0,
+    this.selectedQualityGear = '',
+  });
+
+  final String platform;
+  final String id;
+  int aid;
+  final String title;
+  final String authorName;
+  final String authorAvatar;
+  final String authorId;
+  final String authorUid;
+  bool authorFollowed;
+  final String cover;
+  String? directVideoUrl;
+  int likeCount;
+  int commentCount;
+  int shareCount;
+  bool liked;
+  bool likeStateKnown;
+  List<String> tags;
+  String category;
+  String contentType;
+  String orientation;
+  int durationMs;
+  int selectedQualityQn;
+  String selectedQualityGear;
+
+  bool get isDouyin => platform == 'douyin';
+
+  VideoStatInfo toStatInfo() => VideoStatInfo(
+    platform: platform,
+    id: id,
+    title: title,
+    author: authorName,
+    tags: tags,
+    category: category,
+    contentType: contentType,
+    orientation: orientation,
+    durationMs: durationMs,
+  );
+
+  Map<String, dynamic> toCacheJson() => {
+    'platform': platform,
+    'id': id,
+    'aid': aid,
+    'title': title,
+    'author_name': authorName,
+    'author_avatar': authorAvatar,
+    'author_id': authorId,
+    'author_uid': authorUid,
+    'follow_status': authorFollowed ? 1 : 0,
+    'cover': cover,
+    'video_url': directVideoUrl,
+    'like_count': likeCount,
+    'comment_count': commentCount,
+    'share_count': shareCount,
+    'liked': liked,
+    'like_state_known': likeStateKnown,
+    'tags': tags,
+    'category': category,
+    'content_type': contentType,
+    'orientation': orientation,
+    'duration_ms': durationMs,
+    'selected_quality_qn': selectedQualityQn,
+    'selected_quality': selectedQualityGear,
+  };
+
+  factory ReelEntry.fromBilibili(Map<String, dynamic> item) {
+    final owner = (item['owner'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final stat = (item['stat'] as Map?)?.cast<String, dynamic>() ?? const {};
+    return ReelEntry(
+      platform: 'bilibili',
+      id: _text(item['bvid']),
+      aid: _asInt(item['id']),
+      title: _text(item['title']),
+      authorName: _text(owner['name']),
+      authorAvatar: _normalizeUrl(_text(owner['face'])),
+      authorId: _text(owner['mid']),
+      authorFollowed: _asInt(item['is_followed']) == 1,
+      cover: _normalizeUrl(_text(item['pic'])),
+      directVideoUrl: null,
+      likeCount: _asInt(stat['like']),
+      commentCount: _asInt(stat['reply']),
+      shareCount: _asInt(stat['share']),
+      liked: false,
+      likeStateKnown: false,
+      tags: _hashtagsFromText(_text(item['title'])),
+      category: '',
+      contentType: 'video',
+      durationMs: _asInt(item['duration']) * 1000,
+    );
+  }
+
+  factory ReelEntry.fromDouyin(Map<String, dynamic> item) {
+    return ReelEntry(
+      platform: 'douyin',
+      id: _text(item['id']),
+      aid: 0,
+      title: _text(item['title']),
+      authorName: _text(item['author_name']),
+      authorAvatar: _normalizeUrl(_text(item['author_avatar'])),
+      authorId: _text(item['author_id']),
+      authorUid: _text(item['author_uid']),
+      authorFollowed: _asInt(item['follow_status']) != 0,
+      cover: _normalizeUrl(_text(item['cover'])),
+      directVideoUrl: _normalizeUrl(_text(item['video_url'])),
+      likeCount: _asInt(item['like_count']),
+      commentCount: _asInt(item['comment_count']),
+      shareCount: _asInt(item['share_count']),
+      liked: item['liked'] == true,
+      likeStateKnown: true,
+      tags: _tagsFromItem(item),
+      category: '',
+      contentType: _text(item['content_type']).isEmpty
+          ? 'video'
+          : _text(item['content_type']),
+      orientation: _orientationFromSize(
+        _asInt(item['width']),
+        _asInt(item['height']),
+      ),
+      durationMs: _asInt(item['duration_ms']),
+      selectedQualityGear: _text(item['selected_quality']),
+    );
+  }
+
+  factory ReelEntry.fromNormalized(Map<String, dynamic> item) {
+    final platform = _text(item['platform']);
+    return ReelEntry(
+      platform: platform,
+      id: _text(item['id']),
+      aid: _asInt(item['aid']),
+      title: _text(item['title']),
+      authorName: _text(item['author_name']),
+      authorAvatar: _normalizeUrl(_text(item['author_avatar'])),
+      authorId: _text(item['author_id']),
+      authorUid: _text(item['author_uid']),
+      authorFollowed: _asInt(item['follow_status']) != 0,
+      cover: _normalizeUrl(_text(item['cover'])),
+      directVideoUrl: item['video_url'] == null
+          ? null
+          : _normalizeUrl(_text(item['video_url'])),
+      likeCount: _asInt(item['like_count']),
+      commentCount: _asInt(item['comment_count']),
+      shareCount: _asInt(item['share_count']),
+      liked: item['liked'] == true,
+      likeStateKnown: item['like_state_known'] == true,
+      tags: _tagsFromItem(item),
+      category: '',
+      contentType: _text(item['content_type']).isEmpty
+          ? 'video'
+          : _text(item['content_type']),
+      orientation: _orientationFromSize(
+        _asInt(item['width']),
+        _asInt(item['height']),
+      ),
+      durationMs: _asInt(item['duration_ms']),
+      selectedQualityQn: _asInt(item['selected_quality_qn']),
+      selectedQualityGear: _text(item['selected_quality']),
+    );
+  }
+}
+
+class PlaybackSpeedController {
+  PlaybackSpeedController({double? initial})
+    : speed = ValueNotifier<double>(initial ?? AppSettings.playbackSpeed.value),
+      _fallback = initial ?? AppSettings.playbackSpeed.value {
+    AppSettings.playbackSpeed.addListener(_onSettingChanged);
+  }
+
+  final ValueNotifier<double> speed;
+  final ValueNotifier<bool> locked = ValueNotifier<bool>(false);
+  double _fallback;
+
+  void _onSettingChanged() {
+    final next = AppSettings.playbackSpeed.value;
+    _fallback = next;
+    if (locked.value || (speed.value - next).abs() < 0.001) return;
+    speed.value = next;
+  }
+
+  double get fallback => _fallback;
+
+  void select(double value) {
+    _fallback = value;
+    locked.value = false;
+    speed.value = value;
+    AppSettings.setPlaybackSpeed(value);
+  }
+
+  void lock(double fallbackSpeed) {
+    _fallback = fallbackSpeed;
+    locked.value = true;
+    speed.value = 2.0;
+  }
+
+  void unlock() {
+    locked.value = false;
+    speed.value = _fallback;
+  }
+
+  void dispose() {
+    AppSettings.playbackSpeed.removeListener(_onSettingChanged);
+    speed.dispose();
+    locked.dispose();
+  }
+}
+
+enum _LongPressSpeedAction { lock, unlock }
+
+enum FeedSource { mix, douyin, bilibili }
+
+class _FeedBatchResult {
+  const _FeedBatchResult({
+    required this.items,
+    required this.hasMore,
+    this.error,
+  });
+
+  final List<ReelEntry> items;
+  final bool hasMore;
+  final String? error;
+}
+
+class FeedPage extends StatefulWidget {
+  const FeedPage({
+    super.key,
+    this.active = true,
+    this.onImmersiveChanged,
+    this.onSearch,
+    this.refreshToken = 0,
+  });
+
+  final bool active;
+  final int refreshToken;
+  final ValueChanged<bool>? onImmersiveChanged;
+  final Future<void> Function()? onSearch;
+
+  @override
+  State<FeedPage> createState() => _FeedPageState();
+}
+
+class _FeedPageState extends State<FeedPage> {
+  PageController _pageController = PageController();
+  final _speedController = PlaybackSpeedController();
+  final ValueNotifier<int> _activeIndex = ValueNotifier<int>(0);
+  final ValueNotifier<int> _closeCommentsSignal = ValueNotifier<int>(0);
+  final _items = <ReelEntry>[];
+  final _seen = <String>{};
+  int _current = 0;
+  double? _feedDragStartY;
+  int _feedDragStartMs = 0;
+  bool _feedSwipeTriggered = false;
+  int _biliBatch = 1;
+  int _douyinBatch = 1;
+  final _biliBuffer = <ReelEntry>[];
+  final _douyinBuffer = <ReelEntry>[];
+  String? _lastBatchError;
+  int _generation = 0;
+  bool _loading = true;
+  bool _loadingMore = false;
+  bool _hasMore = true;
+  bool _biliHasMore = true;
+  bool _douyinHasMore = true;
+  bool _immersive = false;
+  bool _commentsOpen = false;
+  bool _cleanMode = false;
+  bool _cleanHintVisible = false;
+  bool _feedFullscreen = false;
+  bool _feedChromeVisible = true;
+  Timer? _cleanHintTimer;
+  Timer? _feedChromeTimer;
+  String? _error;
+  FeedSource _source = _feedSourceFromSetting(AppSettings.source.value);
+  int _qualityQn = AppSettings.qualityQn;
+  int _preloadAhead = _effectivePreloadAllowed(AppSettings.preloadCount.value);
+  static int _effectivePreloadAllowed(int requested) {
+    // HarmonyOS external-texture players can exhaust decoder/GPU buffers when
+    // several AVPlayers are prepared at once. Keep the current page only there;
+    // Android keeps the user's configured preload window.
+    if (Platform.operatingSystem == 'ohos') return 0;
+    return requested.clamp(0, AppSettings.maxPreloadCount).toInt();
+  }
+
+  String get _cacheSource =>
+      '${_source.name}${AppSettings.guestMode.value ? '_guest' : ''}';
+  String? _mixFallbackMessage;
+  bool _mixFallbackNoticeShown = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _activeIndex.value = widget.active ? 0 : -1;
+    AppSettings.source.addListener(_handleSourceSettingChanged);
+    AppSettings.quality.addListener(_handleQualitySettingChanged);
+    AppSettings.preloadCount.addListener(_handlePreloadSettingChanged);
+    AppSettings.mixBiliRatio.addListener(_handleMixRatioSettingChanged);
+    AppSettings.guestMode.addListener(_handleGuestModeChanged);
+    unawaited(_bootstrapFeed());
+  }
+
+  Future<void> _bootstrapFeed() async {
+    final cached = await FeedCache.load(
+      _cacheSource,
+      mixBiliRatio: _source == FeedSource.mix
+          ? AppSettings.mixBiliRatio.value
+          : null,
+    );
+    if (!mounted) return;
+    if (cached.isNotEmpty) {
+      final restored = cached
+          .map(ReelEntry.fromNormalized)
+          .where((entry) => entry.id.isNotEmpty)
+          .toList();
+      if (restored.isNotEmpty) {
+        setState(() {
+          for (final entry in restored) {
+            if (_seen.add('${entry.platform}:${entry.id}')) _items.add(entry);
+          }
+          _loading = false;
+        });
+        debugPrint('[feed] restored ${restored.length} cached items');
+      }
+    } else {
+      debugPrint('[feed] no usable cache for $_cacheSource');
+    }
+    if (mounted) unawaited(_loadMore());
+  }
+
+  void _saveQueue() {
+    final preload = AppSettings.preloadCount.value;
+    if (_items.isEmpty) {
+      unawaited(
+        FeedCache.save(
+          _cacheSource,
+          const [],
+          mixBiliRatio: _source == FeedSource.mix
+              ? AppSettings.mixBiliRatio.value
+              : null,
+        ),
+      );
+      return;
+    }
+    // Keep the current item even when controller preloading is disabled so a
+    // cold start can still paint the cached home entries before network.
+    final keep = preload <= 0 ? 1 : preload;
+    final start = _current.clamp(0, _items.length - 1).toInt();
+    final end = (start + keep).clamp(start, _items.length).toInt();
+    final queue = _items
+        .sublist(start, end)
+        .map((entry) => entry.toCacheJson())
+        .toList();
+    unawaited(
+      FeedCache.save(
+        _cacheSource,
+        queue,
+        mixBiliRatio: _source == FeedSource.mix
+            ? AppSettings.mixBiliRatio.value
+            : null,
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _cleanHintTimer?.cancel();
+    _feedChromeTimer?.cancel();
+    AppSettings.source.removeListener(_handleSourceSettingChanged);
+    AppSettings.quality.removeListener(_handleQualitySettingChanged);
+    AppSettings.preloadCount.removeListener(_handlePreloadSettingChanged);
+    AppSettings.mixBiliRatio.removeListener(_handleMixRatioSettingChanged);
+    AppSettings.guestMode.removeListener(_handleGuestModeChanged);
+    if (_feedFullscreen) {
+      unawaited(
+        SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]),
+      );
+    }
+    if (_cleanMode || _feedFullscreen) {
+      unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
+    }
+    _pageController.dispose();
+    _speedController.dispose();
+    _activeIndex.dispose();
+    _closeCommentsSignal.dispose();
+    super.dispose();
+  }
+
+  void _handleSourceSettingChanged() {
+    final next = _feedSourceFromSetting(AppSettings.source.value);
+    if (next != _source) _switchSource(next);
+  }
+
+  void _handleQualitySettingChanged() {
+    final next = AppSettings.qualityQn;
+    if (next == _qualityQn) return;
+    // Keep the current feed/position. The new quality applies to videos loaded
+    // afterwards (Bilibili resolves at load, Douyin at batch fetch).
+    _qualityQn = next;
+  }
+
+  bool get _nativeVideoPager => false;
+
+  void _selectFeedIndex(int index, {bool loadMore = true}) {
+    if (!mounted || index < 0 || index >= _items.length || index == _current) {
+      return;
+    }
+    _activeIndex.value = widget.active ? index : -1;
+    setState(() => _current = index);
+    _saveQueue();
+    if (loadMore && index >= _items.length - 6) _loadMore();
+  }
+
+  Future<void> _advanceToNext() async {
+    if (!mounted || _commentsOpen) return;
+    var next = _current + 1;
+    if (next >= _items.length) {
+      await _loadMore();
+      if (!mounted) return;
+      next = _current + 1;
+    }
+    if (next >= _items.length) return;
+    if (_nativeVideoPager) {
+      _selectFeedIndex(next, loadMore: false);
+      return;
+    }
+    if (!_pageController.hasClients) return;
+    await _pageController.animateToPage(
+      next,
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  void _showPrevious() {
+    _selectFeedIndex(_current - 1);
+  }
+
+  void _handlePreloadSettingChanged() {
+    final next = _effectivePreloadAllowed(AppSettings.preloadCount.value);
+    if (next == _preloadAhead) return;
+    setState(() => _preloadAhead = next);
+  }
+
+  void _handleGuestModeChanged() {
+    if (!mounted) return;
+    _refreshFeed();
+  }
+
+  void _handleMixRatioSettingChanged() {
+    if (!mounted || _source != FeedSource.mix) return;
+    _mixFallbackMessage = null;
+    _mixFallbackNoticeShown = false;
+    _refreshFeed();
+  }
+
+  void _showMixFallbackIfNeeded() {
+    if (!mounted || !widget.active) return;
+    final message = _mixFallbackMessage;
+    if (message == null || _mixFallbackNoticeShown) return;
+    _mixFallbackNoticeShown = true;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
+      );
+  }
+
+  void _handleImmersiveChanged(bool hidden) {
+    if (_immersive == hidden) return;
+    setState(() => _immersive = hidden);
+    _notifyImmersive();
+  }
+
+  void _handleCleanModeChanged(bool clean) {
+    if (clean == _cleanMode) return;
+    if (clean && _commentsOpen) return;
+    if (clean && _feedFullscreen) unawaited(_exitFeedFullscreen());
+    _cleanHintTimer?.cancel();
+    setState(() {
+      _cleanMode = clean;
+      _cleanHintVisible = clean;
+    });
+    if (clean) {
+      _cleanHintTimer = Timer(const Duration(seconds: 2), () {
+        if (mounted) setState(() => _cleanHintVisible = false);
+      });
+    }
+    _notifyImmersive();
+    unawaited(
+      SystemChrome.setEnabledSystemUIMode(
+        clean ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
+      ),
+    );
+  }
+
+  void _notifyImmersive() {
+    widget.onImmersiveChanged?.call(
+      _immersive || _cleanMode || _feedFullscreen,
+    );
+  }
+
+  void _scheduleFeedChromeHide() {
+    _feedChromeTimer?.cancel();
+    if (!_feedFullscreen) return;
+    _feedChromeTimer = Timer(const Duration(seconds: 3), () {
+      if (!mounted || !_feedFullscreen) return;
+      if (MediaQuery.viewInsetsOf(context).bottom > 0) {
+        _scheduleFeedChromeHide();
+        return;
+      }
+      setState(() => _feedChromeVisible = false);
+    });
+  }
+
+  void _toggleFeedChrome() {
+    if (!_feedFullscreen) return;
+    _feedChromeTimer?.cancel();
+    if (_feedChromeVisible) {
+      setState(() => _feedChromeVisible = false);
+    } else {
+      setState(() => _feedChromeVisible = true);
+      _scheduleFeedChromeHide();
+    }
+  }
+
+  Future<void> _toggleFeedFullscreen() async {
+    if (_feedFullscreen) {
+      await _exitFeedFullscreen();
+    } else {
+      await _enterFeedFullscreen();
+    }
+  }
+
+  Future<void> _enterFeedFullscreen() async {
+    if (_feedFullscreen) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _feedFullscreen = true;
+      _feedChromeVisible = true;
+    });
+    _notifyImmersive();
+    _scheduleFeedChromeHide();
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    try {
+      await SystemChrome.setPreferredOrientations([
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+    } catch (_) {
+      // Some HarmonyOS builds may ignore orientation requests.
+    }
+  }
+
+  Future<void> _exitFeedFullscreen() async {
+    if (!_feedFullscreen) return;
+    _feedChromeTimer?.cancel();
+    if (mounted) {
+      setState(() {
+        _feedFullscreen = false;
+        _feedChromeVisible = true;
+      });
+    } else {
+      _feedFullscreen = false;
+      _feedChromeVisible = true;
+    }
+    _notifyImmersive();
+    try {
+      await SystemChrome.setPreferredOrientations([
+        DeviceOrientation.portraitUp,
+      ]);
+    } catch (_) {
+      // Keep the current orientation if the platform rejects it.
+    }
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  }
+
+  void _handleCommentsOpenChanged(bool open) {
+    if (!mounted || _commentsOpen == open) return;
+    setState(() => _commentsOpen = open);
+    if (open && _feedFullscreen) unawaited(_exitFeedFullscreen());
+  }
+
+  void _switchSource(FeedSource source) {
+    if (source == _source) return;
+    final oldController = _pageController;
+    _generation++;
+    _pageController = PageController();
+    _activeIndex.value = widget.active ? 0 : -1;
+    setState(() {
+      _source = source;
+      _items.clear();
+      _seen.clear();
+      _current = 0;
+      _biliBatch = 1;
+      _douyinBatch = 1;
+      _biliBuffer.clear();
+      _douyinBuffer.clear();
+      _lastBatchError = null;
+      _loading = true;
+      _loadingMore = false;
+      _hasMore = true;
+      _biliHasMore = true;
+      _douyinHasMore = true;
+      _error = null;
+      _mixFallbackMessage = null;
+      _mixFallbackNoticeShown = false;
+    });
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => oldController.dispose(),
+    );
+    _loadMore();
+  }
+
+  @override
+  void didUpdateWidget(covariant FeedPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.active && _feedFullscreen) {
+      unawaited(_exitFeedFullscreen());
+    }
+    if (widget.active != oldWidget.active) {
+      _activeIndex.value = widget.active ? _current : -1;
+      if (widget.active) {
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => _showMixFallbackIfNeeded(),
+        );
+      }
+    }
+    if (widget.refreshToken != oldWidget.refreshToken) {
+      _refreshFeed();
+    }
+  }
+
+  void _refreshFeed() {
+    final oldController = _pageController;
+    _generation++;
+    _pageController = PageController();
+    _activeIndex.value = widget.active ? 0 : -1;
+    setState(() {
+      _items.clear();
+      _seen.clear();
+      _current = 0;
+      _biliBatch = 1;
+      _douyinBatch = 1;
+      _biliBuffer.clear();
+      _douyinBuffer.clear();
+      _lastBatchError = null;
+      _loading = true;
+      _loadingMore = false;
+      _hasMore = true;
+      _biliHasMore = true;
+      _douyinHasMore = true;
+      _commentsOpen = false;
+      _error = null;
+      _mixFallbackMessage = null;
+      _mixFallbackNoticeShown = false;
+    });
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => oldController.dispose(),
+    );
+    _loadMore();
+  }
+
+  Future<void> _retry() async {
+    setState(() {
+      _error = null;
+      _loading = true;
+      _hasMore = true;
+    });
+    await _loadMore();
+  }
+
+  Future<_FeedBatchResult> _fetchFeedBatch(FeedSource source, int batch) async {
+    try {
+      if (source == FeedSource.douyin) {
+        final guest = AppSettings.guestMode.value;
+        final raw = await douyinFeedItemsJson(
+          cookie: guest
+              ? ''
+              : (DouyinSession.isLoggedIn ? DouyinSession.cookie : ''),
+          refreshIndex: batch,
+          quality: _qualityQn,
+        );
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        return _FeedBatchResult(
+          items: (decoded['items'] as List? ?? const [])
+              .whereType<Map<String, dynamic>>()
+              .map(ReelEntry.fromDouyin)
+              .toList(),
+          hasMore: decoded['has_more'] == true,
+        );
+      }
+      final raw = await bilibiliRecommendJson(
+        cookie: AppSettings.guestMode.value
+            ? ''
+            : (BilibiliSession.cookie ?? ''),
+        freshIdx: batch,
+      );
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      final data =
+          (decoded['data'] as Map?)?.cast<String, dynamic>() ?? const {};
+      return _FeedBatchResult(
+        items: (data['item'] as List? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(ReelEntry.fromBilibili)
+            .toList(),
+        hasMore: true,
+      );
+    } catch (e) {
+      return _FeedBatchResult(
+        items: const [],
+        hasMore: true,
+        error: _shortError(e),
+      );
+    }
+  }
+
+  List<ReelEntry> _freshEntries(List<ReelEntry> entries) {
+    final fresh = <ReelEntry>[];
+    for (final entry in entries) {
+      if (entry.id.isEmpty) continue;
+      if (_seen.add('${entry.platform}:${entry.id}')) fresh.add(entry);
+    }
+    return fresh;
+  }
+
+  Future<bool> _fetchIntoBuffer(FeedSource platform, int generation) async {
+    final isDouyin = platform == FeedSource.douyin;
+    if (isDouyin ? !_douyinHasMore : !_biliHasMore) return false;
+    final batch = isDouyin ? _douyinBatch++ : _biliBatch++;
+    if (AppSettings.guestMode.value) {
+      debugPrint('[feed] guest mode feed ${platform.name} batch=$batch');
+    }
+    final result = await _fetchFeedBatch(platform, batch);
+    if (generation != _generation) return false;
+    if (isDouyin) {
+      _douyinHasMore = result.hasMore;
+      if (result.error != null) _lastBatchError = result.error;
+      final fresh = _freshEntries(result.items);
+      _douyinBuffer.addAll(fresh);
+      return fresh.isNotEmpty;
+    }
+    _biliHasMore = result.hasMore;
+    if (result.error != null) _lastBatchError = result.error;
+    final fresh = _freshEntries(result.items);
+    _biliBuffer.addAll(fresh);
+    return fresh.isNotEmpty;
+  }
+
+  bool _hasMoreForSource(FeedSource source) {
+    if (source == FeedSource.mix) {
+      return _biliHasMore || _douyinHasMore;
+    }
+    if (source == FeedSource.douyin) return _douyinHasMore;
+    return _biliHasMore;
+  }
+
+  Future<void> _loadMore() async {
+    if (_loadingMore || !_hasMore) return;
+    final generation = _generation;
+    final source = _source;
+    _loadingMore = true;
+    _lastBatchError = null;
+    if (mounted) {
+      setState(() {
+        if (_items.isEmpty) _loading = true;
+        _error = null;
+      });
+    }
+    try {
+      final added = <ReelEntry>[];
+      if (source == FeedSource.bilibili) {
+        if (_biliBuffer.isEmpty) {
+          await _fetchIntoBuffer(FeedSource.bilibili, generation);
+          if (generation != _generation) return;
+        }
+        added.addAll(_biliBuffer);
+        _biliBuffer.clear();
+      } else if (source == FeedSource.douyin) {
+        var iterations = 0;
+        var noProgress = 0;
+        while (added.length < 12 && iterations < 20) {
+          iterations++;
+          if (_douyinBuffer.isEmpty) {
+            if (!_douyinHasMore) break;
+            final ok = await _fetchIntoBuffer(FeedSource.douyin, generation);
+            if (generation != _generation) return;
+            if (!ok) {
+              noProgress++;
+              if (noProgress >= 3) break;
+              continue;
+            }
+          }
+          if (_douyinBuffer.isEmpty) break;
+          added.add(_douyinBuffer.removeAt(0));
+          noProgress = 0;
+        }
+      } else {
+        var iterations = 0;
+        var noProgress = 0;
+        String? fallback;
+        final ratio = AppSettings.mixBiliRatio.value.clamp(0.0, 1.0);
+        var biliCount = _items.where((entry) => !entry.isDouyin).length;
+        var douyinCount = _items.length - biliCount;
+        while (added.length < 12 && iterations < 24) {
+          iterations++;
+          if (generation != _generation) return;
+          final total = _items.length + added.length + 1;
+          final targetBili = (total * ratio).round();
+          final wantBili = biliCount < targetBili;
+          if (wantBili) {
+            if (_biliBuffer.isEmpty && _biliHasMore) {
+              final ok = await _fetchIntoBuffer(
+                FeedSource.bilibili,
+                generation,
+              );
+              if (generation != _generation) return;
+              if (!ok) {
+                noProgress++;
+                if (noProgress >= 3) break;
+              }
+            }
+            if (_biliBuffer.isNotEmpty) {
+              added.add(_biliBuffer.removeAt(0));
+              biliCount++;
+              noProgress = 0;
+              continue;
+            }
+            if (_douyinBuffer.isEmpty && _douyinHasMore) {
+              final ok = await _fetchIntoBuffer(FeedSource.douyin, generation);
+              if (generation != _generation) return;
+              if (!ok) {
+                noProgress++;
+                if (noProgress >= 3) break;
+              }
+            }
+            if (_douyinBuffer.isNotEmpty) {
+              added.add(_douyinBuffer.removeAt(0));
+              douyinCount++;
+              fallback ??= 'B站新内容不足，已由抖音补足';
+              noProgress = 0;
+              continue;
+            }
+            break;
+          }
+
+          if (_douyinBuffer.isEmpty && _douyinHasMore) {
+            final ok = await _fetchIntoBuffer(FeedSource.douyin, generation);
+            if (generation != _generation) return;
+            if (!ok) {
+              noProgress++;
+              if (noProgress >= 3) break;
+            }
+          }
+          if (_douyinBuffer.isNotEmpty) {
+            added.add(_douyinBuffer.removeAt(0));
+            douyinCount++;
+            noProgress = 0;
+            continue;
+          }
+          if (_biliBuffer.isEmpty && _biliHasMore) {
+            final ok = await _fetchIntoBuffer(FeedSource.bilibili, generation);
+            if (generation != _generation) return;
+            if (!ok) {
+              noProgress++;
+              if (noProgress >= 3) break;
+            }
+          }
+          if (_biliBuffer.isNotEmpty) {
+            added.add(_biliBuffer.removeAt(0));
+            biliCount++;
+            fallback ??= '抖音内容不足，已由B站补足';
+            noProgress = 0;
+            continue;
+          }
+          break;
+        }
+        if (fallback != null) _mixFallbackMessage = fallback;
+      }
+
+      if (!mounted || generation != _generation) return;
+      if (added.isNotEmpty) {
+        setState(() {
+          _items.addAll(added);
+          _loading = false;
+          _error = null;
+          _hasMore =
+              _hasMoreForSource(source) ||
+              _biliBuffer.isNotEmpty ||
+              _douyinBuffer.isNotEmpty;
+        });
+        final bili = _items.where((entry) => !entry.isDouyin).length;
+        debugPrint(
+          '[feed] source=${source.name} added=${added.length} total=${_items.length} bili=$bili douyin=${_items.length - bili} ratio=${AppSettings.mixBiliRatio.value.toStringAsFixed(2)} buffers=${_biliBuffer.length}/${_douyinBuffer.length}',
+        );
+        _saveQueue();
+        _showMixFallbackIfNeeded();
+      } else {
+        setState(() {
+          _loading = false;
+          _hasMore = false;
+          if (_items.isEmpty) {
+            _error = _lastBatchError ?? '推荐流暂无内容';
+          }
+        });
+      }
+    } catch (e) {
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        _error = _shortError(e);
+        _loading = false;
+      });
+    } finally {
+      if (generation == _generation) {
+        _loadingMore = false;
+        if (mounted) setState(() {});
+        if (mounted && _error == null && _items.length < 6 && _hasMore) {
+          scheduleMicrotask(_loadMore);
+        }
+      }
+    }
+  }
+
+  Widget _buildNativeVideoPager() {
+    final index = _current.clamp(0, _items.length - 1);
+    final entry = _items[index];
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (event) {
+        _feedDragStartY = event.position.dy;
+        _feedDragStartMs = DateTime.now().millisecondsSinceEpoch;
+        _feedSwipeTriggered = false;
+      },
+      onPointerMove: (event) {
+        if (_feedSwipeTriggered || _commentsOpen) return;
+        final startY = _feedDragStartY;
+        if (startY == null) return;
+        final dy = event.position.dy - startY;
+        if (dy < -110) {
+          _feedSwipeTriggered = true;
+          unawaited(_advanceToNext());
+        } else if (dy > 110) {
+          _feedSwipeTriggered = true;
+          _showPrevious();
+        }
+      },
+      onPointerUp: (event) {
+        final startY = _feedDragStartY;
+        _feedDragStartY = null;
+        if (startY == null || _commentsOpen || _feedSwipeTriggered) return;
+        final dy = event.position.dy - startY;
+        final elapsed =
+            DateTime.now().millisecondsSinceEpoch - _feedDragStartMs;
+        if (elapsed > 900) return;
+        if (dy < -110) {
+          unawaited(_advanceToNext());
+        } else if (dy > 110) {
+          _showPrevious();
+        }
+      },
+      onPointerCancel: (_) => _feedDragStartY = null,
+      child: ReelView(
+        key: ValueKey('${entry.platform}:${entry.id}'),
+        entry: entry,
+        active: widget.active,
+        preload: false,
+        speedController: _speedController,
+        onImmersiveChanged: _handleImmersiveChanged,
+        onSearch: widget.onSearch,
+        onCommentsOpenChanged: _handleCommentsOpenChanged,
+        cleanMode: _cleanMode,
+        feedFullscreen: _feedFullscreen,
+        feedChromeVisible: _feedChromeVisible,
+        onFeedChromeTap: _toggleFeedChrome,
+        onFeedFullscreenToggle: _toggleFeedFullscreen,
+        onCleanModeChanged: _handleCleanModeChanged,
+        onEntryUpdated: _saveQueue,
+        commentsCloseSignal: _closeCommentsSignal,
+        onAutoNext: _advanceToNext,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: !_commentsOpen && !_cleanMode && !_feedFullscreen,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (_feedFullscreen) {
+          unawaited(_exitFeedFullscreen());
+        } else if (_commentsOpen) {
+          _closeCommentsSignal.value++;
+        } else if (_cleanMode) {
+          _handleCleanModeChanged(false);
+        }
+      },
+      child: Scaffold(
+        resizeToAvoidBottomInset: false,
+        backgroundColor: Colors.black,
+        body: Stack(
+          children: [
+            Positioned.fill(
+              child: _items.isEmpty
+                  ? _buildEmptyState()
+                  : _nativeVideoPager
+                  ? _buildNativeVideoPager()
+                  : PageView.builder(
+                      key: ValueKey(_generation),
+                      controller: _pageController,
+                      clipBehavior: Clip.none,
+                      scrollDirection: Axis.vertical,
+                      allowImplicitScrolling: _preloadAhead > 0,
+                      physics: _commentsOpen
+                          ? const NeverScrollableScrollPhysics()
+                          : null,
+                      // Build two pages beyond the current viewport so the
+                      // next two ReelViews can prepare their players before the
+                      // user swipes. Each player is capped to ~10s of buffer.
+                      scrollCacheExtent: ScrollCacheExtent.viewport(
+                        _preloadAhead.toDouble(),
+                      ),
+                      itemCount: _items.length,
+                      onPageChanged: (index) {
+                        _activeIndex.value = widget.active ? index : -1;
+                        setState(() => _current = index);
+                        _saveQueue();
+                        if (index >= _items.length - 6) {
+                          _loadMore();
+                        }
+                      },
+                      itemBuilder: (context, index) {
+                        final entry = _items[index];
+                        return ValueListenableBuilder<int>(
+                          valueListenable: _activeIndex,
+                          builder: (context, activeIndex, _) {
+                            return ReelView(
+                              key: ValueKey('${entry.platform}:${entry.id}'),
+                              entry: entry,
+                              active: activeIndex == index,
+                              // Keep a small sliding window around the active
+                              // page: forward preloads plus the previous page,
+                              // so swiping back can reuse the already-initialized
+                              // controller. Older controllers outside this bounded
+                              // window are released.
+                              preload:
+                                  activeIndex >= 0 &&
+                                  index != activeIndex &&
+                                  index >=
+                                      activeIndex -
+                                          (_preloadAhead <= 0 ? 0 : 1) &&
+                                  index <= activeIndex + _preloadAhead,
+                              speedController: _speedController,
+                              onImmersiveChanged: _handleImmersiveChanged,
+                              onSearch: widget.onSearch,
+                              onCommentsOpenChanged: _handleCommentsOpenChanged,
+                              cleanMode: _cleanMode,
+                              feedFullscreen: _feedFullscreen,
+                              feedChromeVisible: _feedChromeVisible,
+                              onFeedChromeTap: _toggleFeedChrome,
+                              onFeedFullscreenToggle: _toggleFeedFullscreen,
+                              onCleanModeChanged: _handleCleanModeChanged,
+                              onEntryUpdated: _saveQueue,
+                              commentsCloseSignal: _closeCommentsSignal,
+                              onAutoNext: _advanceToNext,
+                            );
+                          },
+                        );
+                      },
+                    ),
+            ),
+
+            if (_cleanMode && _cleanHintVisible)
+              Positioned(
+                left: 0,
+                right: 0,
+                top: 0,
+                child: SafeArea(
+                  child: IgnorePointer(
+                    child: Center(
+                      child: Container(
+                        margin: const EdgeInsets.only(top: 10),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 7,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black54,
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                        child: const Text(
+                          '轻点屏幕或双指收拢退出清屏',
+                          style: TextStyle(color: Colors.white, fontSize: 12),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            if (!_immersive && _loadingMore && _items.isNotEmpty)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: SafeArea(
+                  top: false,
+                  minimum: const EdgeInsets.only(bottom: 4),
+                  child: const LinearProgressIndicator(minHeight: 2),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEmptyState() {
+    if (_loading) {
+      return const Center(
+        child: CircularProgressIndicator(color: Colors.white),
+      );
+    }
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            _error ?? '推荐流暂无内容',
+            style: const TextStyle(color: Colors.white),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton(onPressed: _retry, child: const Text('重试')),
+        ],
+      ),
+    );
+  }
+}
+
+class ReelView extends StatefulWidget {
+  const ReelView({
+    super.key,
+    required this.entry,
+    required this.active,
+    required this.speedController,
+    this.preload = false,
+    this.onImmersiveChanged,
+    this.onSearch,
+    this.onCommentsOpenChanged,
+    this.cleanMode = false,
+    this.feedFullscreen = false,
+    this.feedChromeVisible = true,
+    this.onFeedChromeTap,
+    this.onFeedFullscreenToggle,
+    this.onCleanModeChanged,
+    this.commentsCloseSignal,
+    this.onAutoNext,
+    this.onEntryUpdated,
+  });
+
+  final ReelEntry entry;
+  final bool active;
+  final bool preload;
+  final PlaybackSpeedController speedController;
+  final ValueChanged<bool>? onImmersiveChanged;
+  final Future<void> Function()? onSearch;
+  final ValueChanged<bool>? onCommentsOpenChanged;
+  final bool cleanMode;
+  final bool feedFullscreen;
+  final bool feedChromeVisible;
+  final VoidCallback? onFeedChromeTap;
+  final VoidCallback? onFeedFullscreenToggle;
+  final ValueChanged<bool>? onCleanModeChanged;
+  final ValueNotifier<int>? commentsCloseSignal;
+  final VoidCallback? onAutoNext;
+  final VoidCallback? onEntryUpdated;
+
+  @override
+  State<ReelView> createState() => _ReelViewState();
+}
+
+class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
+  VideoPlayerController? _controller;
+  bool _loading = false;
+  bool _likeBusy = false;
+  bool _likeStateLoading = false;
+  int _likeMutationSeq = 0;
+  int _likeBurstSerial = 0;
+  Offset? _doubleTapPosition;
+  bool _followBusy = false;
+  bool _longPressing = false;
+  bool _centerLongPressing = false;
+  bool _settingsOpen = false;
+  bool _autoplayHandled = false;
+  Offset? _primaryDownPosition;
+  int? _primaryPointer;
+  Timer? _rawLongPressTimer;
+  Offset? _rawLongPressStart;
+  bool _rawLongPressTriggered = false;
+  bool _commentsOpen = false;
+  bool _startedLocked = false;
+  bool _cleanGestureHandled = false;
+  final Map<int, Offset> _pointers = {};
+  double? _pinchStartDistance;
+  _LongPressSpeedAction? _longPressAction;
+  double _preLongSpeed = 1.0;
+  Future<void>? _likeStateTask;
+  Timer? _preloadTimer;
+  String? _error;
+  final Stopwatch _dwellWatch = Stopwatch();
+  bool _dwellRunning = false;
+  bool _appActive = true;
+  bool _backgroundPaused = false;
+  bool _tagsFetched = false;
+  bool _douyinUrlStale = false;
+  bool _qualityReloading = false;
+  bool _qualityReloadPending = false;
+  int _resumePositionMs = 0;
+  bool _resumePaused = false;
+  bool _qualityPromptShown = false;
+  String? _cachePinnedKey;
+  String? _cacheSeenKey;
+  String? _loadedCacheKey;
+  bool _usingLocalCache = false;
+  bool _disableLocalCache = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    widget.commentsCloseSignal?.addListener(_handleCommentsCloseSignal);
+    widget.speedController.speed.addListener(_onSpeedChanged);
+    widget.speedController.locked.addListener(_onLockChanged);
+    AppSettings.autoplayNext.addListener(_onAutoplayChanged);
+    AppSettings.quality.addListener(_onQualitySettingChanged);
+    if (widget.active) {
+      _startDwell();
+      unawaited(_activate());
+    } else if (widget.preload) {
+      _schedulePreload();
+    }
+  }
+
+  void _schedulePreload() {
+    if (!_appActive || _controller != null || _loading) return;
+    assert(() {
+      debugPrint(
+        '[preload] schedule ${widget.entry.platform}:${widget.entry.id}',
+      );
+      return true;
+    }());
+    _preloadTimer ??= Timer(const Duration(milliseconds: 180), () {
+      _preloadTimer = null;
+      if (!mounted || widget.active || !widget.preload) return;
+      unawaited(_loadVideo());
+    });
+  }
+
+  void _cancelPreload() {
+    _preloadTimer?.cancel();
+    _preloadTimer = null;
+  }
+
+  void _onSpeedChanged() {
+    final controller = _controller;
+    if (controller != null && !_longPressing) {
+      unawaited(
+        controller.setPlaybackSpeed(widget.speedController.speed.value),
+      );
+    }
+    if (mounted) setState(() {});
+  }
+
+  void _onLockChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _onAutoplayChanged() {
+    final controller = _controller;
+    if (controller == null || !mounted) return;
+    _autoplayHandled = false;
+    unawaited(controller.setLooping(!AppSettings.autoplayNext.value));
+  }
+
+  void _onQualitySettingChanged() {
+    if (!mounted) return;
+    if (widget.entry.isDouyin) _douyinUrlStale = true;
+    if (widget.active) {
+      unawaited(_reloadCurrentForQuality());
+    } else if (widget.preload && _controller != null) {
+      final controller = _controller;
+      _controller = null;
+      if (controller != null) unawaited(_retireController(controller));
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<bool> _refreshDouyinUrlForQuality() async {
+    if (!widget.entry.isDouyin) return true;
+    try {
+      final raw = await douyinVideoDetailJson(
+        cookie: DouyinSession.cookie,
+        awemeId: widget.entry.id,
+        quality: AppSettings.qualityQn,
+      );
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      final item = (decoded['item'] as Map?)?.cast<String, dynamic>() ?? {};
+      final url = _text(item['video_url']);
+      if (url.isEmpty) return false;
+      widget.entry.directVideoUrl = url;
+      widget.entry.selectedQualityGear = _text(item['selected_quality']);
+      final duration = _asInt(item['duration_ms']);
+      if (duration > 0) widget.entry.durationMs = duration;
+      _douyinUrlStale = false;
+      widget.onEntryUpdated?.call();
+      return true;
+    } catch (e) {
+      debugPrint('[quality] douyin detail failed: $e');
+      return false;
+    }
+  }
+
+  Future<void> _reloadCurrentForQuality() async {
+    if (_qualityReloading) return;
+    if (_loading) {
+      _qualityReloadPending = true;
+      return;
+    }
+    _qualityReloading = true;
+    debugPrint(
+      '[quality] reload ${widget.entry.platform}:${widget.entry.id} qn=${AppSettings.qualityQn}',
+    );
+    try {
+      if (widget.entry.isDouyin && !await _refreshDouyinUrlForQuality()) {
+        _showMessage('切换清晰度失败，请稍后重试');
+        return;
+      }
+      final old = _controller;
+      final position = old?.value.position ?? Duration.zero;
+      final wasPlaying = old?.value.isPlaying ?? true;
+      _stopDwell();
+      _controller = null;
+      _resumePositionMs = position.inMilliseconds;
+      _resumePaused = !wasPlaying;
+      if (old != null) await _retireController(old);
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = null;
+      });
+      await _loadVideo();
+    } finally {
+      _qualityReloading = false;
+    }
+  }
+
+  void _maybeShowQualityFallback() {
+    if (!mounted || !widget.active || _qualityPromptShown) return;
+    if (AppSettings.quality.value == 'auto') {
+      _qualityPromptShown = true;
+      return;
+    }
+    var actual = 0;
+    if (widget.entry.isDouyin) {
+      final gear = widget.entry.selectedQualityGear.toLowerCase();
+      if (gear.contains('1080')) {
+        actual = 80;
+      } else if (gear.contains('720')) {
+        actual = 64;
+      } else if (gear.contains('540') || gear.contains('480')) {
+        actual = 32;
+      }
+    } else {
+      actual = widget.entry.selectedQualityQn;
+    }
+    if (actual <= 0) return;
+    _qualityPromptShown = true;
+    if (actual < AppSettings.qualityQn) {
+      _showMessage('平台不支持所选清晰度，已自动降级');
+    }
+  }
+
+  void _onVideoValue() {
+    final controller = _controller;
+    if (!mounted || controller == null || !widget.active) return;
+    final value = controller.value;
+    if (_usingLocalCache && value.hasError) {
+      // Platform-view playback can fail while preparing (before initialized),
+      // e.g. the local-cache proxy returns 503 for an expired CDN URL. Retry
+      // directly instead of leaving a black frame and spinning error events.
+      _fallbackFromLocalCache();
+      return;
+    }
+    if (!value.isInitialized) return;
+    if (value.isPlaying) {
+      _startDwell();
+      final key = _cachePinnedKey;
+      if (key != null && _cacheSeenKey != key) {
+        _cacheSeenKey = key;
+        unawaited(VideoCacheService.instance.markSeen(key));
+      }
+    } else if (_dwellRunning) {
+      _stopDwell();
+    }
+    // Platform-view video emits initialized/completed events around the
+    // XComponent attach. Do not auto-advance until a real duration and play
+    // position have been reported; otherwise the feed can churn players every
+    // second and never let the surface attach.
+    if (value.duration <= Duration.zero || value.position <= Duration.zero) {
+      _autoplayHandled = false;
+      return;
+    }
+    final atEnd = value.position >= value.duration;
+    if (!value.isCompleted && !atEnd) {
+      _autoplayHandled = false;
+      return;
+    }
+    if (_autoplayHandled || !AppSettings.autoplayNext.value) return;
+    _autoplayHandled = true;
+    widget.onAutoNext?.call();
+  }
+
+  @override
+  void didUpdateWidget(covariant ReelView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !oldWidget.active) {
+      _startDwell();
+    } else if (!widget.active && oldWidget.active) {
+      _stopDwell();
+    }
+    if (oldWidget.commentsCloseSignal != widget.commentsCloseSignal) {
+      oldWidget.commentsCloseSignal?.removeListener(_handleCommentsCloseSignal);
+      widget.commentsCloseSignal?.addListener(_handleCommentsCloseSignal);
+    }
+    if (oldWidget.speedController != widget.speedController) {
+      oldWidget.speedController.speed.removeListener(_onSpeedChanged);
+      oldWidget.speedController.locked.removeListener(_onLockChanged);
+      widget.speedController.speed.addListener(_onSpeedChanged);
+      widget.speedController.locked.addListener(_onLockChanged);
+      final controller = _controller;
+      if (controller != null) {
+        unawaited(
+          controller.setPlaybackSpeed(widget.speedController.speed.value),
+        );
+      }
+    }
+    if (widget.active) {
+      _cancelPreload();
+      assert(() {
+        debugPrint(
+          '[preload] activate ${widget.entry.platform}:${widget.entry.id} preloaded=${_controller != null}',
+        );
+        return true;
+      }());
+      if (_controller == null && !_loading) {
+        unawaited(_activate());
+      } else {
+        _controller?.play();
+        final cacheKey = _loadedCacheKey;
+        if (cacheKey != null) _pinCacheKey(cacheKey);
+        _startLikeStateFetch();
+        _maybeShowQualityFallback();
+      }
+    } else {
+      final controller = _controller;
+      if (controller != null && controller.value.isPlaying) {
+        controller.pause();
+      }
+      _unpinCacheKey();
+      if (widget.preload) {
+        _schedulePreload();
+      } else {
+        _cancelPreload();
+        if (controller != null) {
+          _controller = null;
+          _loading = false;
+          unawaited(_retireController(controller));
+          if (mounted) setState(() {});
+        }
+      }
+    }
+  }
+
+  Future<void> _activate() async {
+    _startLikeStateFetch();
+    if (_controller == null && !_loading) {
+      await _loadVideo();
+    } else if (_controller != null && widget.active) {
+      await _controller!.play();
+    }
+  }
+
+  void _startLikeStateFetch() {
+    if (widget.entry.isDouyin || widget.entry.likeStateKnown) return;
+    if (_likeStateTask != null) return;
+    _likeStateTask = _fetchLikeState();
+    _likeStateTask!.whenComplete(() => _likeStateTask = null);
+  }
+
+  Future<void> _fetchLikeState() async {
+    if (widget.entry.likeStateKnown || widget.entry.isDouyin) return;
+    final cookie = BilibiliSession.cookie;
+    if (cookie == null || cookie.isEmpty) {
+      widget.entry.likeStateKnown = true;
+      return;
+    }
+    if (_likeStateLoading) return;
+    _likeStateLoading = true;
+    final sequence = _likeMutationSeq;
+    try {
+      final raw = await bilibiliHasLikeJson(
+        cookie: cookie,
+        bvid: widget.entry.id,
+      );
+      if (sequence != _likeMutationSeq) return;
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      widget.entry.liked = _asInt(decoded['data']) == 1;
+      widget.entry.likeStateKnown = true;
+      if (mounted) setState(() {});
+    } catch (_) {
+      // Unknown state is fine; the next tap can still reconcile it.
+    } finally {
+      _likeStateLoading = false;
+    }
+  }
+
+  void _applyBiliMetadata(Map<String, dynamic> decoded) {
+    final rawTags = decoded['tags'];
+    if (rawTags is List) {
+      final tags = rawTags
+          .whereType<Object>()
+          .map((value) => value.toString().trim())
+          .where((value) => value.isNotEmpty)
+          .toList();
+      if (tags.isNotEmpty) widget.entry.tags = tags;
+    }
+    final tname = _text(decoded['tname']);
+    if (tname.isNotEmpty) widget.entry.category = tname;
+    final quality = _asInt(decoded['quality']);
+    if (quality > 0) widget.entry.selectedQualityQn = quality;
+    final duration = _asInt(decoded['duration_ms']);
+    if (duration > 0) widget.entry.durationMs = duration;
+    final width = _asInt(decoded['width']);
+    final height = _asInt(decoded['height']);
+    final orientation = _orientationFromSize(width, height);
+    if (orientation.isNotEmpty) widget.entry.orientation = orientation;
+  }
+
+  Future<void> _fetchBiliTags() async {
+    if (widget.entry.isDouyin || _tagsFetched) return;
+    _tagsFetched = true;
+    try {
+      final raw = await bilibiliTagsJson(
+        cookie: BilibiliSession.cookie ?? '',
+        bvid: widget.entry.id,
+      );
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      final rawTags = decoded['tags'];
+      if (rawTags is! List) return;
+      final tags = rawTags
+          .map((value) => value.toString().trim())
+          .where((value) => value.isNotEmpty)
+          .toList();
+      if (tags.isNotEmpty) {
+        widget.entry.tags = tags;
+        if (mounted) setState(() {});
+      }
+    } catch (_) {
+      _tagsFetched = false;
+      // Tags are optional metadata and must never block playback.
+    }
+  }
+
+  Future<void> _retireController(VideoPlayerController controller) async {
+    try {
+      await controller.pause();
+    } catch (_) {}
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    controller.removeListener(_onVideoValue);
+    try {
+      await controller.dispose();
+    } catch (_) {}
+  }
+
+  bool _biliCachedUrlMatchesQuality() {
+    final direct = widget.entry.directVideoUrl;
+    if (direct == null || direct.isEmpty) return false;
+    if (AppSettings.quality.value == 'auto') return true;
+    final selected = widget.entry.selectedQualityQn;
+    return selected == 0 || selected == AppSettings.qualityQn;
+  }
+
+  bool _douyinCachedUrlMatchesQuality() {
+    final direct = widget.entry.directVideoUrl;
+    if (direct == null || direct.isEmpty) return false;
+    if (AppSettings.quality.value == 'auto') return true;
+    final gear = widget.entry.selectedQualityGear.toLowerCase();
+    if (gear.isEmpty) return true;
+    final actual = gear.contains('1080')
+        ? 80
+        : gear.contains('720')
+        ? 64
+        : (gear.contains('540') || gear.contains('480'))
+        ? 32
+        : 0;
+    return actual == 0 || actual == AppSettings.qualityQn;
+  }
+
+  void _pinCacheKey(String key) {
+    if (_cachePinnedKey == key) return;
+    final previous = _cachePinnedKey;
+    if (previous != null) {
+      VideoCacheService.instance.unpin(previous);
+      _cacheSeenKey = null;
+    }
+    _cachePinnedKey = key;
+    VideoCacheService.instance.pin(key);
+  }
+
+  void _unpinCacheKey() {
+    final key = _cachePinnedKey;
+    if (key == null) return;
+    _cachePinnedKey = null;
+    _cacheSeenKey = null;
+    VideoCacheService.instance.unpin(key);
+  }
+
+  void _fallbackFromLocalCache() {
+    if (_disableLocalCache || !_usingLocalCache || !mounted) return;
+    debugPrint('[video-cache] playback error on local cache, retry direct');
+    _disableLocalCache = true;
+    _usingLocalCache = false;
+    final controller = _controller;
+    final position = controller?.value.position ?? Duration.zero;
+    _stopDwell();
+    _controller = null;
+    _resumePositionMs = position.inMilliseconds;
+    _resumePaused = false;
+    if (controller != null) unawaited(_retireController(controller));
+    setState(() {
+      _error = null;
+      _loading = false;
+    });
+    scheduleMicrotask(_loadVideo);
+  }
+
+  Future<void> _loadVideo() async {
+    final entry = widget.entry;
+    if (_loading) return;
+    _qualityPromptShown = false;
+    final cacheKey = videoCacheKey(
+      platform: entry.platform,
+      id: entry.id,
+      quality: AppSettings.qualityQn,
+    );
+    if (_cachePinnedKey != null && _cachePinnedKey != cacheKey) {
+      _unpinCacheKey();
+    }
+    _loadedCacheKey = cacheKey;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    var usedCachedUrl = false;
+    try {
+      String url;
+      if (entry.isDouyin) {
+        var pending = entry.directVideoUrl ?? '';
+        if (pending.isNotEmpty &&
+            !_needsDouyinResolve(pending) &&
+            !_douyinCachedUrlMatchesQuality()) {
+          pending = '';
+          _douyinUrlStale = true;
+        }
+        var freshUrl = false;
+        final needsRefresh = _douyinUrlStale;
+        if (needsRefresh) {
+          if (!await _refreshDouyinUrlForQuality()) {
+            throw StateError('切换抖音清晰度失败');
+          }
+          pending = entry.directVideoUrl ?? '';
+          freshUrl = true;
+        }
+        url = pending;
+        if (url.isNotEmpty && !_needsDouyinResolve(url)) {
+          usedCachedUrl = !freshUrl;
+          if (usedCachedUrl) debugPrint('[cache] douyin direct ${entry.id}');
+        }
+        if (_needsDouyinResolve(url)) {
+          url = await douyinResolveVideoUrl(url: url);
+          entry.directVideoUrl = url;
+          freshUrl = true;
+          usedCachedUrl = false;
+          widget.onEntryUpdated?.call();
+          debugPrint('[cache] douyin resolved ${entry.id}');
+        }
+      } else if (_biliCachedUrlMatchesQuality()) {
+        usedCachedUrl = true;
+        debugPrint('[cache] bilibili direct ${entry.id}');
+        unawaited(_fetchBiliTags());
+        url = entry.directVideoUrl!;
+      } else {
+        unawaited(_fetchBiliTags());
+        final raw = await bilibiliVideoPlayJson(
+          bvid: entry.id,
+          qn: AppSettings.qualityQn,
+          cookie: BilibiliSession.cookie ?? '',
+        );
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        _applyBiliMetadata(decoded);
+        url = _text(decoded['video_url']);
+        entry.directVideoUrl = url;
+        debugPrint('[cache] bilibili fetched ${entry.id}');
+        final aid = _asInt(decoded['aid']);
+        if (aid > 0) entry.aid = aid;
+        final stat = decoded['stat'];
+        if (stat is Map) {
+          entry.likeCount = _asInt(stat['like']);
+          entry.commentCount = _asInt(stat['reply']);
+          entry.shareCount = _asInt(stat['share']);
+        }
+        widget.onEntryUpdated?.call();
+      }
+      if (url.isEmpty) throw StateError('empty video url');
+      final videoHeaders = _videoHeaders(entry.platform);
+      var playbackUrl = url;
+      var localUsed = false;
+      if (!_disableLocalCache) {
+        final local = await VideoCacheService.instance.localUrl(
+          key: cacheKey,
+          url: url,
+          headers: videoHeaders,
+        );
+        if (local != null) {
+          playbackUrl = local;
+          localUsed = true;
+          unawaited(
+            VideoCacheService.instance.prefetch(
+              key: cacheKey,
+              url: url,
+              headers: videoHeaders,
+              durationMs: entry.durationMs,
+            ),
+          );
+        }
+      }
+      _usingLocalCache = localUsed;
+      final controller = VideoPlayerController.networkUrl(
+        Uri.parse(playbackUrl),
+        httpHeaders: videoHeaders,
+        viewType: nativeVideoViewType,
+      );
+      await controller.initialize();
+      await controller.setLooping(!AppSettings.autoplayNext.value);
+      final resumeMs = _resumePositionMs;
+      final resumePaused = _resumePaused;
+      _resumePositionMs = 0;
+      _resumePaused = false;
+      if (resumeMs > 0) {
+        final durationMs = controller.value.duration.inMilliseconds;
+        final target = durationMs > 0 && resumeMs > durationMs
+            ? durationMs
+            : resumeMs;
+        try {
+          await controller.seekTo(Duration(milliseconds: target));
+        } catch (_) {
+          // Keep playing from the start if the stream cannot seek yet.
+        }
+      } else {
+        // Mirror the web player's "preload + seek(0)" trick: initialization
+        // alone can leave the native surface on a poster frame, while a seek
+        // forces the decoder to produce the first frame for the preloaded page.
+        try {
+          await controller.seekTo(Duration.zero);
+        } catch (_) {}
+      }
+      controller.addListener(_onVideoValue);
+      try {
+        await controller.setPlaybackSpeed(widget.speedController.speed.value);
+      } catch (_) {
+        // Playback still works if a platform build lacks speed support.
+      }
+      if (!mounted) {
+        await _retireController(controller);
+        return;
+      }
+      if (!widget.active && !widget.preload) {
+        await _retireController(controller);
+        if (mounted) setState(() => _loading = false);
+        return;
+      }
+      if (widget.active) {
+        _pinCacheKey(cacheKey);
+      }
+      _autoplayHandled = false;
+      setState(() {
+        _controller = controller;
+        _loading = false;
+      });
+      assert(() {
+        debugPrint(
+          '[preload] ready ${widget.entry.platform}:${widget.entry.id} active=${widget.active}',
+        );
+        return true;
+      }());
+      if (widget.active && !resumePaused) await controller.play();
+      if (_qualityReloadPending) {
+        _qualityReloadPending = false;
+        unawaited(_reloadCurrentForQuality());
+      }
+    } catch (e) {
+      if (!mounted) return;
+      if (_usingLocalCache && !_disableLocalCache) {
+        debugPrint('[video-cache] init failed on local cache, retry direct');
+        _disableLocalCache = true;
+        _usingLocalCache = false;
+        setState(() {
+          _error = null;
+          _loading = false;
+        });
+        scheduleMicrotask(_loadVideo);
+        return;
+      }
+      if (usedCachedUrl) {
+        // Cached direct URLs can expire. Drop the URL and retry once through
+        // the normal platform resolver instead of showing a dead player.
+        entry.directVideoUrl = null;
+        if (entry.isDouyin) _douyinUrlStale = true;
+        setState(() {
+          _error = null;
+          _loading = false;
+        });
+        scheduleMicrotask(_loadVideo);
+        return;
+      }
+      setState(() {
+        _error = _shortError(e);
+        _loading = false;
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _cancelRawLongPressTimer();
+    _stopDwell();
+    WidgetsBinding.instance.removeObserver(this);
+    widget.commentsCloseSignal?.removeListener(_handleCommentsCloseSignal);
+    _cancelPreload();
+    _unpinCacheKey();
+    widget.speedController.speed.removeListener(_onSpeedChanged);
+    widget.speedController.locked.removeListener(_onLockChanged);
+    AppSettings.autoplayNext.removeListener(_onAutoplayChanged);
+    AppSettings.quality.removeListener(_onQualitySettingChanged);
+    final controller = _controller;
+    _controller = null;
+    if (controller != null) unawaited(_retireController(controller));
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final active = state == AppLifecycleState.resumed;
+    if (_appActive == active) return;
+    _appActive = active;
+    if (!widget.active) {
+      if (!active) {
+        _cancelPreload();
+      } else if (widget.preload) {
+        _schedulePreload();
+      }
+      return;
+    }
+    if (active) {
+      final controller = _controller;
+      if (_backgroundPaused &&
+          controller != null &&
+          controller.value.isInitialized) {
+        _backgroundPaused = false;
+        unawaited(controller.play());
+      }
+      _startDwell();
+    } else {
+      _stopDwell();
+      final controller = _controller;
+      if (controller != null && controller.value.isPlaying) {
+        _backgroundPaused = true;
+        unawaited(controller.pause());
+      }
+    }
+  }
+
+  void _startDwell() {
+    if (_dwellRunning || !_appActive || !widget.active) return;
+    final controller = _controller;
+    if (controller == null || !controller.value.isPlaying) return;
+    _dwellWatch
+      ..reset()
+      ..start();
+    _dwellRunning = true;
+  }
+
+  void _stopDwell() {
+    if (!_dwellRunning) return;
+    _dwellWatch.stop();
+    final elapsed = _dwellWatch.elapsedMilliseconds;
+    _dwellRunning = false;
+    if (elapsed < 250) return;
+    final controller = _controller;
+    VideoStats.record(
+      info: widget.entry.toStatInfo(),
+      dwellMs: elapsed,
+      positionMs: controller?.value.position.inMilliseconds ?? 0,
+      durationMs: controller?.value.duration.inMilliseconds ?? 0,
+    );
+  }
+
+  void _togglePlay() {
+    final controller = _controller;
+    if (controller == null) return;
+    if (controller.value.isPlaying) {
+      controller.pause();
+    } else {
+      controller.play();
+    }
+    if (mounted) setState(() {});
+  }
+
+  void _handlePointerDown(PointerDownEvent event) {
+    if (_commentsOpen) return;
+    if (_pointers.isEmpty) {
+      _primaryDownPosition = event.localPosition;
+      _primaryPointer = event.pointer;
+      debugPrint('[feed-raw] down x=${event.localPosition.dx} y=${event.localPosition.dy}');
+    }
+    _pointers[event.pointer] = event.localPosition;
+    if (_pointers.length == 2) {
+      final values = _pointers.values.take(2).toList();
+      _pinchStartDistance = (values[0] - values[1]).distance;
+      _cleanGestureHandled = false;
+      _cancelRawLongPressTimer();
+    } else if (_pointers.length == 1) {
+      _scheduleRawLongPress();
+    }
+  }
+
+  void _handlePointerMove(PointerMoveEvent event) {
+    if (!_pointers.containsKey(event.pointer)) return;
+    _pointers[event.pointer] = event.localPosition;
+    if (event.pointer == _primaryPointer) {
+      final start = _rawLongPressStart;
+      if (!_rawLongPressTriggered && start != null) {
+        if ((event.localPosition - start).distance > 18) {
+          _cancelRawLongPressTimer();
+        }
+      } else if (_rawLongPressTriggered &&
+          _longPressing &&
+          !_centerLongPressing &&
+          _longPressAction == null) {
+        if (event.localPosition.dy - _rawLongPressStart!.dy > 60) {
+          setState(
+            () => _longPressAction = _startedLocked
+                ? _LongPressSpeedAction.unlock
+                : _LongPressSpeedAction.lock,
+          );
+        }
+      }
+    }
+    if (_commentsOpen || _cleanGestureHandled || _pointers.length < 2) return;
+    final start = _pinchStartDistance;
+    if (start == null || start <= 0) return;
+    final values = _pointers.values.take(2).toList();
+    final current = (values[0] - values[1]).distance;
+    final scale = current / start;
+    if (!widget.cleanMode && scale > 1.12) {
+      _cleanGestureHandled = true;
+      widget.onCleanModeChanged?.call(true);
+    } else if (widget.cleanMode && scale < 0.88) {
+      _cleanGestureHandled = true;
+      widget.onCleanModeChanged?.call(false);
+    }
+  }
+
+  void _handlePointerUp(PointerEvent event, {bool cancelled = false}) {
+    final wasPrimary = event.pointer == _primaryPointer;
+    debugPrint('[feed-raw] up/cancel cancelled=$cancelled primary=$wasPrimary rawTriggered=$_rawLongPressTriggered pointers=${_pointers.length}');
+    _pointers.remove(event.pointer);
+    if (_rawLongPressTriggered && wasPrimary) {
+      _rawLongPressTriggered = false;
+      if (cancelled) {
+        _handleLongPressCancel();
+      } else {
+        _handleLongPressEnd(
+          LongPressEndDetails(
+            globalPosition: event.position,
+            localPosition: event.localPosition,
+            velocity: Velocity.zero,
+          ),
+        );
+      }
+    }
+    if (_pointers.length < 2) _pinchStartDistance = null;
+    if (_pointers.isEmpty) {
+      _cleanGestureHandled = false;
+      _primaryDownPosition = null;
+      _primaryPointer = null;
+      _rawLongPressStart = null;
+      _cancelRawLongPressTimer();
+    }
+  }
+
+  void _cancelRawLongPressTimer() {
+    _rawLongPressTimer?.cancel();
+    _rawLongPressTimer = null;
+    if (!_rawLongPressTriggered) _rawLongPressStart = null;
+  }
+
+  void _scheduleRawLongPress() {
+    _rawLongPressTimer?.cancel();
+    _rawLongPressTriggered = false;
+    _rawLongPressStart = null;
+    final controller = _controller;
+    if (controller == null ||
+        !controller.value.isInitialized ||
+        _commentsOpen ||
+        _centerLongPressing ||
+        _longPressing) {
+      return;
+    }
+    final down = _primaryDownPosition;
+    if (down == null) return;
+    _rawLongPressStart = down;
+    _rawLongPressTimer = Timer(const Duration(milliseconds: 520), () {
+      _rawLongPressTimer = null;
+      if (!mounted ||
+          _commentsOpen ||
+          _centerLongPressing ||
+          _longPressing ||
+          _pointers.length != 1) {
+        return;
+      }
+      final start = _rawLongPressStart;
+      final current = _pointers[_primaryPointer];
+      if (start == null || current == null || (current - start).distance > 18) {
+        return;
+      }
+      _rawLongPressTriggered = true;
+      debugPrint('[feed-raw] timer fired at $current');
+      _handleLongPressStart(
+        LongPressStartDetails(globalPosition: current, localPosition: current),
+      );
+    });
+  }
+
+  void _handleLongPressStart(LongPressStartDetails details) {
+    final controller = _controller;
+    if (controller == null || !controller.value.isInitialized) return;
+    if (_commentsOpen || _centerLongPressing || _longPressing) return;
+    final width = MediaQuery.sizeOf(context).width;
+    final downX = (_primaryDownPosition ?? details.localPosition).dx;
+    final isSide = downX <= width * 0.2 || downX >= width * 0.8;
+    debugPrint('[feed-raw] longpress start side=$isSide x=$downX');
+    if (!isSide) {
+      setState(() => _centerLongPressing = true);
+      unawaited(HapticFeedback.lightImpact());
+      unawaited(_openPlayerSettings());
+      return;
+    }
+    setState(() {
+      _longPressing = true;
+      _centerLongPressing = false;
+      _startedLocked = widget.speedController.locked.value;
+      _longPressAction = null;
+      _preLongSpeed = widget.speedController.speed.value;
+    });
+    unawaited(HapticFeedback.lightImpact());
+    widget.onImmersiveChanged?.call(true);
+    unawaited(controller.setPlaybackSpeed(2.0));
+    if (!controller.value.isPlaying) {
+      unawaited(controller.play());
+    }
+  }
+
+  void _handleLongPressMove(LongPressMoveUpdateDetails details) {
+    if (_centerLongPressing || !_longPressing || _longPressAction != null) {
+      return;
+    }
+    if (details.localOffsetFromOrigin.dy > 60) {
+      setState(
+        () => _longPressAction = _startedLocked
+            ? _LongPressSpeedAction.unlock
+            : _LongPressSpeedAction.lock,
+      );
+    }
+  }
+
+  void _handleLongPressEnd(LongPressEndDetails details) {
+    if (_centerLongPressing) {
+      if (mounted) setState(() => _centerLongPressing = false);
+      return;
+    }
+    if (!_longPressing) return;
+    final controller = _controller;
+    final action = _longPressAction;
+    final startedLocked = _startedLocked;
+    final restore = _preLongSpeed;
+    setState(() {
+      _longPressing = false;
+      _startedLocked = false;
+      _longPressAction = null;
+    });
+    widget.onImmersiveChanged?.call(false);
+    if (startedLocked) {
+      if (action == _LongPressSpeedAction.unlock) {
+        widget.speedController.unlock();
+      }
+    } else if (action == _LongPressSpeedAction.lock) {
+      widget.speedController.lock(restore);
+    } else if (controller != null) {
+      unawaited(controller.setPlaybackSpeed(restore));
+    }
+  }
+
+  void _handleLongPressCancel() {
+    if (_centerLongPressing) {
+      if (mounted) setState(() => _centerLongPressing = false);
+      return;
+    }
+    if (!_longPressing) return;
+    final controller = _controller;
+    setState(() {
+      _longPressing = false;
+      _startedLocked = false;
+      _longPressAction = null;
+    });
+    widget.onImmersiveChanged?.call(false);
+    if (controller != null) {
+      unawaited(controller.setPlaybackSpeed(_preLongSpeed));
+    }
+  }
+
+  Future<void> _toggleFollow() async {
+    if (_followBusy) return;
+    final entry = widget.entry;
+    if (entry.authorId.isEmpty) {
+      _showMessage('作者信息缺失');
+      return;
+    }
+    if (entry.isDouyin) {
+      if (!DouyinSession.isLoggedIn) {
+        _showMessage('请先在「我的」登录抖音');
+        return;
+      }
+      setState(() => _followBusy = true);
+      final next = !entry.authorFollowed;
+      try {
+        final raw = await douyinFollowJson(
+          secUserId: entry.authorId,
+          userId: entry.authorUid,
+          follow: next,
+        );
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        if (decoded['ok'] == true) {
+          entry.authorFollowed = next;
+          _showMessage(next ? '已关注' : '已取消关注');
+        } else {
+          _showMessage('关注失败：${decoded['message'] ?? ''}');
+        }
+      } catch (e) {
+        _showMessage('关注失败：${_shortError(e)}');
+      } finally {
+        if (mounted) setState(() => _followBusy = false);
+      }
+      return;
+    }
+    final cookie = BilibiliSession.cookie;
+    final csrf = BilibiliSession.csrf;
+    if (cookie == null || cookie.isEmpty || csrf == null || csrf.isEmpty) {
+      _showMessage('请先在「我的」登录 B站');
+      return;
+    }
+    setState(() => _followBusy = true);
+    final next = !entry.authorFollowed;
+    try {
+      final raw = await bilibiliFollowJson(
+        cookie: cookie,
+        csrf: csrf,
+        mid: entry.authorId,
+        follow: next,
+      );
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      final code = _asInt(decoded['code']);
+      if (code == 0) {
+        entry.authorFollowed = next;
+        _showMessage(next ? '已关注' : '已取消关注');
+      } else {
+        _showMessage('关注失败：${decoded['message'] ?? code}');
+      }
+    } catch (e) {
+      _showMessage('关注失败：${_shortError(e)}');
+    } finally {
+      if (mounted) setState(() => _followBusy = false);
+    }
+  }
+
+  Future<void> _share() async {
+    final entry = widget.entry;
+    final url = entry.isDouyin
+        ? 'https://www.douyin.com/video/${entry.id}'
+        : 'https://www.bilibili.com/video/${entry.id}';
+    final shareText = [
+      if (entry.title.trim().isNotEmpty) entry.title.trim(),
+      if (entry.authorName.trim().isNotEmpty) '@${entry.authorName.trim()}',
+      url,
+    ].join('\n');
+    final action = await showModalBottomSheet<_ShareAction>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      useSafeArea: true,
+      builder: (sheetContext) =>
+          _ShareActionSheet(platform: entry.platform, title: entry.title),
+    );
+    if (!mounted || action == null) return;
+    if (action == _ShareAction.copy) {
+      await Clipboard.setData(ClipboardData(text: url));
+      _showMessage('视频链接已复制');
+      return;
+    }
+    final platform = action == _ShareAction.bilibili ? 'bilibili' : 'douyin';
+    final friend = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => _ShareFriendPicker(
+        platform: platform,
+        text: shareText,
+        biliCard:
+            platform == 'bilibili' &&
+                entry.platform == 'bilibili' &&
+                entry.title.trim().isNotEmpty
+            ? {
+                'author': entry.authorName,
+                'headline': '',
+                'id': entry.aid,
+                'source': 5,
+                'thumb': entry.cover,
+                'title': entry.title,
+                'url': url,
+                'bvid': entry.id,
+              }
+            : null,
+      ),
+    );
+    if (!mounted) return;
+    if (friend != null && friend.isNotEmpty) {
+      _showMessage('视频已转发给 $friend');
+    }
+  }
+
+  Future<void> _openAuthor() async {
+    if (widget.entry.authorId.isEmpty) {
+      _showMessage('作者信息缺失');
+      return;
+    }
+    final controller = _controller;
+    if (controller != null && controller.value.isPlaying) {
+      await controller.pause();
+    }
+    if (!mounted || !widget.active) return;
+    _stopDwell();
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => AuthorProfilePage(seed: widget.entry),
+      ),
+    );
+    if (!mounted) return;
+    setState(() {});
+    if (widget.active) {
+      _startDwell();
+      await _controller?.play();
+    }
+  }
+
+  Future<void> _openSearch() async {
+    final action = widget.onSearch;
+    if (action == null) return;
+    final controller = _controller;
+    if (controller != null && controller.value.isPlaying) {
+      await controller.pause();
+    }
+    _stopDwell();
+    await action();
+    if (!mounted) return;
+    setState(() {});
+    if (widget.active) {
+      _startDwell();
+      await _controller?.play();
+    }
+  }
+
+  void _showMessage(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
+    );
+  }
+
+  Future<void> _toggleLike() async {
+    if (_likeBusy) return;
+    await _applyLike(!widget.entry.liked);
+  }
+
+  void _handleDoubleTap() {
+    if (!widget.active || _commentsOpen || widget.cleanMode || _likeBusy) {
+      return;
+    }
+    final position = _doubleTapPosition;
+    if (position != null) {
+      final size = MediaQuery.sizeOf(context);
+      final topInset = MediaQuery.viewPaddingOf(context).top;
+      // Double-tap is a video-body gesture. Keep the top bar and the vertical
+      // action rail (avatar, follow, like, comment, share) out of its area.
+      if (position.dy < topInset + 76 || position.dx > size.width - 84) {
+        return;
+      }
+    }
+    if (widget.entry.liked) {
+      _playLikeBurst();
+      return;
+    }
+    unawaited(_applyLike(true));
+  }
+
+  void _playLikeBurst() {
+    if (!mounted) return;
+    setState(() => _likeBurstSerial++);
+  }
+
+  Future<void> _applyLike(bool target) async {
+    if (_likeBusy) return;
+    final entry = widget.entry;
+    if (target == entry.liked) {
+      if (target) _playLikeBurst();
+      return;
+    }
+    String? cookie;
+    String? csrf;
+    if (entry.isDouyin) {
+      if (!DouyinSession.isLoggedIn) {
+        _showMessage('请先在「我的」登录抖音');
+        return;
+      }
+    } else {
+      cookie = BilibiliSession.cookie;
+      csrf = BilibiliSession.csrf;
+      if (cookie == null || cookie.isEmpty || csrf == null || csrf.isEmpty) {
+        _showMessage('请先在「我的」登录 B站');
+        return;
+      }
+    }
+
+    final previousLiked = entry.liked;
+    final previousCount = entry.likeCount;
+    final previousKnown = entry.likeStateKnown;
+    _likeMutationSeq++;
+    entry.liked = target;
+    entry.likeCount += target ? 1 : -1;
+    if (entry.likeCount < 0) entry.likeCount = 0;
+    entry.likeStateKnown = true;
+    if (target) _playLikeBurst();
+    setState(() => _likeBusy = true);
+
+    void rollback() {
+      entry.liked = previousLiked;
+      entry.likeCount = previousCount;
+      entry.likeStateKnown = previousKnown;
+    }
+
+    try {
+      if (entry.isDouyin) {
+        final raw = await douyinLikeJson(awemeId: entry.id, like: target);
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        if (decoded['ok'] != true) {
+          rollback();
+          _showMessage('点赞失败：${decoded['message'] ?? ''}');
+        }
+      } else {
+        final raw = await bilibiliLikeJson(
+          cookie: cookie!,
+          csrf: csrf!,
+          bvid: entry.id,
+          like: target,
+        );
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        final code = _asInt(decoded['code']);
+        if (code == 0) {
+          // Server accepted the optimistic target.
+        } else if (code == 65006) {
+          entry.liked = true;
+          entry.likeCount = previousCount;
+          entry.likeStateKnown = true;
+        } else if (code == 65004) {
+          entry.liked = false;
+          entry.likeCount = previousCount;
+          entry.likeStateKnown = true;
+        } else {
+          rollback();
+          _showMessage('点赞失败：${decoded['message'] ?? code}');
+        }
+      }
+    } catch (e) {
+      rollback();
+      _showMessage('点赞失败：${_shortError(e)}');
+    } finally {
+      if (mounted) {
+        setState(() => _likeBusy = false);
+      } else {
+        _likeBusy = false;
+      }
+    }
+  }
+
+  Future<void> _openPlayerSettings() async {
+    if (_settingsOpen) return;
+    _settingsOpen = true;
+    try {
+      await showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: Colors.transparent,
+        isScrollControlled: true,
+        useSafeArea: true,
+        builder: (sheetContext) => PlayerSettingsSheet(
+          speedController: widget.speedController,
+          onEnterCleanMode: widget.cleanMode
+              ? null
+              : () {
+                  Navigator.of(sheetContext).pop();
+                  widget.onCleanModeChanged?.call(true);
+                },
+        ),
+      );
+    } finally {
+      _settingsOpen = false;
+    }
+  }
+
+  void _openComments() {
+    if (_commentsOpen) {
+      _closeComments();
+      return;
+    }
+    setState(() => _commentsOpen = true);
+    widget.onCommentsOpenChanged?.call(true);
+    widget.onImmersiveChanged?.call(true);
+  }
+
+  void _closeComments() {
+    if (!_commentsOpen) return;
+    setState(() => _commentsOpen = false);
+    widget.onCommentsOpenChanged?.call(false);
+    widget.onImmersiveChanged?.call(false);
+  }
+
+  void _handleCommentsCloseSignal() {
+    if (_commentsOpen) _closeComments();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final entry = widget.entry;
+    final controller = _controller;
+    final rawVideoSize = controller != null && controller.value.isInitialized
+        ? controller.value.size
+        : null;
+    final initialized = rawVideoSize != null;
+    final hasVideoSize =
+        rawVideoSize != null &&
+        rawVideoSize.width > 0 &&
+        rawVideoSize.height > 0;
+    // The HCPP/AVPlayer path emits initialized before the first video frame (and
+    // sometimes before metadata probing succeeds), so its initial Size can be
+    // 0x0. Layout must not collapse the platform view to zero; use the feed's
+    // known orientation until a real frame size arrives.
+    final fallbackSize = entry.orientation == 'landscape'
+        ? const Size(16, 9)
+        : (entry.isDouyin ? const Size(9, 16) : const Size(16, 9));
+    final videoSize = hasVideoSize ? rawVideoSize : fallbackSize;
+    final showVideo =
+        controller != null && initialized && (widget.active || !widget.preload);
+    final landscape = videoSize.width > videoSize.height;
+    final letterbox = landscape || _commentsOpen;
+    final title = entry.title.isEmpty ? '无标题' : entry.title;
+
+    final badgeText = _startedLocked
+        ? (_longPressAction == _LongPressSpeedAction.unlock
+              ? '2x 已锁定 · 松手取消'
+              : '2x 已锁定 · 下滑取消')
+        : (_longPressAction == _LongPressSpeedAction.lock
+              ? '2x 播放中 · 松手锁定'
+              : '2x 播放中 · 下滑锁定');
+    final badgeIcon = _startedLocked
+        ? (_longPressAction == _LongPressSpeedAction.unlock
+              ? Icons.lock_open
+              : Icons.lock_outline)
+        : Icons.fast_forward;
+
+    final screenHeight = MediaQuery.sizeOf(context).height;
+    final commentsHeight = screenHeight < 600
+        ? screenHeight * 0.7
+        : (screenHeight * 0.6).clamp(320.0, screenHeight * 0.7);
+    final video = Listener(
+      onPointerDown: _handlePointerDown,
+      onPointerMove: _handlePointerMove,
+      onPointerUp: (event) => _handlePointerUp(event),
+      onPointerCancel: (event) => _handlePointerUp(event, cancelled: true),
+      child: GestureDetector(
+        onTap: widget.cleanMode
+            ? () => widget.onCleanModeChanged?.call(false)
+            : (_commentsOpen
+                  ? _closeComments
+                  : (widget.feedFullscreen
+                        ? (widget.onFeedChromeTap ?? () {})
+                        : _togglePlay)),
+        onDoubleTapDown: (details) {
+          _doubleTapPosition = details.localPosition;
+        },
+        onDoubleTap: _handleDoubleTap,
+        onLongPressStart: _handleLongPressStart,
+        onLongPressMoveUpdate: _handleLongPressMove,
+        onLongPressEnd: _handleLongPressEnd,
+        onLongPressCancel: _handleLongPressCancel,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (!initialized)
+              entry.cover.isNotEmpty
+                  ? Image.network(
+                      entry.cover,
+                      fit: BoxFit.cover,
+                      cacheWidth: 1080,
+                      headers: _imageHeaders(entry.platform),
+                      errorBuilder: (_, _, _) =>
+                          const ColoredBox(color: Colors.black),
+                    )
+                  : const ColoredBox(color: Colors.black),
+            if (initialized && letterbox)
+              Positioned.fill(
+                child: ClipRect(
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Builder(
+                        builder: (context) {
+                          final cover = entry.cover.isEmpty
+                              ? const ColoredBox(color: Colors.black)
+                              : Image.network(
+                                  entry.cover,
+                                  fit: BoxFit.cover,
+                                  cacheWidth: 540,
+                                  headers: _imageHeaders(entry.platform),
+                                  errorBuilder: (_, _, _) =>
+                                      const ColoredBox(color: Colors.black),
+                                );
+                          if (!kUseGlassBlur) return cover;
+                          return ImageFiltered(
+                            imageFilter: ui.ImageFilter.blur(
+                              sigmaX: 24,
+                              sigmaY: 24,
+                            ),
+                            child: cover,
+                          );
+                        },
+                      ),
+                      ColoredBox(color: Colors.black.withValues(alpha: 0.46)),
+                    ],
+                  ),
+                ),
+              ),
+            if (controller != null && controller.value.isInitialized)
+              _buildVideoLayer(controller!, letterbox, videoSize),
+            // On HarmonyOS the native XComponent above owns the hit-test path
+            // for the video area; ancestor taps are not delivered reliably.
+            // Put a normal Flutter gesture layer above the platform view (but
+            // below the controls) so tap/double-tap/long-press stay responsive.
+            if (controller != null &&
+                controller.viewType == VideoViewType.platformView)
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: widget.cleanMode
+                      ? () => widget.onCleanModeChanged?.call(false)
+                      : (_commentsOpen
+                            ? _closeComments
+                            : (widget.feedFullscreen
+                                  ? (widget.onFeedChromeTap ?? () {})
+                                  : _togglePlay)),
+                  onDoubleTapDown: (details) {
+                    _doubleTapPosition = details.localPosition;
+                  },
+                  onDoubleTap: _handleDoubleTap,
+                  onLongPressStart: _handleLongPressStart,
+                  onLongPressMoveUpdate: _handleLongPressMove,
+                  onLongPressEnd: _handleLongPressEnd,
+                  onLongPressCancel: _handleLongPressCancel,
+                ),
+              ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: 230,
+              child: IgnorePointer(
+                child: AnimatedOpacity(
+                  opacity:
+                      _longPressing ||
+                          widget.cleanMode ||
+                          (widget.feedFullscreen &&
+                              !widget.feedChromeVisible) ||
+                          _commentsOpen
+                      ? 0
+                      : 1,
+                  duration: const Duration(milliseconds: 120),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Colors.transparent,
+                          Colors.black.withValues(alpha: 0.42),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Positioned.fill(
+              child: IgnorePointer(
+                ignoring:
+                    _longPressing ||
+                    widget.cleanMode ||
+                    (widget.feedFullscreen && !widget.feedChromeVisible),
+                child: AnimatedOpacity(
+                  opacity:
+                      _longPressing ||
+                          widget.cleanMode ||
+                          (widget.feedFullscreen && !widget.feedChromeVisible)
+                      ? 0
+                      : 1,
+                  duration: const Duration(milliseconds: 120),
+                  child: _buildVideoControls(context, title),
+                ),
+              ),
+            ),
+            if (_likeBurstSerial > 0)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: Center(
+                    child: TweenAnimationBuilder<double>(
+                      key: ValueKey<int>(_likeBurstSerial),
+                      tween: Tween<double>(begin: 0, end: 1),
+                      duration: const Duration(milliseconds: 700),
+                      curve: Curves.easeOutCubic,
+                      builder: (context, t, child) {
+                        final scale =
+                            0.55 + 1.45 * Curves.easeOutBack.transform(t);
+                        final opacity = t < 0.65
+                            ? 1.0
+                            : (1 - (t - 0.65) / 0.35).clamp(0.0, 1.0);
+                        return Opacity(
+                          opacity: opacity,
+                          child: Transform.scale(scale: scale, child: child),
+                        );
+                      },
+                      child: const Icon(
+                        Icons.favorite,
+                        color: Colors.redAccent,
+                        size: 96,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            if (_loading)
+              const Center(
+                child: CircularProgressIndicator(color: Colors.white),
+              ),
+            if (_error != null)
+              Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '播放失败：$_error',
+                        style: const TextStyle(color: Colors.white),
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 12),
+                      OutlinedButton(
+                        onPressed: _loading
+                            ? null
+                            : () {
+                                setState(() {
+                                  _error = null;
+                                  _loading = false;
+                                });
+                                unawaited(_loadVideo());
+                              },
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          side: const BorderSide(color: Colors.white38),
+                        ),
+                        child: const Text('重试'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            if (_longPressing)
+              Positioned(
+                top: 8,
+                left: 0,
+                right: 0,
+                child: SafeArea(
+                  bottom: false,
+                  child: IgnorePointer(
+                    child: Center(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black54,
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(badgeIcon, color: Colors.white, size: 16),
+                            const SizedBox(width: 6),
+                            Text(
+                              badgeText,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        AnimatedPadding(
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutCubic,
+          padding: EdgeInsets.only(bottom: _commentsOpen ? commentsHeight : 0),
+          child: video,
+        ),
+        if (_commentsOpen)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: commentsHeight,
+            child: Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.viewInsetsOf(context).bottom,
+              ),
+              child: GlassPanel(
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(28),
+                ),
+                blur: 30,
+                child: CommentsSheet(
+                  item: widget.entry,
+                  onClose: _closeComments,
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildVideoLayer(
+    VideoPlayerController controller,
+    bool landscape,
+    Size fallbackSize,
+  ) {
+    final raw = controller.value.size;
+    final size = raw.width > 0 && raw.height > 0 ? raw : fallbackSize;
+    if (landscape) {
+      return Center(
+        child: AspectRatio(
+          aspectRatio: size.width / size.height,
+          child: VideoPlayer(controller),
+        ),
+      );
+    }
+    return SizedBox.expand(
+      child: FittedBox(
+        fit: BoxFit.cover,
+        clipBehavior: Clip.hardEdge,
+        child: SizedBox(
+          width: size.width,
+          height: size.height,
+          child: VideoPlayer(controller),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildVideoControls(BuildContext context, String title) {
+    if (_commentsOpen) {
+      // The comment sheet asks for a clean video area: hide title, author,
+      // progress, top controls and the right-side like/comment/share rail.
+      return const SizedBox.shrink();
+    }
+    final entry = widget.entry;
+    final controller = _controller;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (widget.onSearch != null || widget.onFeedFullscreenToggle != null)
+          Positioned(
+            top: 8,
+            right: 12,
+            child: SafeArea(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (widget.onSearch != null)
+                    _SearchButton(onTap: () => unawaited(_openSearch())),
+                  if (widget.onSearch != null &&
+                      widget.onFeedFullscreenToggle != null)
+                    const SizedBox(width: 8),
+                  if (widget.onFeedFullscreenToggle != null)
+                    _SearchButton(
+                      onTap: widget.onFeedFullscreenToggle!,
+                      icon: widget.feedFullscreen
+                          ? Icons.fullscreen_exit
+                          : Icons.fullscreen,
+                      label: widget.feedFullscreen ? '退出全屏' : '全屏',
+                    ),
+                ],
+              ),
+            ),
+          ),
+        if (controller != null &&
+            controller.value.isInitialized &&
+            widget.active &&
+            !widget.cleanMode)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: ValueListenableBuilder<VideoPlayerValue>(
+                valueListenable: controller,
+                builder: (context, value, child) {
+                  if (value.isPlaying) return const SizedBox.shrink();
+                  return Center(
+                    child: Container(
+                      width: 52,
+                      height: 52,
+                      decoration: const BoxDecoration(
+                        color: Color(0x4D000000),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.play_arrow_rounded,
+                        color: Colors.white,
+                        size: 34,
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        Positioned(
+          right: 10,
+          bottom: 90,
+          child: SafeArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  width: 64,
+                  height: 64,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    alignment: Alignment.topCenter,
+                    children: [
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: _openAuthor,
+                        child: _Avatar(
+                          url: entry.authorAvatar,
+                          platform: entry.platform,
+                          size: 44,
+                        ),
+                      ),
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        child: Center(
+                          child: _FollowPill(
+                            followed: entry.authorFollowed,
+                            busy: _followBusy,
+                            onTap: _toggleFollow,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                _ReelAction(
+                  icon: entry.liked ? Icons.favorite : Icons.favorite_border,
+                  iconColor: entry.liked ? Colors.redAccent : Colors.white,
+                  count: _formatCount(entry.likeCount),
+                  onTap: _toggleLike,
+                ),
+                const SizedBox(height: 10),
+                _ReelAction(
+                  icon: Icons.chat_bubble_outline,
+                  count: _formatCount(entry.commentCount),
+                  onTap: _openComments,
+                ),
+                const SizedBox(height: 10),
+                _ReelAction(
+                  icon: Icons.link_rounded,
+                  count: '复制链接',
+                  onTap: _share,
+                ),
+              ],
+            ),
+          ),
+        ),
+        Positioned(
+          left: 16,
+          right: 80,
+          bottom: 28,
+          child: SafeArea(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                    height: 1.3,
+                    shadows: [Shadow(blurRadius: 6, color: Colors.black)],
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        '@${entry.authorName}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 13,
+                          shadows: [Shadow(blurRadius: 4, color: Colors.black)],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    PlatformBadge(platform: entry.platform, compact: true),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (controller != null && controller.value.isInitialized)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: SafeArea(
+              top: false,
+              minimum: const EdgeInsets.only(bottom: 14),
+              child: VideoProgressIndicator(
+                controller,
+                allowScrubbing: true,
+                colors: const VideoProgressColors(
+                  playedColor: Colors.white,
+                  bufferedColor: Colors.white38,
+                  backgroundColor: Colors.white24,
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _ReelAction extends StatelessWidget {
+  const _ReelAction({
+    required this.icon,
+    required this.count,
+    this.iconColor = Colors.white,
+    this.onTap,
+  });
+
+  final IconData icon;
+  final Object? count;
+  final Color iconColor;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              color: iconColor,
+              size: 30,
+              shadows: const [Shadow(blurRadius: 6)],
+            ),
+            const SizedBox(height: 2),
+            Text(
+              '$count',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SearchButton extends StatelessWidget {
+  const _SearchButton({
+    required this.onTap,
+    this.icon = Icons.search,
+    this.label = '搜索',
+  });
+
+  final VoidCallback onTap;
+  final IconData icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: label,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.5),
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: Colors.white.withValues(alpha: 0.16),
+              width: 0.8,
+            ),
+          ),
+          child: Icon(icon, color: Colors.white, size: 22),
+        ),
+      ),
+    );
+  }
+}
+
+class _MixRatioSheet extends StatefulWidget {
+  const _MixRatioSheet();
+
+  @override
+  State<_MixRatioSheet> createState() => _MixRatioSheetState();
+}
+
+class _MixRatioSheetState extends State<_MixRatioSheet> {
+  late double _ratio;
+
+  @override
+  void initState() {
+    super.initState();
+    _ratio = AppSettings.mixBiliRatio.value.clamp(0.0, 1.0);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final bili = (_ratio * 100).round();
+    const presets = [0.4, 0.5, 0.6];
+    return GlassPanel(
+      margin: EdgeInsets.zero,
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+      padding: const EdgeInsets.fromLTRB(18, 10, 18, 14),
+      child: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    '综合流视频比例',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                  ),
+                ),
+                IconButton(
+                  tooltip: '关闭',
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: const Icon(Icons.close),
+                ),
+              ],
+            ),
+            const SizedBox(height: 2),
+            Text(
+              'B站 $bili%  ·  抖音 ${100 - bili}%',
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Slider(
+              value: _ratio,
+              min: 0,
+              max: 1,
+              divisions: 20,
+              label: 'B站 $bili%',
+              onChanged: (value) => setState(() => _ratio = value),
+            ),
+            const Row(
+              children: [
+                Text('B站', style: TextStyle(fontSize: 12)),
+                Spacer(),
+                Text('抖音', style: TextStyle(fontSize: 12)),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                for (final preset in presets)
+                  ChoiceChip(
+                    label: Text(
+                      preset == 0.5
+                          ? '均衡 50/50'
+                          : 'B站 ${(preset * 100).round()}%',
+                    ),
+                    selected: (_ratio - preset).abs() < 0.0005,
+                    onSelected: (selected) {
+                      if (selected) setState(() => _ratio = preset);
+                    },
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(
+              '仅影响「综合」视频来源；应用后会重新生成首页队列。单端内容不足时由另一端补足。',
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text('取消'),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: () {
+                    AppSettings.setMixBiliRatio(_ratio);
+                    Navigator.of(context).pop();
+                  },
+                  child: const Text('应用'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class PlayerSettingsSheet extends StatelessWidget {
+  const PlayerSettingsSheet({
+    super.key,
+    required this.speedController,
+    this.onEnterCleanMode,
+  });
+
+  final PlaybackSpeedController speedController;
+  final VoidCallback? onEnterCleanMode;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return GlassPanel(
+      margin: EdgeInsets.zero,
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+      padding: const EdgeInsets.fromLTRB(18, 10, 18, 14),
+      child: SafeArea(
+        top: false,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.78,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        '播放设置',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: '关闭',
+                      onPressed: () => Navigator.of(context).pop(),
+                      icon: const Icon(Icons.close, size: 20),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '修改后自动保存',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                _SettingsSectionLabel(label: '预加载数量'),
+                ValueListenableBuilder<int>(
+                  valueListenable: AppSettings.preloadCount,
+                  builder: (context, value, _) => Row(
+                    children: [
+                      IconButton(
+                        tooltip: '减少预加载',
+                        onPressed: value <= 0
+                            ? null
+                            : () => AppSettings.setPreloadCount(value - 1),
+                        icon: const Icon(Icons.remove_rounded),
+                      ),
+                      Expanded(
+                        child: Text(
+                          '$value 条',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: '增加预加载',
+                        onPressed: value >= AppSettings.maxPreloadCount
+                            ? null
+                            : () => AppSettings.setPreloadCount(value + 1),
+                        icon: const Icon(Icons.add_rounded),
+                      ),
+                    ],
+                  ),
+                ),
+                _SettingsSectionLabel(label: '视频分辨率'),
+                ValueListenableBuilder<String>(
+                  valueListenable: AppSettings.quality,
+                  builder: (context, value, _) => Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      for (final option in const [
+                        ('auto', '自动'),
+                        ('1080p', '1080P'),
+                        ('720p', '720P'),
+                        ('480p', '480P'),
+                      ])
+                        ChoiceChip(
+                          label: Text(option.$2),
+                          selected: value == option.$1,
+                          onSelected: (selected) {
+                            if (selected) AppSettings.setQuality(option.$1);
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    '当前视频立即重载；平台不支持的清晰度会自动降级。',
+                    style: Theme.of(context).textTheme.labelSmall
+                        ?.copyWith(color: Colors.white60),
+                  ),
+                ),
+                _SettingsSectionLabel(label: '播放速度'),
+                ValueListenableBuilder<double>(
+                  valueListenable: speedController.speed,
+                  builder: (context, value, _) => Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      for (final option in AppSettings.speedValues)
+                        ChoiceChip(
+                          label: Text('${option}x'),
+                          selected: (value - option).abs() < 0.001,
+                          onSelected: (selected) {
+                            if (selected) speedController.select(option);
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+                ValueListenableBuilder<bool>(
+                  valueListenable: AppSettings.autoplayNext,
+                  builder: (context, value, _) => Row(
+                    children: [
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '自动播放下一个',
+                              style: TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                            SizedBox(height: 2),
+                            Text(
+                              '关闭后当前视频循环播放',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Colors.white60,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Switch(
+                        value: value,
+                        onChanged: AppSettings.setAutoplayNext,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+                ValueListenableBuilder<double>(
+                  valueListenable: AppSettings.mixBiliRatio,
+                  builder: (context, ratio, _) => Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              '综合流比例',
+                              style: TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'B站 ${(ratio * 100).round()}% · 抖音 ${((1 - ratio) * 100).round()}%',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: Colors.white60,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () => showModalBottomSheet<void>(
+                          context: context,
+                          backgroundColor: Colors.transparent,
+                          isScrollControlled: true,
+                          useSafeArea: true,
+                          builder: (_) => const _MixRatioSheet(),
+                        ),
+                        child: const Text('调整'),
+                      ),
+                    ],
+                  ),
+                ),
+                ValueListenableBuilder<bool>(
+                  valueListenable: AppSettings.guestMode,
+                  builder: (context, value, _) => Row(
+                    children: [
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '陌生模式',
+                              style: TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                            SizedBox(height: 2),
+                            Text(
+                              '推荐流使用游客身份，互动仍用当前账号',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Colors.white60,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Switch(value: value, onChanged: AppSettings.setGuestMode),
+                    ],
+                  ),
+                ),
+                if (onEnterCleanMode != null) ...[
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: onEnterCleanMode,
+                      icon: const Icon(Icons.fullscreen_rounded, size: 18),
+                      label: const Text('进入清屏模式'),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SettingsSectionLabel extends StatelessWidget {
+  const _SettingsSectionLabel({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 10, bottom: 4),
+      child: Text(
+        label,
+        style: Theme.of(context).textTheme.titleSmall
+            ?.copyWith(fontWeight: FontWeight.w800),
+      ),
+    );
+  }
+}
+
+class _FollowPill extends StatelessWidget {
+  const _FollowPill({
+    required this.followed,
+    required this.busy,
+    required this.onTap,
+  });
+
+  final bool followed;
+  final bool busy;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: busy ? null : onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+        child: Center(
+          child: Opacity(
+            opacity: busy ? 0.5 : 1,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+              decoration: BoxDecoration(
+                color: followed ? Colors.white24 : const Color(0xFFFF2D55),
+                borderRadius: BorderRadius.circular(10),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.24),
+                    blurRadius: 4,
+                    offset: const Offset(0, 1),
+                  ),
+                ],
+              ),
+              child: Text(
+                followed ? '已关注' : '关注',
+                maxLines: 1,
+                softWrap: false,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 12,
+                  height: 1.0,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Avatar extends StatelessWidget {
+  const _Avatar({
+    required this.url,
+    required this.platform,
+    required this.size,
+  });
+
+  final String url;
+  final String platform;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    if (url.isEmpty) {
+      return CircleAvatar(
+        radius: size / 2,
+        child: Icon(Icons.person, size: size * 0.55),
+      );
+    }
+    return ClipOval(
+      child: Image.network(
+        url,
+        width: size,
+        height: size,
+        fit: BoxFit.cover,
+        cacheWidth: (size * 2).round(),
+        headers: _imageHeaders(platform),
+        errorBuilder: (_, _, _) => CircleAvatar(
+          radius: size / 2,
+          child: Icon(Icons.person, size: size * 0.55),
+        ),
+      ),
+    );
+  }
+}
+
+class _ProfileStat extends StatelessWidget {
+  const _ProfileStat({required this.label, required this.value});
+
+  final String label;
+  final int value;
+
+  @override
+  Widget build(BuildContext context) {
+    return RichText(
+      text: TextSpan(
+        children: [
+          TextSpan(
+            text: '$label ',
+            style: const TextStyle(color: Colors.white54, fontSize: 12),
+          ),
+          TextSpan(
+            text: _formatCount(value),
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class AuthorProfilePage extends StatefulWidget {
+  const AuthorProfilePage({super.key, required this.seed});
+
+  final ReelEntry seed;
+
+  @override
+  State<AuthorProfilePage> createState() => _AuthorProfilePageState();
+}
+
+class _AuthorProfilePageState extends State<AuthorProfilePage> {
+  final _videos = <ReelEntry>[];
+  final _seen = <String>{};
+  bool _loading = true;
+  bool _loadingMore = false;
+  bool _hasMore = true;
+  bool _followBusy = false;
+  bool _followed = false;
+  bool _isSelf = false;
+  String? _error;
+  String _next = '';
+  late String _name;
+  late String _avatar;
+  String _signature = '';
+  int _followerCount = 0;
+  int _followingCount = 0;
+  int _videoCount = 0;
+  int _likedCount = 0;
+
+  String get _platform => widget.seed.platform;
+
+  @override
+  void initState() {
+    super.initState();
+    _name = widget.seed.authorName;
+    _avatar = widget.seed.authorAvatar;
+    _followed = widget.seed.authorFollowed;
+    _loadMore();
+  }
+
+  void _showMessage(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
+    );
+  }
+
+  Future<void> _loadMore() async {
+    if (_loadingMore || !_hasMore) return;
+    _loadingMore = true;
+    if (mounted) {
+      setState(() {
+        if (_videos.isEmpty) _loading = true;
+        _error = null;
+      });
+    }
+    try {
+      final raw = _platform == 'douyin'
+          ? await douyinAuthorJson(
+              secUid: widget.seed.authorId,
+              cookie: DouyinSession.isLoggedIn ? DouyinSession.cookie : '',
+              cursor: _next,
+              count: 18,
+              quality: AppSettings.qualityQn,
+            )
+          : await bilibiliAuthorJson(
+              mid: widget.seed.authorId,
+              cookie: BilibiliSession.cookie ?? '',
+              page: int.tryParse(_next) ?? 1,
+              pageSize: 30,
+            );
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      final profile =
+          (decoded['profile'] as Map?)?.cast<String, dynamic>() ?? const {};
+      final list = (decoded['videos'] as List? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(ReelEntry.fromNormalized)
+          .toList();
+      final fresh = <ReelEntry>[];
+      for (final entry in list) {
+        if (entry.id.isEmpty) continue;
+        if (_seen.add('${entry.platform}:${entry.id}')) fresh.add(entry);
+      }
+      final next = _text(decoded['next']);
+      if (!mounted) return;
+      setState(() {
+        final name = _text(profile['name']);
+        if (name.isNotEmpty) _name = name;
+        final avatar = _normalizeUrl(_text(profile['avatar']));
+        if (avatar.isNotEmpty) _avatar = avatar;
+        _signature = _text(profile['signature']);
+        _followerCount = _asInt(profile['follower_count']);
+        _followingCount = _asInt(profile['following_count']);
+        _videoCount = _asInt(profile['video_count']);
+        _likedCount = _asInt(profile['liked_count']);
+        _followed = profile['followed'] == true;
+        _isSelf = profile['is_self'] == true;
+        widget.seed.authorFollowed = _followed;
+        for (final entry in fresh) {
+          entry.authorFollowed = _followed;
+        }
+        for (final entry in _videos) {
+          entry.authorFollowed = _followed;
+        }
+        _videos.addAll(fresh);
+        _next = next;
+        _hasMore = decoded['has_more'] == true && next.isNotEmpty;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = _shortError(e);
+        _loading = false;
+      });
+    } finally {
+      _loadingMore = false;
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _toggleFollow() async {
+    if (_followBusy) return;
+    if (_platform == 'douyin') {
+      if (!DouyinSession.isLoggedIn) {
+        _showMessage('请先在「我的」登录抖音');
+        return;
+      }
+      setState(() => _followBusy = true);
+      final next = !_followed;
+      try {
+        final raw = await douyinFollowJson(
+          secUserId: widget.seed.authorId,
+          userId: widget.seed.authorUid,
+          follow: next,
+        );
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        if (!mounted) return;
+        if (decoded['ok'] == true) {
+          setState(() {
+            _followed = next;
+            final count = _followerCount + (next ? 1 : -1);
+            _followerCount = count < 0 ? 0 : count;
+            widget.seed.authorFollowed = next;
+            for (final entry in _videos) {
+              entry.authorFollowed = next;
+            }
+          });
+          _showMessage(next ? '已关注' : '已取消关注');
+        } else {
+          _showMessage('关注失败：${decoded['message'] ?? ''}');
+        }
+      } catch (e) {
+        _showMessage('关注失败：${_shortError(e)}');
+      } finally {
+        if (mounted) setState(() => _followBusy = false);
+      }
+      return;
+    }
+    final cookie = BilibiliSession.cookie;
+    final csrf = BilibiliSession.csrf;
+    if (cookie == null || cookie.isEmpty || csrf == null || csrf.isEmpty) {
+      _showMessage('请先在「我的」登录 B站');
+      return;
+    }
+    setState(() => _followBusy = true);
+    final next = !_followed;
+    try {
+      final raw = await bilibiliFollowJson(
+        cookie: cookie,
+        csrf: csrf,
+        mid: widget.seed.authorId,
+        follow: next,
+      );
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      if (!mounted) return;
+      if (_asInt(decoded['code']) == 0) {
+        setState(() {
+          _followed = next;
+          final count = _followerCount + (next ? 1 : -1);
+          _followerCount = count < 0 ? 0 : count;
+          widget.seed.authorFollowed = next;
+          for (final entry in _videos) {
+            entry.authorFollowed = next;
+          }
+        });
+        _showMessage(next ? '已关注' : '已取消关注');
+      } else {
+        _showMessage('关注失败：${decoded['message'] ?? decoded['code']}');
+      }
+    } catch (e) {
+      _showMessage('关注失败：${_shortError(e)}');
+    } finally {
+      if (mounted) setState(() => _followBusy = false);
+    }
+  }
+
+  Future<void> _openVideo(int index) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ReelPagerPage(
+          items: List<ReelEntry>.of(_videos),
+          initialIndex: index,
+        ),
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GlassScaffold(
+      appBar: AppBar(title: const Text('个人主页')),
+      body: CustomScrollView(
+        slivers: [
+          SliverToBoxAdapter(
+            child: GlassPanel(
+              margin: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+              child: _buildHeader(),
+            ),
+          ),
+          if (_loading && _videos.isEmpty)
+            const SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(
+                child: CircularProgressIndicator(color: Colors.white),
+              ),
+            )
+          else if (_error != null && _videos.isEmpty)
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      child: Text(
+                        _error!,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.white70),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    OutlinedButton(
+                      onPressed: _loadMore,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        side: const BorderSide(color: Colors.white38),
+                      ),
+                      child: const Text('重试'),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else if (_videos.isEmpty)
+            const SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(
+                child: Text('暂无视频', style: TextStyle(color: Colors.white54)),
+              ),
+            )
+          else
+            SliverPadding(
+              padding: const EdgeInsets.all(2),
+              sliver: SliverGrid(
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: _platform == 'bilibili' ? 2 : 3,
+                  crossAxisSpacing: 2,
+                  mainAxisSpacing: 2,
+                  childAspectRatio: _platform == 'bilibili' ? 1.25 : 0.72,
+                ),
+                delegate: SliverChildBuilderDelegate(
+                  (context, index) => _ProfileVideoCard(
+                    entry: _videos[index],
+                    onTap: () => _openVideo(index),
+                  ),
+                  childCount: _videos.length,
+                ),
+              ),
+            ),
+          if (_videos.isNotEmpty) SliverToBoxAdapter(child: _buildFooter()),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHeader() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _Avatar(url: _avatar, platform: _platform, size: 72),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            _name.isEmpty ? '作者' : _name,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 20,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        if (!_isSelf)
+                          SizedBox(
+                            height: 34,
+                            child: FilledButton(
+                              onPressed: _followBusy ? null : _toggleFollow,
+                              style: FilledButton.styleFrom(
+                                backgroundColor: _followed
+                                    ? Colors.white24
+                                    : const Color(0xFFFF2D55),
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                ),
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                textStyle: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              child: Text(_followed ? '已关注' : '关注'),
+                            ),
+                          ),
+                      ],
+                    ),
+                    if (_signature.isNotEmpty) ...[
+                      const SizedBox(height: 5),
+                      Text(
+                        _signature,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 12,
+                          height: 1.35,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 20,
+            runSpacing: 6,
+            children: [
+              _ProfileStat(label: '关注', value: _followingCount),
+              _ProfileStat(label: '粉丝', value: _followerCount),
+              _ProfileStat(label: '获赞', value: _likedCount),
+              _ProfileStat(label: '作品', value: _videoCount),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFooter() {
+    if (_loadingMore) {
+      return const Padding(
+        padding: EdgeInsets.all(16),
+        child: Center(child: CircularProgressIndicator(color: Colors.white)),
+      );
+    }
+    if (_error != null) {
+      return Center(
+        child: TextButton(onPressed: _loadMore, child: const Text('加载失败，重试')),
+      );
+    }
+    if (_hasMore) {
+      return Center(
+        child: TextButton(onPressed: _loadMore, child: const Text('加载更多视频')),
+      );
+    }
+    return const Padding(
+      padding: EdgeInsets.all(16),
+      child: Center(
+        child: Text('没有更多视频了', style: TextStyle(color: Colors.white54)),
+      ),
+    );
+  }
+}
+
+class _ProfileVideoCard extends StatelessWidget {
+  const _ProfileVideoCard({required this.entry, required this.onTap});
+
+  final ReelEntry entry;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(2),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            entry.cover.isEmpty
+                ? const ColoredBox(color: Color(0xFF1A1A1A))
+                : Image.network(
+                    entry.cover,
+                    fit: BoxFit.cover,
+                    cacheWidth: 480,
+                    headers: _imageHeaders(entry.platform),
+                    errorBuilder: (_, _, _) =>
+                        const ColoredBox(color: Color(0xFF1A1A1A)),
+                  ),
+            const DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Colors.transparent, Colors.black87],
+                  stops: [0.45, 1],
+                ),
+              ),
+            ),
+            const Positioned(
+              right: 5,
+              top: 5,
+              child: Icon(
+                Icons.play_circle_fill,
+                color: Colors.white70,
+                size: 18,
+              ),
+            ),
+            Positioned(
+              left: 5,
+              right: 5,
+              bottom: 5,
+              child: Text(
+                entry.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 12,
+                  height: 1.25,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class ReelPagerPage extends StatefulWidget {
+  const ReelPagerPage({
+    super.key,
+    required this.items,
+    required this.initialIndex,
+  });
+
+  final List<ReelEntry> items;
+  final int initialIndex;
+
+  @override
+  State<ReelPagerPage> createState() => _ReelPagerPageState();
+}
+
+class _ReelPagerPageState extends State<ReelPagerPage> {
+  late final PageController _controller;
+  final _speedController = PlaybackSpeedController();
+  final ValueNotifier<int> _activeIndex = ValueNotifier<int>(0);
+  final ValueNotifier<int> _closeCommentsSignal = ValueNotifier<int>(0);
+  bool _immersive = false;
+  bool _commentsOpen = false;
+  late int _current;
+  int _preloadAhead = AppSettings.preloadCount.value;
+
+  @override
+  void initState() {
+    super.initState();
+    final last = widget.items.length - 1;
+    _current = widget.initialIndex < 0
+        ? 0
+        : (widget.initialIndex > last ? last : widget.initialIndex);
+    _controller = PageController(initialPage: _current);
+    _activeIndex.value = _current;
+    AppSettings.preloadCount.addListener(_handlePreloadSettingChanged);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _speedController.dispose();
+    _activeIndex.dispose();
+    _closeCommentsSignal.dispose();
+    AppSettings.preloadCount.removeListener(_handlePreloadSettingChanged);
+    super.dispose();
+  }
+
+  Future<void> _advanceToNext() async {
+    if (!mounted || _commentsOpen) return;
+    final next = _current + 1;
+    if (next >= widget.items.length || !_controller.hasClients) return;
+    await _controller.animateToPage(
+      next,
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  void _handlePreloadSettingChanged() {
+    final next = AppSettings.preloadCount.value;
+    if (next == _preloadAhead) return;
+    setState(() => _preloadAhead = next);
+  }
+
+  void _handleBack() {
+    if (_commentsOpen) {
+      _closeCommentsSignal.value++;
+      return;
+    }
+    Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: !_commentsOpen,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (_commentsOpen) _closeCommentsSignal.value++;
+      },
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: SystemUiOverlayStyle.light,
+        child: Scaffold(
+          resizeToAvoidBottomInset: false,
+          backgroundColor: Colors.black,
+          body: Stack(
+            children: [
+              PageView.builder(
+                controller: _controller,
+                clipBehavior: Clip.none,
+                scrollDirection: Axis.vertical,
+                allowImplicitScrolling: true,
+                physics: _commentsOpen
+                    ? const NeverScrollableScrollPhysics()
+                    : null,
+                scrollCacheExtent: ScrollCacheExtent.viewport(
+                  _preloadAhead.toDouble(),
+                ),
+                itemCount: widget.items.length,
+                onPageChanged: (index) {
+                  _activeIndex.value = index;
+                  setState(() => _current = index);
+                },
+                itemBuilder: (context, index) {
+                  final entry = widget.items[index];
+                  return ValueListenableBuilder<int>(
+                    valueListenable: _activeIndex,
+                    builder: (context, activeIndex, _) {
+                      return ReelView(
+                        key: ValueKey('${entry.platform}:${entry.id}'),
+                        entry: entry,
+                        active: activeIndex == index,
+                        preload:
+                            activeIndex >= 0 &&
+                            index != activeIndex &&
+                            index >=
+                                activeIndex - (_preloadAhead <= 0 ? 0 : 1) &&
+                            index <= activeIndex + _preloadAhead,
+                        speedController: _speedController,
+                        onImmersiveChanged: (hidden) {
+                          if (mounted) setState(() => _immersive = hidden);
+                        },
+                        onCommentsOpenChanged: (open) {
+                          if (mounted) setState(() => _commentsOpen = open);
+                        },
+                        commentsCloseSignal: _closeCommentsSignal,
+                        onAutoNext: _advanceToNext,
+                      );
+                    },
+                  );
+                },
+              ),
+              Positioned(
+                left: 12,
+                top: 8,
+                child: SafeArea(
+                  child: IgnorePointer(
+                    ignoring: _immersive,
+                    child: AnimatedOpacity(
+                      opacity: _immersive ? 0 : 1,
+                      duration: const Duration(milliseconds: 120),
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: _handleBack,
+                        child: Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: const BoxDecoration(
+                            color: Colors.black45,
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            Icons.arrow_back,
+                            color: Colors.white,
+                            size: 22,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class CommentData {
+  CommentData({
+    required this.id,
+    required this.text,
+    required this.likeCount,
+    required this.replyCount,
+    required this.ctime,
+    required this.userName,
+    required this.userAvatar,
+    required this.liked,
+    this.userId = '',
+    this.userSecUid = '',
+  });
+
+  final String id;
+  final String text;
+  final int likeCount;
+  int replyCount;
+  final int ctime;
+  final String userName;
+  final String userAvatar;
+  final bool liked;
+  final String userId;
+  final String userSecUid;
+
+  factory CommentData.fromJson(Map<String, dynamic> json) {
+    return CommentData(
+      id: _text(json['id']),
+      text: _text(json['text']),
+      likeCount: _asInt(json['like_count']),
+      replyCount: _asInt(json['reply_count']),
+      ctime: _asInt(json['ctime']),
+      userName: _text(json['user_name']),
+      userAvatar: _normalizeUrl(_text(json['user_avatar'])),
+      liked: json['liked'] == true,
+      userId: _text(json['user_id']),
+      userSecUid: _text(json['user_sec_uid']),
+    );
+  }
+}
+
+void _openCommentAuthorProfile(
+  BuildContext context,
+  String platform,
+  CommentData comment,
+) {
+  final authorId = platform == 'douyin' ? comment.userSecUid : comment.userId;
+  if (authorId.isEmpty) return;
+  final seed = ReelEntry(
+    platform: platform,
+    id: '',
+    aid: 0,
+    title: '',
+    authorName: comment.userName,
+    authorAvatar: comment.userAvatar,
+    authorId: authorId,
+    authorUid: comment.userId,
+    authorFollowed: false,
+    cover: comment.userAvatar,
+    directVideoUrl: null,
+    likeCount: 0,
+    commentCount: 0,
+    shareCount: 0,
+    liked: false,
+    likeStateKnown: true,
+  );
+  Navigator.of(context).push(
+    MaterialPageRoute<void>(builder: (_) => AuthorProfilePage(seed: seed)),
+  );
+}
+
+class _CommentRepliesState {
+  _CommentRepliesState(this.cursor);
+
+  bool expanded = false;
+  bool loaded = false;
+  bool loading = false;
+  bool loadingMore = false;
+  bool hasMore = true;
+  String cursor;
+  String? error;
+  final items = <CommentData>[];
+  final seen = <String>{};
+}
+
+class CommentsSheet extends StatefulWidget {
+  const CommentsSheet({super.key, required this.item, this.onClose});
+
+  final ReelEntry item;
+  final VoidCallback? onClose;
+
+  @override
+  State<CommentsSheet> createState() => _CommentsSheetState();
+}
+
+class _CommentsSheetState extends State<CommentsSheet> {
+  final _input = TextEditingController();
+  final _composerFocus = FocusNode();
+  final _items = <CommentData>[];
+  final _seen = <String>{};
+  final _replies = <String, _CommentRepliesState>{};
+  CommentData? _replyRoot;
+  CommentData? _replyParent;
+  bool _loading = true;
+  bool _loadingMore = false;
+  bool _sending = false;
+  bool _hasMore = true;
+  String? _error;
+  String? _notice;
+  late String _cursor;
+  late int _total;
+
+  @override
+  void initState() {
+    super.initState();
+    _cursor = widget.item.isDouyin ? '0' : '1';
+    _total = widget.item.commentCount;
+    _loadMore();
+  }
+
+  @override
+  void dispose() {
+    _input.dispose();
+    _composerFocus.dispose();
+    super.dispose();
+  }
+
+  bool get _canSend => widget.item.isDouyin
+      ? DouyinSession.isLoggedIn && DouyinSession.hasTicketGuard
+      : BilibiliSession.isLoggedIn;
+
+  String get _hint {
+    if (widget.item.isDouyin) {
+      if (!DouyinSession.isLoggedIn) return '登录抖音后可发评论';
+      if (!DouyinSession.hasTicketGuard) return '抖音登录态不完整，请重新扫码';
+      return '发一条友善的评论';
+    }
+    if (!BilibiliSession.isLoggedIn) return '登录 B站后可发评论';
+    return '发一条友善的评论';
+  }
+
+  _CommentRepliesState _replyState(CommentData root) {
+    return _replies.putIfAbsent(
+      root.id,
+      () => _CommentRepliesState(widget.item.isDouyin ? '0' : '1'),
+    );
+  }
+
+  Future<void> _toggleReplies(CommentData root) async {
+    final state = _replyState(root);
+    if (state.expanded) {
+      setState(() => state.expanded = false);
+      return;
+    }
+    setState(() => state.expanded = true);
+    if (!state.loaded && !state.loading) {
+      await _loadReplies(root, state, more: false);
+    }
+  }
+
+  Future<void> _loadReplies(
+    CommentData root,
+    _CommentRepliesState state, {
+    required bool more,
+  }) async {
+    if (state.loading || (more && state.loadingMore)) return;
+    if (more && !state.hasMore) return;
+    setState(() {
+      if (more) {
+        state.loadingMore = true;
+      } else {
+        state.loading = true;
+      }
+      state.error = null;
+    });
+    try {
+      final raw = widget.item.isDouyin
+          ? await douyinRepliesPageJson(
+              cookie: '',
+              awemeId: widget.item.id,
+              commentId: root.id,
+              cursor: state.cursor,
+              count: widget.item.isDouyin ? 50 : 20,
+            )
+          : await bilibiliCommentRepliesJson(
+              cookie: BilibiliSession.cookie ?? '',
+              aid: widget.item.aid,
+              root: root.id,
+              page: int.tryParse(state.cursor) ?? 1,
+              pageSize: 20,
+            );
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      final list = (decoded['items'] as List? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(CommentData.fromJson)
+          .toList();
+      final total = _asInt(decoded['total']);
+      final next = _text(decoded['next']);
+      if (!mounted) return;
+      setState(() {
+        for (final reply in list) {
+          if (reply.id.isNotEmpty && state.seen.add(reply.id)) {
+            state.items.add(reply);
+          }
+        }
+        state.cursor = next;
+        state.hasMore = decoded['has_more'] == true && next.isNotEmpty;
+        state.loaded = true;
+        state.loading = false;
+        state.loadingMore = false;
+        if (total > 0) root.replyCount = total;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        state.error = _shortError(e);
+        state.loading = false;
+        state.loadingMore = false;
+      });
+    }
+  }
+
+  Future<void> _startReply(CommentData root, CommentData target) async {
+    final state = _replyState(root);
+    if (!state.expanded) {
+      setState(() => state.expanded = true);
+    }
+    if (!state.loaded && !state.loading) {
+      await _loadReplies(root, state, more: false);
+    }
+    if (!mounted) return;
+    setState(() {
+      _replyRoot = root;
+      _replyParent = target;
+    });
+    _composerFocus.requestFocus();
+  }
+
+  void _cancelReply() {
+    setState(() {
+      _replyRoot = null;
+      _replyParent = null;
+    });
+  }
+
+  void _applyPublishedComment(CommentData? reply) {
+    final root = _replyRoot;
+    if (root == null) {
+      if (reply != null && reply.id.isNotEmpty && _seen.add(reply.id)) {
+        _items.insert(0, reply);
+      }
+    } else {
+      final state = _replyState(root);
+      state.expanded = true;
+      state.loaded = true;
+      if (reply != null && reply.id.isNotEmpty && state.seen.add(reply.id)) {
+        state.items.insert(0, reply);
+      }
+      root.replyCount += 1;
+    }
+    _total += 1;
+    widget.item.commentCount = _total;
+    _replyRoot = null;
+    _replyParent = null;
+    _notice = null;
+  }
+
+  Future<void> _loadMore() async {
+    if (_loadingMore || !_hasMore) return;
+    _loadingMore = true;
+    if (mounted) {
+      setState(() {
+        if (_items.isEmpty) _loading = true;
+        _error = null;
+      });
+    }
+    try {
+      var decoded = <String, dynamic>{};
+      var list = <CommentData>[];
+      if (widget.item.isDouyin) {
+        var raw = await douyinCommentsPageJson(
+          cookie: '',
+          awemeId: widget.item.id,
+          cursor: _cursor,
+          count: 50,
+        );
+        decoded = jsonDecode(raw) as Map<String, dynamic>;
+        list = (decoded['items'] as List? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(CommentData.fromJson)
+            .toList();
+        final suspicious =
+            list.length <= 1 &&
+            (_asInt(decoded['total']) > 1 || _items.isEmpty);
+        if (suspicious) {
+          // The Douyin endpoint occasionally answers a valid first page with
+          // a single comment while reporting more. Retry once with a smaller
+          // page size before accepting the partial result.
+          final retryRaw = await douyinCommentsPageJson(
+            cookie: '',
+            awemeId: widget.item.id,
+            cursor: _cursor,
+            count: 20,
+          );
+          final retryDecoded = jsonDecode(retryRaw) as Map<String, dynamic>;
+          final retryList = (retryDecoded['items'] as List? ?? const [])
+              .whereType<Map<String, dynamic>>()
+              .map(CommentData.fromJson)
+              .toList();
+          if (retryList.length > list.length) {
+            raw = retryRaw;
+            decoded = retryDecoded;
+            list = retryList;
+          }
+        }
+      } else {
+        final raw = await bilibiliCommentsJson(
+          cookie: BilibiliSession.cookie ?? '',
+          aid: widget.item.aid,
+          page: int.tryParse(_cursor) ?? 1,
+          pageSize: 20,
+        );
+        decoded = jsonDecode(raw) as Map<String, dynamic>;
+        list = (decoded['items'] as List? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(CommentData.fromJson)
+            .toList();
+      }
+      final fresh = <CommentData>[];
+      for (final comment in list) {
+        if (_seen.add(comment.id)) fresh.add(comment);
+      }
+      final total = _asInt(decoded['total']);
+      final next = _text(decoded['next']);
+      if (!mounted) return;
+      setState(() {
+        _items.addAll(fresh);
+        _cursor = next;
+        _hasMore = decoded['has_more'] == true && next.isNotEmpty;
+        _loading = false;
+        if (total > 0) {
+          _total = total;
+          widget.item.commentCount = _total;
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = _shortError(e));
+    } finally {
+      _loadingMore = false;
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  void _reloadComments() {
+    if (_loadingMore) return;
+    setState(() {
+      _items.clear();
+      _seen.clear();
+      _replies.clear();
+      _cursor = widget.item.isDouyin ? '0' : '1';
+      _hasMore = true;
+      _loading = true;
+      _error = null;
+      _total = widget.item.commentCount;
+    });
+    _loadMore();
+  }
+
+  Future<void> _send() async {
+    if (_sending || !_canSend) return;
+    final text = _input.text.trim();
+    if (text.isEmpty) return;
+    final replyRoot = _replyRoot;
+    final replyParent = _replyParent;
+    if (widget.item.isDouyin) {
+      setState(() => _sending = true);
+      try {
+        final raw = await douyinCommentPublishJson(
+          awemeId: widget.item.id,
+          text: text,
+          replyId: replyRoot?.id ?? '',
+          replyToReplyId:
+              replyRoot != null &&
+                  replyParent != null &&
+                  replyParent.id != replyRoot.id
+              ? replyParent.id
+              : '',
+        );
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        if (!mounted) return;
+        final code = _asInt(decoded['code']);
+        if (code == 0) {
+          _input.clear();
+          FocusScope.of(context).unfocus();
+          final rawComment = decoded['comment'];
+          setState(() {
+            _applyPublishedComment(
+              rawComment is Map<String, dynamic>
+                  ? CommentData.fromJson(rawComment)
+                  : null,
+            );
+            _notice = null;
+          });
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(replyRoot == null ? '评论已发布' : '回复已发布'),
+                duration: const Duration(seconds: 1),
+              ),
+            );
+          }
+        } else {
+          setState(() => _notice = '发送失败：${decoded['message'] ?? code}');
+        }
+      } catch (e) {
+        if (mounted) setState(() => _notice = '发送失败：${_shortError(e)}');
+      } finally {
+        if (mounted) setState(() => _sending = false);
+      }
+      return;
+    }
+    final cookie = BilibiliSession.cookie;
+    final csrf = BilibiliSession.csrf;
+    if (cookie == null || csrf == null) {
+      setState(() => _notice = '请先登录 B站');
+      return;
+    }
+    setState(() => _sending = true);
+    try {
+      final raw = await bilibiliCommentAddJson(
+        cookie: cookie,
+        csrf: csrf,
+        aid: widget.item.aid,
+        message: text,
+        root: replyRoot?.id ?? '',
+        parent: replyParent?.id ?? '',
+      );
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      if (!mounted) return;
+      final code = _asInt(decoded['code']);
+      if (code == 0) {
+        _input.clear();
+        FocusScope.of(context).unfocus();
+        final rawComment = decoded['comment'];
+        setState(() {
+          _applyPublishedComment(
+            rawComment is Map<String, dynamic>
+                ? CommentData.fromJson(rawComment)
+                : null,
+          );
+        });
+      } else {
+        setState(() => _notice = '发送失败：${decoded['message'] ?? code}');
+      }
+    } catch (e) {
+      if (mounted) setState(() => _notice = '发送失败：${_shortError(e)}');
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Widget _buildNotice() {
+    final notice = _notice;
+    if (notice == null) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    return Container(
+      width: double.infinity,
+      color: theme.colorScheme.errorContainer,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Text(
+        notice,
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: theme.colorScheme.onErrorContainer,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        _SheetHeader(
+          title: _total > 0 ? '评论 ${_formatCount(_total)}' : '评论',
+          onClose: widget.onClose,
+        ),
+        const Divider(height: 1),
+        Expanded(child: _buildList()),
+        _buildNotice(),
+        _buildComposer(),
+      ],
+    );
+  }
+
+  Widget _buildList() {
+    if (_loading && _items.isEmpty) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_items.isEmpty) {
+      if (_error != null) {
+        return Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Text(_error!, textAlign: TextAlign.center),
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton(onPressed: _loadMore, child: const Text('重试')),
+            ],
+          ),
+        );
+      }
+      return const Center(child: Text('暂无评论'));
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      itemCount: _items.length + 1,
+      itemBuilder: (context, index) {
+        if (index == _items.length) return _buildFooter();
+        final comment = _items[index];
+        final state = _replies[comment.id];
+        final expanded = state?.expanded ?? false;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _CommentTile(
+              comment: comment,
+              platform: widget.item.platform,
+              onViewReplies: comment.replyCount > 0
+                  ? () => _toggleReplies(comment)
+                  : null,
+              repliesExpanded: expanded,
+              onReply: () => _startReply(comment, comment),
+              onAvatarTap: () => _openCommentAuthorProfile(
+                context,
+                widget.item.platform,
+                comment,
+              ),
+            ),
+            if (expanded && state != null) _buildInlineReplies(comment, state),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildInlineReplies(CommentData root, _CommentRepliesState state) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 42, bottom: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (state.loading && state.items.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 10),
+              child: SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            ),
+          if (state.error != null && state.items.isEmpty)
+            Row(
+              children: [
+                Text(
+                  state.error!,
+                  style: Theme.of(context).textTheme.labelSmall,
+                ),
+                TextButton(
+                  onPressed: () => _loadReplies(root, state, more: false),
+                  child: const Text('重试'),
+                ),
+              ],
+            ),
+          for (final reply in state.items)
+            _CommentTile(
+              comment: reply,
+              platform: widget.item.platform,
+              compact: true,
+              onReply: () => _startReply(root, reply),
+              onAvatarTap: () => _openCommentAuthorProfile(
+                context,
+                widget.item.platform,
+                reply,
+              ),
+            ),
+          if (state.loadingMore)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            ),
+          if (state.hasMore && !state.loading)
+            TextButton(
+              onPressed: () => _loadReplies(root, state, more: true),
+              child: const Text('加载更多回复'),
+            ),
+          if (state.error != null && state.items.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                state.error!,
+                style: Theme.of(context).textTheme.labelSmall,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFooter() {
+    if (_loadingMore) {
+      return const Padding(
+        padding: EdgeInsets.all(16),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+    if (_error != null) {
+      return Center(
+        child: TextButton(onPressed: _loadMore, child: const Text('加载失败，重试')),
+      );
+    }
+    if (_hasMore) {
+      return Center(
+        child: TextButton(onPressed: _loadMore, child: const Text('加载更多评论')),
+      );
+    }
+    if (widget.item.isDouyin && _total > _items.length) {
+      return Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          children: [
+            Text(
+              '抖音仅返回 ${_items.length} 条可见评论（显示共计 $_total 条），可能部分评论已过滤。',
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.labelSmall,
+            ),
+            TextButton(onPressed: _reloadComments, child: const Text('重新加载')),
+          ],
+        ),
+      );
+    }
+    return const Padding(
+      padding: EdgeInsets.all(16),
+      child: Center(child: Text('没有更多评论了')),
+    );
+  }
+
+  Widget _buildComposer() {
+    final root = _replyRoot;
+    final target = _replyParent ?? root;
+    final hint = !_canSend
+        ? _hint
+        : root == null
+        ? _hint
+        : '回复 @${target?.userName ?? root.userName}';
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (root != null)
+          Container(
+            width: double.infinity,
+            color: Colors.white.withValues(alpha: 0.05),
+            padding: const EdgeInsets.fromLTRB(16, 4, 6, 2),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '回复 @${target?.userName ?? root.userName}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.labelSmall,
+                  ),
+                ),
+                IconButton(
+                  tooltip: '取消回复',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: _cancelReply,
+                  icon: const Icon(Icons.close, size: 16),
+                ),
+              ],
+            ),
+          ),
+        _glassCommentComposer(
+          context: context,
+          controller: _input,
+          hint: hint,
+          canSend: _canSend,
+          sending: _sending,
+          onSend: _send,
+          focusNode: _composerFocus,
+        ),
+      ],
+    );
+  }
+}
+
+class RepliesSheet extends StatefulWidget {
+  const RepliesSheet({super.key, required this.item, required this.root});
+
+  final ReelEntry item;
+  final CommentData root;
+
+  @override
+  State<RepliesSheet> createState() => _RepliesSheetState();
+}
+
+class _RepliesSheetState extends State<RepliesSheet> {
+  final _input = TextEditingController();
+  final _items = <CommentData>[];
+  final _seen = <String>{};
+  bool _loading = true;
+  bool _loadingMore = false;
+  bool _sending = false;
+  bool _hasMore = true;
+  String? _error;
+  String? _notice;
+  late String _cursor;
+
+  @override
+  void initState() {
+    super.initState();
+    _cursor = widget.item.isDouyin ? '0' : '1';
+    _loadMore();
+  }
+
+  @override
+  void dispose() {
+    _input.dispose();
+    super.dispose();
+  }
+
+  bool get _canSend => widget.item.isDouyin
+      ? DouyinSession.isLoggedIn && DouyinSession.hasTicketGuard
+      : BilibiliSession.isLoggedIn;
+
+  String get _hint {
+    if (widget.item.isDouyin) {
+      if (!DouyinSession.isLoggedIn) return '登录抖音后可回复';
+      if (!DouyinSession.hasTicketGuard) return '抖音登录态不完整，请重新扫码';
+      return '回复 ${widget.root.userName}';
+    }
+    if (!BilibiliSession.isLoggedIn) return '登录 B站后可回复';
+    return '回复 ${widget.root.userName}';
+  }
+
+  Future<void> _loadMore() async {
+    if (_loadingMore || !_hasMore) return;
+    _loadingMore = true;
+    if (mounted) {
+      setState(() {
+        if (_items.isEmpty) _loading = true;
+        _error = null;
+      });
+    }
+    try {
+      final raw = widget.item.isDouyin
+          ? await douyinRepliesPageJson(
+              cookie: '',
+              awemeId: widget.item.id,
+              commentId: widget.root.id,
+              cursor: _cursor,
+              count: 20,
+            )
+          : await bilibiliCommentRepliesJson(
+              cookie: BilibiliSession.cookie ?? '',
+              aid: widget.item.aid,
+              root: widget.root.id,
+              page: int.tryParse(_cursor) ?? 1,
+              pageSize: 20,
+            );
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      final list = (decoded['items'] as List? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(CommentData.fromJson)
+          .toList();
+      final fresh = <CommentData>[];
+      for (final comment in list) {
+        if (_seen.add(comment.id)) fresh.add(comment);
+      }
+      final total = _asInt(decoded['total']);
+      final next = _text(decoded['next']);
+      if (!mounted) return;
+      setState(() {
+        _items.addAll(fresh);
+        _cursor = next;
+        _hasMore = decoded['has_more'] == true && next.isNotEmpty;
+        _loading = false;
+        if (total > 0) widget.root.replyCount = total;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = _shortError(e));
+    } finally {
+      _loadingMore = false;
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _send() async {
+    if (_sending || !_canSend) return;
+    final text = _input.text.trim();
+    if (text.isEmpty) return;
+    if (widget.item.isDouyin) {
+      setState(() => _sending = true);
+      try {
+        final raw = await douyinCommentPublishJson(
+          awemeId: widget.item.id,
+          text: text,
+          replyId: widget.root.id,
+          replyToReplyId: '',
+        );
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        final code = _asInt(decoded['code']);
+        if (code == 0) {
+          _input.clear();
+          FocusScope.of(context).unfocus();
+          final rawComment = decoded['comment'];
+          setState(() {
+            if (rawComment is Map<String, dynamic>) {
+              final comment = CommentData.fromJson(rawComment);
+              if (comment.id.isNotEmpty && _seen.add(comment.id)) {
+                _items.insert(0, comment);
+              }
+            }
+            widget.root.replyCount += 1;
+            widget.item.commentCount += 1;
+            _notice = null;
+          });
+        } else {
+          setState(() => _notice = '发送失败：${decoded['message'] ?? code}');
+        }
+      } catch (e) {
+        if (mounted) setState(() => _notice = '发送失败：${_shortError(e)}');
+      } finally {
+        if (mounted) setState(() => _sending = false);
+      }
+      return;
+    }
+    final cookie = BilibiliSession.cookie;
+    final csrf = BilibiliSession.csrf;
+    if (cookie == null || csrf == null) {
+      setState(() => _notice = '请先登录 B站');
+      return;
+    }
+    setState(() => _sending = true);
+    try {
+      final raw = await bilibiliCommentAddJson(
+        cookie: cookie,
+        csrf: csrf,
+        aid: widget.item.aid,
+        message: text,
+        root: widget.root.id,
+        parent: widget.root.id,
+      );
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      final code = _asInt(decoded['code']);
+      if (code == 0) {
+        _input.clear();
+        FocusScope.of(context).unfocus();
+        final rawComment = decoded['comment'];
+        setState(() {
+          if (rawComment is Map<String, dynamic>) {
+            final comment = CommentData.fromJson(rawComment);
+            if (comment.id.isNotEmpty && _seen.add(comment.id)) {
+              _items.insert(0, comment);
+            }
+          }
+          widget.root.replyCount += 1;
+          widget.item.commentCount += 1;
+        });
+        _notice = null;
+      } else {
+        setState(() => _notice = '发送失败：${decoded['message'] ?? code}');
+      }
+    } catch (e) {
+      if (mounted) setState(() => _notice = '发送失败：${_shortError(e)}');
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Widget _buildNotice() {
+    final notice = _notice;
+    if (notice == null) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    return Container(
+      width: double.infinity,
+      color: theme.colorScheme.errorContainer,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Text(
+        notice,
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: theme.colorScheme.onErrorContainer,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        _SheetHeader(
+          title: widget.root.replyCount > 0
+              ? '回复 ${_formatCount(widget.root.replyCount)}'
+              : '回复',
+        ),
+        const Divider(height: 1),
+        Container(
+          width: double.infinity,
+          color: Colors.white.withValues(alpha: 0.05),
+          padding: const EdgeInsets.only(bottom: 4),
+          child: _CommentTile(
+            comment: widget.root,
+            platform: widget.item.platform,
+            onAvatarTap: () => _openCommentAuthorProfile(
+              context,
+              widget.item.platform,
+              widget.root,
+            ),
+          ),
+        ),
+        const Divider(height: 1),
+        Expanded(child: _buildList()),
+        _buildNotice(),
+        _buildComposer(),
+      ],
+    );
+  }
+
+  Widget _buildList() {
+    if (_loading && _items.isEmpty) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_items.isEmpty) {
+      if (_error != null) {
+        return Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Text(_error!, textAlign: TextAlign.center),
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton(onPressed: _loadMore, child: const Text('重试')),
+            ],
+          ),
+        );
+      }
+      return const Center(child: Text('暂无回复'));
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      itemCount: _items.length + 1,
+      itemBuilder: (context, index) {
+        if (index == _items.length) return _buildFooter();
+        final comment = _items[index];
+        return _CommentTile(
+          comment: comment,
+          platform: widget.item.platform,
+          onAvatarTap: () =>
+              _openCommentAuthorProfile(context, widget.item.platform, comment),
+        );
+      },
+    );
+  }
+
+  Widget _buildFooter() {
+    if (_loadingMore) {
+      return const Padding(
+        padding: EdgeInsets.all(16),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+    if (_error != null) {
+      return Center(
+        child: TextButton(onPressed: _loadMore, child: const Text('加载失败，重试')),
+      );
+    }
+    if (_hasMore) {
+      return Center(
+        child: TextButton(onPressed: _loadMore, child: const Text('加载更多回复')),
+      );
+    }
+    return const Padding(
+      padding: EdgeInsets.all(16),
+      child: Center(child: Text('没有更多回复了')),
+    );
+  }
+
+  Widget _buildComposer() {
+    return _glassCommentComposer(
+      context: context,
+      controller: _input,
+      hint: _hint,
+      canSend: _canSend,
+      sending: _sending,
+      onSend: _send,
+    );
+  }
+}
+
+class _CommentTile extends StatelessWidget {
+  const _CommentTile({
+    required this.comment,
+    required this.platform,
+    this.onViewReplies,
+    this.onReply,
+    this.onAvatarTap,
+    this.repliesExpanded = false,
+    this.compact = false,
+  });
+
+  final CommentData comment;
+  final String platform;
+  final VoidCallback? onViewReplies;
+  final VoidCallback? onReply;
+  final VoidCallback? onAvatarTap;
+  final bool repliesExpanded;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, compact ? 6 : 10, 16, compact ? 6 : 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onAvatarTap,
+            child: _Avatar(
+              url: comment.userAvatar,
+              platform: platform,
+              size: compact ? 28 : 34,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: InkWell(
+                        onTap: onReply,
+                        borderRadius: BorderRadius.circular(8),
+                        child: Text(
+                          comment.userName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ),
+                    Text(
+                      '赞 ${_formatCount(comment.likeCount)}',
+                      style: theme.textTheme.labelSmall,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                InkWell(
+                  onTap: onReply,
+                  borderRadius: BorderRadius.circular(8),
+                  child: platform == 'douyin'
+                      ? DouyinEmojiText(
+                          text: comment.text,
+                          style: theme.textTheme.bodyMedium,
+                        )
+                      : Text(comment.text, style: theme.textTheme.bodyMedium),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 12,
+                  children: [
+                    Text(
+                      _relativeTime(comment.ctime),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    if (onViewReplies != null && comment.replyCount > 0)
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(
+                          minWidth: 44,
+                          minHeight: 44,
+                        ),
+                        child: InkWell(
+                          onTap: onViewReplies,
+                          child: Center(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                              ),
+                              child: Text(
+                                repliesExpanded
+                                    ? '收起回复'
+                                    : '查看 ${_formatCount(comment.replyCount)} 条回复',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: theme.colorScheme.primary,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+enum _ShareAction { copy, bilibili, douyin }
+
+class _ShareActionSheet extends StatelessWidget {
+  const _ShareActionSheet({required this.platform, required this.title});
+
+  final String platform;
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final bili = BilibiliSession.isLoggedIn;
+    final douyin = DouyinSession.isLoggedIn;
+    return GlassPanel(
+      margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+      padding: const EdgeInsets.fromLTRB(8, 12, 8, 12),
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 4, 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '转发给朋友',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: '关闭',
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: const Icon(Icons.close),
+                ),
+              ],
+            ),
+          ),
+          if (title.trim().isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  title.trim(),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ),
+          if (bili)
+            ListTile(
+              leading: const Icon(Icons.chat_bubble_outline),
+              title: const Text('转发给 B站好友'),
+              subtitle: const Text('通过 B站私信发送视频链接'),
+              onTap: () => Navigator.of(context).pop(_ShareAction.bilibili),
+            ),
+          if (douyin)
+            ListTile(
+              leading: const Icon(Icons.person_add_alt_1),
+              title: const Text('转发给抖音好友'),
+              subtitle: const Text('通过抖音私信发送视频链接'),
+              onTap: () => Navigator.of(context).pop(_ShareAction.douyin),
+            ),
+          if (!bili && !douyin)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(12, 8, 12, 0),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text('未登录 B站或抖音，暂时只能复制链接。'),
+              ),
+            ),
+          ListTile(
+            leading: const Icon(Icons.link_rounded),
+            title: const Text('复制链接'),
+            onTap: () => Navigator.of(context).pop(_ShareAction.copy),
+          ),
+          if (platform == 'douyin' || platform == 'bilibili')
+            const SizedBox(height: 4),
+          SizedBox(height: _rootBottomInset(context)),
+        ],
+      ),
+    );
+  }
+}
+
+class _ShareFriend {
+  const _ShareFriend({
+    required this.id,
+    required this.name,
+    required this.avatar,
+    required this.data,
+  });
+
+  final String id;
+  final String name;
+  final String avatar;
+  final Map<String, dynamic> data;
+}
+
+class _ShareFriendPicker extends StatefulWidget {
+  const _ShareFriendPicker({
+    required this.platform,
+    required this.text,
+    this.biliCard,
+  });
+
+  final String platform;
+  final String text;
+  final Map<String, dynamic>? biliCard;
+
+  @override
+  State<_ShareFriendPicker> createState() => _ShareFriendPickerState();
+}
+
+class _ShareFriendPickerState extends State<_ShareFriendPicker> {
+  final _search = TextEditingController();
+  final _friends = <_ShareFriend>[];
+  bool _loading = true;
+  String? _error;
+  String? _sendingId;
+  String? _sendError;
+  _ShareFriend? _lastFailed;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
+    try {
+      if (widget.platform == 'bilibili') {
+        final cookie = BilibiliSession.cookie;
+        if (cookie == null || cookie.isEmpty) {
+          throw StateError('请先登录 B站');
+        }
+        final raw = await bilibiliDmSessionsJson(
+          cookie: cookie,
+          sessionType: 4,
+        );
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        final code = decoded['code'];
+        if (code != null && code != 0) {
+          throw StateError('code=$code ${decoded['message'] ?? ''}');
+        }
+        final data =
+            (decoded['data'] as Map?)?.cast<String, dynamic>() ??
+            const <String, dynamic>{};
+        final sessionList = (data['session_list'] as List? ?? const [])
+            .whereType<Map>()
+            .map((item) => item.cast<String, dynamic>())
+            .toList();
+        final profiles = await DmCache.loadProfiles() ?? const {};
+        final cachedSessions =
+            await DmCache.loadSessions(mutual: false) ?? const [];
+        final cachedNames = <String, Map<String, dynamic>>{};
+        for (final cached in cachedSessions) {
+          final id = '${cached['talker_id'] ?? ''}'.trim();
+          final info = (cached['account_info'] as Map?)
+              ?.cast<String, dynamic>();
+          if (id.isNotEmpty && info != null) cachedNames[id] = info;
+        }
+        final fetchedNames = <String, Map<String, String>>{};
+        final ids = <String>{
+          for (final session in sessionList)
+            if (int.tryParse('${session['session_type'] ?? ''}') == 1)
+              '${session['talker_id'] ?? ''}'.trim(),
+        }.where((id) => id.isNotEmpty).take(50).toList();
+        if (ids.isNotEmpty) {
+          try {
+            final cardsRaw = await bilibiliUserCardsJson(
+              cookie: cookie,
+              uids: ids.join(','),
+            );
+            final cards = jsonDecode(cardsRaw) as Map<String, dynamic>;
+            final cardsCode = cards['code'];
+            if (cardsCode == null || cardsCode == 0) {
+              void addCard(Object? key, Object? value) {
+                if (value is! Map) return;
+                final card = value.cast<String, dynamic>();
+                final mid = '${card['mid'] ?? key ?? ''}'.trim();
+                final name = '${card['name'] ?? ''}'.trim();
+                final avatar = '${card['face'] ?? ''}'.trim();
+                if (mid.isNotEmpty && (name.isNotEmpty || avatar.isNotEmpty)) {
+                  fetchedNames[mid] = {'name': name, 'avatar': avatar};
+                }
+              }
+
+              final cardsData = cards['data'];
+              if (cardsData is List) {
+                for (final item in cardsData) {
+                  addCard(null, item);
+                }
+              } else if (cardsData is Map) {
+                for (final entry in cardsData.entries) {
+                  addCard(entry.key, entry.value);
+                }
+              }
+            }
+          } catch (_) {
+            // Keep numeric fallback names when the batch card request fails.
+          }
+        }
+        for (final session in sessionList) {
+          final sessionType = int.tryParse('${session['session_type'] ?? ''}');
+          if (sessionType != null && sessionType != 1) continue;
+          final id = '${session['talker_id'] ?? ''}'.trim();
+          if (id.isEmpty) continue;
+          final info = (session['account_info'] as Map?)
+              ?.cast<String, dynamic>();
+          final cachedInfo = cachedNames[id];
+          final profile = profiles[id];
+          final fetched = fetchedNames[id];
+          var name = '${info?['name'] ?? ''}'.trim();
+          if (name.isEmpty) name = '${cachedInfo?['name'] ?? ''}'.trim();
+          if (name.isEmpty && profile is Map) {
+            name = '${profile['name'] ?? ''}'.trim();
+          }
+          if (name.isEmpty) name = '${fetched?['name'] ?? ''}'.trim();
+          var avatar = '${info?['pic_url'] ?? ''}'.trim();
+          if (avatar.isEmpty) avatar = '${cachedInfo?['pic_url'] ?? ''}'.trim();
+          if (avatar.isEmpty && profile is Map) {
+            avatar = '${profile['avatar'] ?? ''}'.trim();
+          }
+          if (avatar.isEmpty) avatar = '${fetched?['avatar'] ?? ''}'.trim();
+          _friends.add(
+            _ShareFriend(
+              id: id,
+              name: name.isEmpty ? 'B站用户 $id' : name,
+              avatar: avatar,
+              data: session,
+            ),
+          );
+        }
+      } else if (widget.platform == 'douyin') {
+        if (!DouyinSession.isLoggedIn) {
+          throw StateError('请先登录抖音');
+        }
+        final raw = await douyinDmConversationsJson();
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        final list = (decoded['conversations'] as List? ?? const [])
+            .whereType<Map>()
+            .map((item) => item.cast<String, dynamic>());
+        for (final conversation in list) {
+          final id = '${conversation['conversationId'] ?? ''}'.trim();
+          if (id.isEmpty) continue;
+          final remark = '${conversation['remarkName'] ?? ''}'.trim();
+          final name = '${conversation['name'] ?? ''}'.trim();
+          final nickname = '${conversation['nickname'] ?? ''}'.trim();
+          _friends.add(
+            _ShareFriend(
+              id: id,
+              name: remark.isNotEmpty
+                  ? remark
+                  : (name.isNotEmpty
+                        ? name
+                        : (nickname.isNotEmpty ? nickname : '抖音好友')),
+              avatar: '${conversation['avatar'] ?? ''}',
+              data: conversation,
+            ),
+          );
+        }
+      } else {
+        throw StateError('当前平台暂不支持转发');
+      }
+      if (!mounted) return;
+      setState(() {
+        _friends.sort((a, b) => a.name.compareTo(b.name));
+        _loading = false;
+        _error = null;
+      });
+      debugPrint('[share] ${widget.platform} friends=${_friends.length}');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = '加载好友失败：$e';
+      });
+    }
+  }
+
+  Future<void> _send(_ShareFriend friend) async {
+    if (_sendingId != null) return;
+    setState(() {
+      _sendingId = friend.id;
+      _sendError = null;
+      _lastFailed = null;
+    });
+    try {
+      if (widget.platform == 'bilibili') {
+        final cookie = BilibiliSession.cookie;
+        if (cookie == null || cookie.isEmpty) throw StateError('请先登录 B站');
+        final receiverId = int.tryParse(friend.id);
+        if (receiverId == null) throw StateError('无效的 B站好友 ID');
+        final payload = widget.biliCard == null
+            ? widget.text
+            : '__tomuch_share_card__${jsonEncode(widget.biliCard)}';
+        final raw = await bilibiliDmSendJson(
+          cookie: cookie,
+          receiverId: BigInt.from(receiverId),
+          text: payload,
+        );
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        final code = decoded['code'];
+        if (code != null && code != 0) {
+          throw StateError('${decoded['message'] ?? '发送失败'} (code=$code)');
+        }
+      } else {
+        final conversation = friend.data;
+        final shortId = '${conversation['conversationShortId'] ?? ''}'.trim();
+        final type =
+            int.tryParse('${conversation['conversationType'] ?? ''}') ?? 1;
+        final ticket = '${conversation['ticket'] ?? ''}'.trim();
+        final raw = await douyinDmSendTextJson(
+          conversationId: friend.id,
+          conversationShortId: shortId,
+          conversationType: type,
+          ticket: ticket,
+          text: widget.text,
+        );
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        if (decoded['ok'] == false) {
+          throw StateError('${decoded['message'] ?? '发送失败'}');
+        }
+      }
+      if (!mounted) return;
+      Navigator.of(context).pop(friend.name);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _sendError = '发送失败：$e';
+        _lastFailed = friend;
+        _sendingId = null;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final query = _search.text.trim().toLowerCase();
+    final filtered = query.isEmpty
+        ? _friends
+        : _friends
+              .where(
+                (friend) =>
+                    friend.name.toLowerCase().contains(query) ||
+                    friend.id.contains(query),
+              )
+              .toList();
+    return GlassPanel(
+      margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+      padding: const EdgeInsets.fromLTRB(8, 12, 8, 12),
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+      child: SizedBox(
+        height: MediaQuery.sizeOf(context).height * 0.66,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 4, 0),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      widget.platform == 'bilibili' ? '转发给 B站好友' : '转发给抖音好友',
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: '关闭',
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+              child: TextField(
+                controller: _search,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(
+                  hintText: '搜索好友',
+                  prefixIcon: Icon(Icons.search),
+                  isDense: true,
+                ),
+              ),
+            ),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _error!,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.error,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _loading ? null : _load,
+                      child: const Text('重试'),
+                    ),
+                  ],
+                ),
+              ),
+            if (_sendError != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _sendError!,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.error,
+                        ),
+                      ),
+                    ),
+                    if (_lastFailed != null)
+                      TextButton(
+                        onPressed: _sendingId == null
+                            ? () => _send(_lastFailed!)
+                            : null,
+                        child: const Text('重试'),
+                      ),
+                  ],
+                ),
+              ),
+            Expanded(
+              child: _loading
+                  ? const Center(child: CircularProgressIndicator())
+                  : filtered.isEmpty
+                  ? const Center(child: Text('暂无可转发的好友'))
+                  : ListView.builder(
+                      itemCount: filtered.length,
+                      itemBuilder: (context, index) {
+                        final friend = filtered[index];
+                        final sending = _sendingId == friend.id;
+                        return ListTile(
+                          leading: _Avatar(
+                            url: friend.avatar,
+                            platform: widget.platform,
+                            size: 36,
+                          ),
+                          title: Text(
+                            friend.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          trailing: sending
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.send_rounded, size: 18),
+                          onTap: _sendingId == null
+                              ? () => _send(friend)
+                              : null,
+                        );
+                      },
+                    ),
+            ),
+            SizedBox(height: _rootBottomInset(context)),
+          ],
+        ),
+      ),
+    );
+  }
+}

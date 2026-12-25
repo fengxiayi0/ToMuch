@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Build a signed HarmonyOS HAP for the Flutter app.
+# Hvigor rejects project paths containing non-ASCII characters, so we build in
+# an ASCII-only staging directory and copy the signed HAP back to artifacts/.
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+STAGE="/tmp/archipelago-mobile"
+TOOLCHAINS="/private/tmp/archipelago-toolchains"
+FLUTTER_SDK="$TOOLCHAINS/flutter-ohos"
+DEVECO_SDK="/Applications/DevEco-Studio.app/Contents/sdk"
+OHOS_NATIVE="$DEVECO_SDK/default/openharmony/native"
+
+export HOME="$TOOLCHAINS/home"
+export PUB_CACHE="$TOOLCHAINS/pub-cache"
+export XDG_CONFIG_HOME="$HOME/.config"
+export PUB_HOSTED_URL="https://pub.flutter-io.cn"
+export FLUTTER_STORAGE_BASE_URL="https://storage.flutter-io.cn"
+export FLUTTER_SUPPRESS_ANALYTICS=true
+export DEVECO_SDK_HOME="$DEVECO_SDK"
+export OHOS_SDK_HOME="$OHOS_NATIVE"
+export RUSTUP_HOME="$TOOLCHAINS/rustup"
+export CARGO_HOME="$TOOLCHAINS/cargo"
+export JAVA_HOME="${JAVA_HOME:-$(/usr/libexec/java_home -v 17 2>/dev/null || true)}"
+export PATH="$TOOLCHAINS/cargo/bin:$FLUTTER_SDK/bin:/Applications/DevEco-Studio.app/Contents/tools/ohpm/bin:/Applications/DevEco-Studio.app/Contents/tools/hvigor/bin:/Applications/DevEco-Studio.app/Contents/tools/node/bin:$PATH"
+
+mkdir -p "$HOME" "$PUB_CACHE" "$ROOT/artifacts"
+
+rsync -a --delete \
+  --exclude build \
+  --exclude .dart_tool \
+  --exclude oh_modules \
+  --exclude .hvigor \
+  --exclude .idea \
+  "$ROOT/apps/mobile/" "$STAGE/"
+
+MODE="${BUILD_MODE:-debug}"
+case "$MODE" in
+  debug)   FLUTTER_MODE="--debug";   OUTPUT="tomuch-debug.hap" ;;
+  profile) FLUTTER_MODE="--profile --no-tree-shake-icons"; OUTPUT="tomuch-profile.hap" ;;
+  release) FLUTTER_MODE="--release --no-tree-shake-icons"; OUTPUT="tomuch-release.hap" ;;
+  *) echo "BUILD_MODE must be debug, profile or release" >&2; exit 2 ;;
+esac
+
+cd "$STAGE"
+flutter pub get
+flutter build hap $FLUTTER_MODE
+
+cp "$STAGE/build/ohos/hap/entry-default-signed.hap" "$ROOT/artifacts/$OUTPUT"
+echo "Built: $ROOT/artifacts/$OUTPUT"
+
+if [[ "${INSTALL:-0}" == "1" ]]; then
+  HDC="$DEVECO_SDK/default/openharmony/toolchains/hdc"
+  "$HDC" install -r "$ROOT/artifacts/$OUTPUT"
+  "$HDC" shell aa start -a EntryAbility -b com.tomuch.tomuch
+fi
