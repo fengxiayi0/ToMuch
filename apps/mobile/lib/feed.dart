@@ -4117,7 +4117,7 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
                   const SizedBox(height: 4),
                   Text(
                     entry.description.trim(),
-                    maxLines: 2,
+                    maxLines: _titleExpanded ? 6 : 2,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       color: AppColors.white70,
