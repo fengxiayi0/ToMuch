@@ -229,6 +229,7 @@ class _GlassBottomBar extends StatelessWidget {
               borderRadius: BorderRadius.circular(_navHeight / 2),
               child: GlassBlur(
                 blur: 22,
+                tier: GlassSurfaceTier.navigation,
                 child: Container(
                   height: _navHeight,
                   decoration: BoxDecoration(

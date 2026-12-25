@@ -375,16 +375,23 @@ class GlassScaffold extends StatelessWidget {
 /// Backdrop blur that can be disabled on platforms where blurring the moving
 /// video under translucent chrome is too expensive.
 class GlassBlur extends StatelessWidget {
-  const GlassBlur({super.key, required this.blur, required this.child});
+  const GlassBlur({
+    super.key,
+    required this.blur,
+    required this.child,
+    this.tier = GlassSurfaceTier.navigation,
+  });
 
   final double blur;
   final Widget child;
+  final GlassSurfaceTier tier;
 
   @override
   Widget build(BuildContext context) {
-    if (!kUseGlassBlur) return child;
+    if (!GlassPolicy.allowsBlur(tier)) return child;
+    final sigma = blur.clamp(0.0, GlassPolicy.maxBlurSigma).toDouble();
     return BackdropFilter(
-      filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+      filter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
       child: child,
     );
   }
@@ -398,6 +405,7 @@ class GlassPanel extends StatelessWidget {
     this.padding = EdgeInsets.zero,
     this.borderRadius = const BorderRadius.all(Radius.circular(AppRadius.xxl)),
     this.blur = 24,
+    this.tier = GlassSurfaceTier.globalPanel,
     this.onTap,
   });
 
@@ -406,6 +414,7 @@ class GlassPanel extends StatelessWidget {
   final EdgeInsetsGeometry padding;
   final BorderRadius borderRadius;
   final double blur;
+  final GlassSurfaceTier tier;
   final VoidCallback? onTap;
 
   @override
@@ -455,9 +464,12 @@ class GlassPanel extends StatelessWidget {
                 ),
                 child: Material(color: Colors.transparent, child: tappable),
               );
-              if (!kUseGlassBlur) return content;
+              if (!GlassPolicy.allowsBlur(tier)) return content;
+              final sigma = blur
+                  .clamp(0.0, GlassPolicy.maxBlurSigma)
+                  .toDouble();
               return BackdropFilter(
-                filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+                filter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
                 child: content,
               );
             },
