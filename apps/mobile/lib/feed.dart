@@ -5061,7 +5061,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
 
   bool get _canSend => widget.item.isDouyin
       ? DouyinSession.isLoggedIn && DouyinSession.hasTicketGuard
-      : BilibiliSession.isLoggedIn;
+      : BilibiliSession.isLoggedIn && BilibiliSession.canWrite;
 
   String get _hint {
     if (widget.item.isDouyin) {
@@ -5071,6 +5071,9 @@ class _CommentsSheetState extends State<CommentsSheet> {
       return '发一条友善的评论';
     }
     if (!BilibiliSession.isLoggedIn) return '登录 B站后可发评论';
+    if (!BilibiliSession.canWrite) {
+      return 'B站登录态不完整（缺少 csrf 凭据），请到「我的」重新登录 B站';
+    }
     return '发一条友善的评论';
   }
 
@@ -5699,7 +5702,7 @@ class _RepliesSheetState extends State<RepliesSheet> {
 
   bool get _canSend => widget.item.isDouyin
       ? DouyinSession.isLoggedIn && DouyinSession.hasTicketGuard
-      : BilibiliSession.isLoggedIn;
+      : BilibiliSession.isLoggedIn && BilibiliSession.canWrite;
 
   String get _hint {
     if (widget.item.isDouyin) {
@@ -5709,6 +5712,9 @@ class _RepliesSheetState extends State<RepliesSheet> {
       return '回复 ${widget.root.userName}';
     }
     if (!BilibiliSession.isLoggedIn) return '登录 B站后可回复';
+    if (!BilibiliSession.canWrite) {
+      return 'B站登录态不完整（缺少 csrf 凭据），请到「我的」重新登录 B站';
+    }
     return '回复 ${widget.root.userName}';
   }
 
