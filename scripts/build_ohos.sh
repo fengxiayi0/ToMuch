@@ -35,6 +35,17 @@ rsync -a --delete \
   --exclude .idea \
   "$ROOT/apps/mobile/" "$STAGE/"
 
+# Embed the source revision in the HAP so release artifacts can be tied back
+# to a commit even when the install package itself is not readable from hdc.
+COMMIT="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
+WORKTREE_STATE="$(git -C "$ROOT" status --porcelain 2>/dev/null | head -1)"
+mkdir -p "$STAGE/ohos/entry/src/main/resources/rawfile"
+{
+  echo "commit=$COMMIT"
+  echo "built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  echo "worktree=$([ -z "$WORKTREE_STATE" ] && echo clean || echo dirty)"
+} > "$STAGE/ohos/entry/src/main/resources/rawfile/build-commit.txt"
+
 MODE="${BUILD_MODE:-debug}"
 case "$MODE" in
   debug)   FLUTTER_MODE="--debug";   OUTPUT="tomuch-debug.hap" ;;
