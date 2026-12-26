@@ -24,6 +24,7 @@ import 'glass.dart';
 import 'comment_prefetch.dart';
 import 'login_errors.dart';
 import 'platform_web_login.dart';
+import 'douyin_sms_login_page.dart';
 import 'sms_login_page.dart';
 import 'video_view_type.dart';
 import 'reading.dart';
@@ -6230,8 +6231,8 @@ class _DouyinLoginCardState extends State<DouyinLoginCard> {
                       loggedIn
                           ? (DouyinSession.hasTicketGuard
                                 ? '已登录'
-                                : '已登录 · 写操作证书缺失，请重新登录')
-                          : '扫码 / 网页登录',
+                                : '已登录 · 写操作证书缺失，请使用手机号或扫码重新登录')
+                          : '扫码 / 手机号登录',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ],
@@ -6328,7 +6329,8 @@ class _LoginMethodsNotice extends StatelessWidget {
               avatar: Icon(Icons.qr_code_2_rounded, size: AppIconSize.xs),
               label: Text('扫码登录'),
             ),
-            ActionChip(label: const Text('账号密码'), onPressed: onWebLogin),
+            if (onWebLogin != null)
+              ActionChip(label: const Text('账号密码'), onPressed: onWebLogin),
             ActionChip(
               label: const Text('手机号'),
               onPressed: onSmsLogin ?? onWebLogin,
@@ -6339,6 +6341,8 @@ class _LoginMethodsNotice extends StatelessWidget {
         Text(
           platform == 'bilibili' && onSmsLogin != null
               ? '手机号短信登录在 ToMuch 内完成：短信由 B站官方接口发送，极验在应用内完成；账号密码仍由平台网页处理。'
+              : platform == 'douyin' && onSmsLogin != null
+              ? '手机号短信登录在 ToMuch 内完成；账号密码仍由抖音官方网页处理，但网页会话无法取得写操作证书，评论/私信等写操作请使用手机号或扫码登录。若平台要求二次验证，会提示改用扫码登录。'
               : platform == 'douyin'
               ? '账号密码 / 手机号在抖音官方网页内完成安全验证后保存网页会话；互动写操作仍可能受平台票据/风控限制。'
               : '账号密码 / 手机号在平台网页内完成安全验证后，会自动保存登录会话。',
@@ -6411,6 +6415,22 @@ class _DouyinLoginPageState extends State<DouyinLoginPage>
     }
   }
 
+  Future<void> _openSmsLogin() async {
+    _timer?.cancel();
+    _timer = null;
+    final ok = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(builder: (_) => const DouyinSmsLoginPage()),
+    );
+    if (!mounted) return;
+    if (ok == true) {
+      Navigator.of(context).pop(true);
+      return;
+    }
+    if (_qrUrl != null && _timer == null) {
+      _timer = Timer.periodic(const Duration(seconds: 5), (_) => _poll());
+    }
+  }
+
   Future<void> _start() async {
     if (_starting) return;
     _timer?.cancel();
@@ -6469,10 +6489,13 @@ class _DouyinLoginPageState extends State<DouyinLoginPage>
         }
         await DouyinSession.saveFromRust();
         if (!mounted) return;
-        final hasServerCert = decoded['hasServerCert'] == true;
-        setState(
-          () => _status = hasServerCert ? '登录成功' : '登录成功，但写操作证书缺失，请重新登录',
-        );
+        if (!DouyinSession.hasTicketGuard) {
+          setState(
+            () => _status = '扫码已确认，但平台未下发完整写操作证书，未完成登录；请刷新二维码重试或使用手机号登录',
+          );
+          return;
+        }
+        setState(() => _status = '登录成功');
         await Future<void>.delayed(const Duration(milliseconds: 600));
         if (mounted) Navigator.of(context).pop(true);
       }
@@ -6499,6 +6522,7 @@ class _DouyinLoginPageState extends State<DouyinLoginPage>
               _LoginMethodsNotice(
                 platform: 'douyin',
                 onWebLogin: _openWebLogin,
+                onSmsLogin: _openSmsLogin,
               ),
               const SizedBox(height: 18),
               if (url != null)

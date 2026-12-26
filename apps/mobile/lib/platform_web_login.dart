@@ -163,7 +163,16 @@ class _PlatformWebLoginPageState extends State<PlatformWebLoginPage> {
           }
           return;
         }
-        await _done('抖音网页登录成功（部分互动能力受平台风控限制）');
+        if (!DouyinSession.hasTicketGuard) {
+          if (mounted) {
+            setState(
+              () => _status =
+                  '已获取网页会话，但未取得写操作证书（TicketGuard）。网页登录无法补齐证书，请返回使用手机号或扫码登录。',
+            );
+          }
+          return;
+        }
+        await _done('抖音网页登录成功');
       } else {
         final cookies = await _cookiesFor('https://www.douyu.com');
         final uid = cookies['acf_uid'] ?? '';
@@ -219,12 +228,14 @@ class _PlatformWebLoginPageState extends State<PlatformWebLoginPage> {
             child: Text(_status),
           ),
           Expanded(child: WebViewWidget(controller: _controller)),
-          const SafeArea(
+          SafeArea(
             top: false,
             child: Padding(
-              padding: EdgeInsets.all(10),
+              padding: const EdgeInsets.all(10),
               child: Text(
-                '账号密码和手机号登录由平台网页自行处理验证；登录成功会自动保存会话，若未自动识别请点右上角“完成登录”。',
+                widget.platform == 'douyin'
+                    ? '抖音网页登录只能保存网页会话，不能生成写操作证书；评论、私信等写操作请返回使用手机号或扫码登录。'
+                    : '账号密码和手机号登录由平台网页自行处理验证；登录成功会自动保存会话，若未自动识别请点右上角“完成登录”。',
                 textAlign: TextAlign.center,
               ),
             ),

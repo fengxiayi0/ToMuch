@@ -9,7 +9,7 @@ String douyinQrErrorText(Object? code, String message) {
   final suffix = detail.isEmpty ? '' : '（$detail）';
   if (numeric == 7) return '请求过于频繁，请稍后刷新二维码';
   if (numeric == 2046) {
-    return '抖音触发风控（2046）：请等待 5–10 分钟，或切换网络后刷新二维码$suffix';
+    return '抖音触发风控（2046，需二次验证）：请改用手机号登录，或等待 5–10 分钟/切换网络后刷新二维码$suffix';
   }
   return '登录状态异常：${code ?? '未知'}$suffix';
 }

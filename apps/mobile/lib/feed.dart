@@ -7199,7 +7199,7 @@ class _RepliesSheetState extends State<RepliesSheet> {
     if (widget.item.isDouyin) {
       if (!DouyinSession.isLoggedIn) return '登录抖音后可回复';
       if (!DouyinSession.hasTicketGuard)
-        return '抖音登录态不完整（缺少 TicketGuard 证书），请到「我的」重新登录抖音';
+        return '抖音登录态不完整（缺少 TicketGuard 证书），请到「我的」用手机号或扫码重新登录抖音';
       return '回复 ${widget.root.userName}';
     }
     if (!BilibiliSession.isLoggedIn) return '登录 B站后可回复';

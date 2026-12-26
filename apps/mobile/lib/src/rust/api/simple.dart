@@ -435,6 +435,20 @@ Future<String> douyinLoginStartJson() =>
 Future<String> douyinLoginPollJson() =>
     RustLib.instance.api.crateApiSimpleDouyinLoginPollJson();
 
+Future<String> douyinSmsStartJson() =>
+    RustLib.instance.api.crateApiSimpleDouyinSmsStartJson();
+
+Future<String> douyinSmsSendCodeJson({required String phone}) =>
+    RustLib.instance.api.crateApiSimpleDouyinSmsSendCodeJson(phone: phone);
+
+Future<String> douyinSmsLoginJson({
+  required String phone,
+  required String code,
+}) => RustLib.instance.api.crateApiSimpleDouyinSmsLoginJson(
+  phone: phone,
+  code: code,
+);
+
 String douyinSessionStatusJson() =>
     RustLib.instance.api.crateApiSimpleDouyinSessionStatusJson();
 

@@ -407,6 +407,21 @@ pub async fn douyin_login_poll_json() -> Result<String, String> {
     archipelago_core::douyin_login::login_poll_json().await
 }
 
+#[flutter_rust_bridge::frb]
+pub async fn douyin_sms_start_json() -> Result<String, String> {
+    archipelago_core::douyin_login::sms_start_json().await
+}
+
+#[flutter_rust_bridge::frb]
+pub async fn douyin_sms_send_code_json(phone: String) -> Result<String, String> {
+    archipelago_core::douyin_login::sms_send_code_json(phone).await
+}
+
+#[flutter_rust_bridge::frb]
+pub async fn douyin_sms_login_json(phone: String, code: String) -> Result<String, String> {
+    archipelago_core::douyin_login::sms_login_json(phone, code).await
+}
+
 #[flutter_rust_bridge::frb(sync)]
 pub fn douyin_session_status_json() -> String {
     archipelago_core::douyin_login::session_status_json()

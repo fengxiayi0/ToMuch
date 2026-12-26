@@ -167,7 +167,7 @@ class DouyuSession {
 
 class DouyinSession {
   static const String ticketGuardMissingMessage =
-      '抖音登录态不完整（缺少 TicketGuard 证书），请到「我的」重新登录抖音';
+      '抖音登录态不完整（缺少 TicketGuard 证书），请到「我的」用手机号或扫码重新登录抖音';
   static Map<String, dynamic>? _data;
 
   static bool get isLoggedIn => _data != null;

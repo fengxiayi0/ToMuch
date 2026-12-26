@@ -42,6 +42,8 @@ const CHALLENGE_PATH: &str = "/passport/web/challenge/";
 const GUIDING_PATH: &str = "/passport/general/login_guiding_strategy/";
 const SEC_TS_PATH: &str = "/passport/user_info/get_sec_ts/";
 const SERVER_CERT_PATH: &str = "/passport/ticket_guard/get_client_cert/";
+const SEND_SMS_PATH: &str = "/passport/web/send_code/";
+const SMS_LOGIN_PATH: &str = "/passport/web/sms_login/";
 const CHALLENGE_BODY: &str = include_str!("douyin_challenge_body.txt");
 
 const BROWSER_PARAMS: [(&str, &str); 28] = [
@@ -294,10 +296,64 @@ const TICKET_GUARD_COOKIE_ORDER: &[&str] = &[
     "bd_ticket_guard_regenerate_keys_time",
 ];
 
+const SMS_COOKIE_ORDER: &[&str] = &[
+    "enter_pc_once",
+    "UIFID_TEMP",
+    "odin_tt",
+    "is_support_rtm_web_ts",
+    "hevc_supported",
+    "IsDouyinActive",
+    "home_can_add_dy_2_desktop",
+    "stream_recommend_feed_params",
+    "strategyABtestKey",
+    "is_dash_user",
+    "passport_csrf_token",
+    "passport_csrf_token_default",
+    "ttwid",
+    "biz_trace_id",
+    "__security_mc_1_s_sdk_crypt_sdk",
+    "bd_ticket_guard_regenerate_keys_time",
+    "bd_ticket_guard_client_data",
+    "bd_ticket_guard_client_web_domain",
+    "bd_ticket_guard_client_data_v2",
+    "sdk_source_info",
+    "bit_env",
+    "gulu_source_res",
+    "passport_auth_mix_state",
+];
+
+const SMS_LOGIN_COOKIE_ORDER: &[&str] = &[
+    "enter_pc_once",
+    "UIFID_TEMP",
+    "odin_tt",
+    "is_support_rtm_web_ts",
+    "hevc_supported",
+    "IsDouyinActive",
+    "home_can_add_dy_2_desktop",
+    "stream_recommend_feed_params",
+    "strategyABtestKey",
+    "is_dash_user",
+    "passport_csrf_token",
+    "passport_csrf_token_default",
+    "ttwid",
+    "biz_trace_id",
+    "__security_mc_1_s_sdk_crypt_sdk",
+    "bd_ticket_guard_regenerate_keys_time",
+    "bd_ticket_guard_client_data",
+    "bd_ticket_guard_client_web_domain",
+    "bd_ticket_guard_client_data_v2",
+    "sdk_source_info",
+    "bit_env",
+    "gulu_source_res",
+    "passport_auth_mix_state",
+];
+
 #[derive(Clone, Copy)]
 enum CookieScope {
     Challenge,
     Qr,
+    Sms,
+    SmsLogin,
     Ttwid,
     WwwTtwid,
     WwwGuiding,
@@ -380,6 +436,8 @@ impl Cookies {
         let names: &[&str] = match scope {
             CookieScope::Challenge => CHALLENGE_COOKIE_ORDER,
             CookieScope::Qr => QR_COOKIE_ORDER,
+            CookieScope::Sms => SMS_COOKIE_ORDER,
+            CookieScope::SmsLogin => SMS_LOGIN_COOKIE_ORDER,
             CookieScope::Ttwid => TTWID_COOKIE_ORDER,
             CookieScope::WwwTtwid => WWW_TTWID_COOKIE_ORDER,
             CookieScope::WwwGuiding => WWW_GUIDING_COOKIE_ORDER,
@@ -431,10 +489,15 @@ struct Reply {
 }
 
 static FLOW: OnceLock<AsyncMutex<Option<LoginFlow>>> = OnceLock::new();
+static SMS_FLOW: OnceLock<AsyncMutex<Option<LoginFlow>>> = OnceLock::new();
 static SESSION: OnceLock<StdMutex<Option<DouyinSession>>> = OnceLock::new();
 
 fn flow_cell() -> &'static AsyncMutex<Option<LoginFlow>> {
     FLOW.get_or_init(|| AsyncMutex::new(None))
+}
+
+fn sms_flow_cell() -> &'static AsyncMutex<Option<LoginFlow>> {
+    SMS_FLOW.get_or_init(|| AsyncMutex::new(None))
 }
 
 fn session_cell() -> &'static StdMutex<Option<DouyinSession>> {
@@ -1637,47 +1700,52 @@ fn build_session(flow: &LoginFlow) -> DouyinSession {
     }
 }
 
+async fn bootstrap_login_flow(flow: &mut LoginFlow) -> Vec<String> {
+    let mut warnings: Vec<String> = Vec::new();
+    if let Err(error) = fetch_homepage(flow).await {
+        eprintln!("douyin login homepage: {error}");
+        warnings.push("homepage".to_string());
+    }
+    if flow.cookies.get("ttwid").is_none() {
+        if let Err(error) = register_ttwid(flow).await {
+            eprintln!("douyin login ttwid register: {error}");
+            warnings.push("ttwid_register".to_string());
+        }
+    }
+    if let Err(error) = check_ttwid_www(flow).await {
+        eprintln!("douyin login ttwid www: {error}");
+        warnings.push("ttwid_www".to_string());
+    }
+    if let Err(error) = check_ttwid_login(flow).await {
+        eprintln!("douyin login ttwid login: {error}");
+        warnings.push("ttwid_login".to_string());
+    }
+    if let Err(error) = login_guiding_strategy(flow).await {
+        eprintln!("douyin login guiding: {error}");
+        warnings.push("guiding".to_string());
+    }
+    if let Err(error) = get_sec_ts(flow).await {
+        eprintln!("douyin login get_sec_ts: {error}");
+        warnings.push("sec_ts".to_string());
+    }
+    if let Err(error) = challenge(flow).await {
+        eprintln!("douyin login challenge: {error}");
+        warnings.push("challenge".to_string());
+    }
+    if let Err(error) = fetch_server_cert(flow).await {
+        eprintln!("douyin login server cert: {error}");
+        warnings.push("server_cert".to_string());
+    }
+    warnings
+}
+
 pub async fn login_start_json() -> Result<String, String> {
     {
         let mut guard = flow_cell().lock().await;
         *guard = None;
     }
     let mut flow = LoginFlow::new()?;
-    let mut warnings = Vec::new();
-    if let Err(error) = fetch_homepage(&mut flow).await {
-        eprintln!("douyin login homepage: {error}");
-        warnings.push("homepage");
-    }
-    if flow.cookies.get("ttwid").is_none() {
-        if let Err(error) = register_ttwid(&mut flow).await {
-            eprintln!("douyin login ttwid register: {error}");
-            warnings.push("ttwid_register");
-        }
-    }
-    if let Err(error) = check_ttwid_www(&mut flow).await {
-        eprintln!("douyin login ttwid www: {error}");
-        warnings.push("ttwid_www");
-    }
-    if let Err(error) = check_ttwid_login(&mut flow).await {
-        eprintln!("douyin login ttwid login: {error}");
-        warnings.push("ttwid_login");
-    }
-    if let Err(error) = login_guiding_strategy(&mut flow).await {
-        eprintln!("douyin login guiding: {error}");
-        warnings.push("guiding");
-    }
-    if let Err(error) = get_sec_ts(&mut flow).await {
-        eprintln!("douyin login get_sec_ts: {error}");
-        warnings.push("sec_ts");
-    }
-    if let Err(error) = challenge(&mut flow).await {
-        eprintln!("douyin login challenge: {error}");
-        warnings.push("challenge");
-    }
-    if let Err(error) = fetch_server_cert(&mut flow).await {
-        eprintln!("douyin login server cert: {error}");
-        warnings.push("server_cert");
-    }
+    let warnings = bootstrap_login_flow(&mut flow).await;
     let (url, token) = get_qrcode(&mut flow).await?;
     let expires_in = 55;
     {
@@ -1689,6 +1757,224 @@ pub async fn login_start_json() -> Result<String, String> {
         "token": token,
         "expiresIn": expires_in,
         "warnings": warnings,
+    })
+    .to_string())
+}
+
+/// Prepare the passport-web SMS login environment without requesting a QR
+/// code. The same flow must be reused for send_code and sms_login so the
+/// risk-control state, ticket-guard key and CSRF cookies stay bound together.
+pub async fn sms_start_json() -> Result<String, String> {
+    {
+        let mut guard = sms_flow_cell().lock().await;
+        *guard = None;
+    }
+    let mut flow = LoginFlow::new()?;
+    let warnings = bootstrap_login_flow(&mut flow).await;
+    {
+        let mut guard = sms_flow_cell().lock().await;
+        *guard = Some(flow);
+    }
+    Ok(json!({
+        "message": "success",
+        "warnings": warnings,
+    })
+    .to_string())
+}
+
+fn sms_phone(phone: &str) -> Result<String, String> {
+    let raw = phone.trim();
+    let without_country = raw
+        .strip_prefix("+86")
+        .or_else(|| raw.strip_prefix("86"))
+        .unwrap_or(raw);
+    let digits = without_country
+        .chars()
+        .filter(char::is_ascii_digit)
+        .collect::<String>();
+    if digits.len() != 11
+        || !digits.starts_with('1')
+        || !matches!(digits.as_bytes().get(1), Some(b'3'..=b'9'))
+    {
+        return Err("请输入 11 位中国大陆手机号".to_string());
+    }
+    Ok(format!("+86 {digits}"))
+}
+
+fn sms_code(code: &str) -> Result<String, String> {
+    let digits = code.trim();
+    if digits.len() != 6 || !digits.chars().all(|char| char.is_ascii_digit()) {
+        return Err("请输入 6 位短信验证码".to_string());
+    }
+    Ok(digits.to_string())
+}
+
+fn passport_error_code(value: &Value) -> i64 {
+    value
+        .pointer("/data/error_code")
+        .and_then(Value::as_i64)
+        .or_else(|| value.get("error_code").and_then(Value::as_i64))
+        .unwrap_or(0)
+}
+
+fn passport_error_message(value: &Value) -> String {
+    value
+        .pointer("/data/description")
+        .and_then(Value::as_str)
+        .or_else(|| value.get("description").and_then(Value::as_str))
+        .or_else(|| value.get("message").and_then(Value::as_str))
+        .unwrap_or("")
+        .to_string()
+}
+
+pub async fn sms_send_code_json(phone: String) -> Result<String, String> {
+    let phone = sms_phone(&phone)?;
+    let mut guard = sms_flow_cell().lock().await;
+    let flow = guard
+        .as_mut()
+        .ok_or_else(|| "抖音手机号登录尚未准备好，请返回重试".to_string())?;
+    let body = vec![
+        ("is6Digits".to_string(), "1".to_string()),
+        ("mix_mode".to_string(), "1".to_string()),
+        ("mobile".to_string(), passport_encrypt(&phone)),
+        ("type".to_string(), passport_encrypt("24")),
+        ("fixed_mix_mode".to_string(), "1".to_string()),
+    ];
+    let extra = vec![(
+        "is_from_iesaccountsaas".to_string(),
+        "1".to_string(),
+    )];
+    let pairs = passport_query(
+        flow,
+        &extra,
+        &body,
+        true,
+        true,
+        true,
+        AbogusHost::Login,
+    )?;
+    let url = form_url(&format!("{LOGIN_URL}{SEND_SMS_PATH}"), &pairs);
+    let headers = passport_headers(flow, SEND_SMS_PATH, true, CookieScope::Sms);
+    let reply = send(
+        flow,
+        Method::POST,
+        &url,
+        headers,
+        Some(encode_form_pairs(&body)),
+    )
+    .await?;
+    let value = json_body(&reply);
+    let error_code = passport_error_code(&value);
+    let ok = reply.status < 400 && error_code == 0;
+    if !ok {
+        eprintln!(
+            "douyin sms send_code: http={} error_code={} message={}",
+            reply.status,
+            error_code,
+            passport_error_message(&value)
+        );
+    }
+    Ok(json!({
+        "ok": ok,
+        "httpStatus": reply.status,
+        "errorCode": error_code,
+        "message": passport_error_message(&value),
+        "mobile": value.pointer("/data/mobile").and_then(Value::as_str),
+    })
+    .to_string())
+}
+
+pub async fn sms_login_json(phone: String, code: String) -> Result<String, String> {
+    let phone = sms_phone(&phone)?;
+    let code = sms_code(&code)?;
+    let mut guard = sms_flow_cell().lock().await;
+    let flow = guard
+        .as_mut()
+        .ok_or_else(|| "抖音手机号登录尚未准备好，请返回重试".to_string())?;
+    let body = vec![
+        ("service".to_string(), HOME_URL.to_string()),
+        ("mix_mode".to_string(), "1".to_string()),
+        ("mobile".to_string(), passport_encrypt(&phone)),
+        ("code".to_string(), passport_encrypt(&code)),
+        ("fixed_mix_mode".to_string(), "1".to_string()),
+    ];
+    let extra = vec![(
+        "is_from_iesaccountsaas".to_string(),
+        "1".to_string(),
+    )];
+    let pairs = passport_query(
+        flow,
+        &extra,
+        &body,
+        true,
+        true,
+        true,
+        AbogusHost::Login,
+    )?;
+    let url = form_url(&format!("{LOGIN_URL}{SMS_LOGIN_PATH}"), &pairs);
+    let headers = passport_headers(flow, SMS_LOGIN_PATH, true, CookieScope::SmsLogin);
+    let reply = send(
+        flow,
+        Method::POST,
+        &url,
+        headers,
+        Some(encode_form_pairs(&body)),
+    )
+    .await?;
+    let value = json_body(&reply);
+    let error_code = passport_error_code(&value);
+    if reply.status >= 400 || error_code != 0 {
+        return Ok(json!({
+            "status": "error",
+            "loggedIn": false,
+            "hasTicketGuard": false,
+            "hasServerCert": false,
+            "httpStatus": reply.status,
+            "errorCode": error_code,
+            "message": passport_error_message(&value),
+        })
+        .to_string());
+    }
+    let redirect = value
+        .pointer("/data/redirect_url")
+        .and_then(Value::as_str)
+        .or_else(|| value.get("redirect_url").and_then(Value::as_str))
+        .unwrap_or("");
+    if !redirect.is_empty() {
+        if let Err(error) = follow_login_redirect(flow, redirect).await {
+            eprintln!("douyin sms login redirect: {error}");
+        }
+    }
+    collect_post_login_cookies(flow).await;
+    verify_client_cert(flow);
+    if let Err(error) = fetch_server_cert(flow).await {
+        eprintln!("douyin sms login server cert retry: {error}");
+    }
+    let session = build_session(flow);
+    let has_session = session.has_session_cookie();
+    let has_ticket = ticket_guard_ready(
+        &session.ticket,
+        &session.ts_sign,
+        session.server_cert.as_deref(),
+    );
+    if has_session {
+        if let Ok(mut guard) = session_cell().lock() {
+            *guard = Some(session);
+        }
+    }
+    let has_server_cert = flow
+        .server_cert
+        .as_deref()
+        .is_some_and(|value| !value.is_empty());
+    *guard = None;
+    Ok(json!({
+        "status": if has_session { "confirmed" } else { "error" },
+        "loggedIn": has_session,
+        "hasTicketGuard": has_ticket,
+        "hasServerCert": has_server_cert,
+        "httpStatus": reply.status,
+        "errorCode": 0,
+        "message": if has_session { "" } else { "登录响应没有建立会话" },
     })
     .to_string())
 }
@@ -1829,6 +2115,10 @@ pub fn session_import_json(input: String) -> Result<String, String> {
 pub async fn logout_json() -> Result<String, String> {
     {
         let mut guard = flow_cell().lock().await;
+        *guard = None;
+    }
+    {
+        let mut guard = sms_flow_cell().lock().await;
         *guard = None;
     }
     {
@@ -3441,5 +3731,39 @@ mod ticket_guard_tests {
         assert!(!ticket_guard_ready("t", "", Some("cert")));
         assert!(!ticket_guard_ready("t", "s", None));
         assert!(!ticket_guard_ready("t", "s", Some("")));
+    }
+}
+
+#[cfg(test)]
+mod sms_login_tests {
+    use super::{passport_encrypt, passport_error_code, sms_code, sms_phone};
+    use serde_json::json;
+
+    #[test]
+    fn sms_phone_formats_mainland_number() {
+        assert_eq!(sms_phone("13800000000").unwrap(), "+86 13800000000");
+        assert_eq!(sms_phone("+86 13800000000").unwrap(), "+86 13800000000");
+        assert!(sms_phone("12800000000").is_err());
+        assert!(sms_phone("1380000").is_err());
+        assert!(sms_phone("23800000000").is_err());
+    }
+
+    #[test]
+    fn sms_code_requires_six_digits() {
+        assert_eq!(sms_code("123456").unwrap(), "123456");
+        assert!(sms_code("12345").is_err());
+        assert!(sms_code("12345a").is_err());
+    }
+
+    #[test]
+    fn passport_encrypts_sms_type_to_browser_value() {
+        assert_eq!(passport_encrypt("24"), "3731");
+    }
+
+    #[test]
+    fn passport_error_code_reads_nested_and_top_level() {
+        assert_eq!(passport_error_code(&json!({"data": {"error_code": 1003}})), 1003);
+        assert_eq!(passport_error_code(&json!({"error_code": 2046})), 2046);
+        assert_eq!(passport_error_code(&json!({"message": "success"})), 0);
     }
 }
