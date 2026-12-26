@@ -101,6 +101,31 @@ void main() {
     expect(items.first.url, contains('s.weibo.com'));
   });
 
+  test('round-trips reading item json for disk cache', () {
+    const item = ReadingItem(
+      platform: ReadingPlatform.zhihu,
+      title: '缓存标题',
+      url: 'https://www.zhihu.com/question/2',
+      rank: 2,
+      summary: '缓存摘要',
+      hot: '123 万热度',
+      cover: 'https://pic.example/2.png',
+      author: '作者',
+      publishedAt: '2026/12/26 08:37',
+      meta: '12 回答 · 3 关注',
+    );
+    final restored = ReadingItem.fromJson(item.toJson());
+    expect(restored.platform, ReadingPlatform.zhihu);
+    expect(restored.title, '缓存标题');
+    expect(restored.url, item.url);
+    expect(restored.rank, 2);
+    expect(restored.summary, '缓存摘要');
+    expect(restored.cover, item.cover);
+    expect(restored.author, '作者');
+    expect(restored.publishedAt, '2026/12/26 08:37');
+    expect(restored.meta, '12 回答 · 3 关注');
+  });
+
   test('throws when upstream reports an error', () {
     expect(
       () => parseReadingPayload('zhihu', {

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import 'design_tokens.dart';
@@ -65,7 +66,40 @@ class ReadingItem {
     if (meta.isNotEmpty) meta,
     if (publishedAt.isNotEmpty) publishedAt,
   ].join(' · ');
+
+  Map<String, dynamic> toJson() => {
+    'platform': platform.key,
+    'title': title,
+    'url': url,
+    'rank': rank,
+    'summary': summary,
+    'hot': hot,
+    'cover': cover,
+    'author': author,
+    'publishedAt': publishedAt,
+    'meta': meta,
+  };
+
+  factory ReadingItem.fromJson(Map<String, dynamic> json) => ReadingItem(
+    platform: _readingPlatformFromKey(json['platform']?.toString() ?? ''),
+    title: (json['title'] ?? '').toString(),
+    url: (json['url'] ?? '').toString(),
+    rank: (json['rank'] as num?)?.toInt() ?? 0,
+    summary: (json['summary'] ?? '').toString(),
+    hot: (json['hot'] ?? '').toString(),
+    cover: (json['cover'] ?? '').toString(),
+    author: (json['author'] ?? '').toString(),
+    publishedAt: (json['publishedAt'] ?? '').toString(),
+    meta: (json['meta'] ?? '').toString(),
+  );
 }
+
+ReadingPlatform _readingPlatformFromKey(String key) => switch (key) {
+  'zhihu' => ReadingPlatform.zhihu,
+  'weibo' => ReadingPlatform.weibo,
+  'xiaohongshu' => ReadingPlatform.xiaohongshu,
+  _ => ReadingPlatform.all,
+};
 
 class ReadingFetchResult {
   const ReadingFetchResult({required this.items, required this.errors});
@@ -74,6 +108,29 @@ class ReadingFetchResult {
   final Map<ReadingPlatform, String> errors;
 
   bool get hasError => errors.isNotEmpty;
+
+  Map<String, dynamic> toJson() => {
+    'items': [for (final item in items) item.toJson()],
+    'errors': {for (final entry in errors.entries) entry.key.key: entry.value},
+  };
+
+  factory ReadingFetchResult.fromJson(Map<String, dynamic> json) {
+    final items = (json['items'] as List? ?? const [])
+        .whereType<Map>()
+        .map((row) => ReadingItem.fromJson(row.cast<String, dynamic>()))
+        .where((item) => item.title.isNotEmpty)
+        .toList(growable: false);
+    final errors = <ReadingPlatform, String>{};
+    final rawErrors = json['errors'];
+    if (rawErrors is Map) {
+      for (final entry in rawErrors.entries) {
+        final platform = _readingPlatformFromKey(entry.key.toString());
+        if (platform == ReadingPlatform.all) continue;
+        errors[platform] = entry.value.toString();
+      }
+    }
+    return ReadingFetchResult(items: items, errors: errors);
+  }
 }
 
 List<ReadingItem> parseReadingPayload(String platformKey, dynamic decoded) {
@@ -219,10 +276,21 @@ List<ReadingItem> parseWeiboHotPayload(dynamic decoded) {
 }
 
 class ReadingCache {
+  static const _fileName = 'archipelago_reading_cache.json';
   static final Map<ReadingPlatform, ReadingFetchResult> _results = {};
-  static ReadingPlatform lastPlatform = ReadingPlatform.all;
+  static ReadingPlatform _lastPlatform = ReadingPlatform.all;
   static const Duration maxAge = Duration(minutes: 10);
   static DateTime? _updatedAt;
+  static bool _loaded = false;
+  static Future<void> _writeChain = Future<void>.value();
+
+  static ReadingPlatform get lastPlatform => _lastPlatform;
+
+  static set lastPlatform(ReadingPlatform value) {
+    if (_lastPlatform == value) return;
+    _lastPlatform = value;
+    _schedulePersist();
+  }
 
   static ReadingFetchResult? get(ReadingPlatform platform) {
     final updated = _updatedAt;
@@ -236,6 +304,69 @@ class ReadingCache {
     if (result.items.isEmpty) return;
     _results[platform] = result;
     _updatedAt = DateTime.now();
+    _schedulePersist();
+  }
+
+  static Future<void> load() async {
+    if (_loaded) return;
+    _loaded = true;
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final file = File('${dir.path}/$_fileName');
+      if (!await file.exists()) return;
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is! Map) return;
+      final savedPlatform = _readingPlatformFromKey(
+        decoded['lastPlatform']?.toString() ?? '',
+      );
+      if (savedPlatform != ReadingPlatform.all) {
+        _lastPlatform = savedPlatform;
+      }
+      final savedAt = DateTime.tryParse(decoded['savedAt']?.toString() ?? '');
+      if (savedAt == null || DateTime.now().difference(savedAt) > maxAge) {
+        return;
+      }
+      final platforms = decoded['platforms'];
+      if (platforms is! Map) return;
+      var restored = false;
+      for (final platform in ReadingPlatform.values) {
+        if (platform == ReadingPlatform.all) continue;
+        final raw = platforms[platform.key];
+        if (raw is! Map) continue;
+        final result = ReadingFetchResult.fromJson(raw.cast<String, dynamic>());
+        if (result.items.isEmpty) continue;
+        _results[platform] = result;
+        restored = true;
+      }
+      if (restored) _updatedAt = savedAt;
+    } catch (_) {
+      // Disk cache is an enhancement; network loading remains the source of truth.
+    }
+  }
+
+  static void _schedulePersist() {
+    _writeChain = _writeChain.then((_) => _persist()).catchError((_) {});
+  }
+
+  static Future<void> _persist() async {
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final file = File('${dir.path}/$_fileName');
+      final payload = <String, dynamic>{
+        'savedAt': (_updatedAt ?? DateTime.now()).toIso8601String(),
+        'lastPlatform': _lastPlatform.key,
+        'platforms': {
+          for (final entry in _results.entries)
+            entry.key.key: entry.value.toJson(),
+        },
+      };
+      final temp = File('${file.path}.tmp');
+      await temp.writeAsString(jsonEncode(payload), flush: true);
+      if (await file.exists()) await file.delete();
+      await temp.rename(file.path);
+    } catch (_) {
+      // Ignore cache write failures; the in-memory cache still works.
+    }
   }
 }
 
@@ -364,12 +495,19 @@ class ReadingFetcher {
   static Future<(List<ReadingItem>, String?, ReadingPlatform)> _fetchOne(
     ReadingPlatform platform,
   ) async {
-    // The direct Zhihu hot-list endpoint is more reliable than the shared
-    // aggregate host on HarmonyOS, so use it first and fall back to 60s.
     if (platform == ReadingPlatform.zhihu) {
+      // The direct endpoint is more reliable on HarmonyOS; the aggregate
+      // payload (cover / counts / time) is still used when direct fails.
       final direct = await _fetchZhihuDirect();
       if (direct.$1.isNotEmpty) return direct;
     }
+    return _fetchAggregate(platform);
+  }
+
+  static Future<(List<ReadingItem>, String?, ReadingPlatform)> _fetchAggregate(
+    ReadingPlatform platform, {
+    int maxAttempts = 2,
+  }) async {
     // HarmonyOS devices can have high packet loss / slow TLS handshakes to the
     // public aggregate host. Retry one transient transport failure before
     // surfacing an error so a single lost connection does not empty a source.
@@ -378,10 +516,9 @@ class ReadingFetcher {
     // hard error on HarmonyOS.
     String? lastError;
     final isXhs = platform == ReadingPlatform.xiaohongshu;
-    final attempts = 2;
     final connectTimeout = Duration(seconds: isXhs ? 20 : 10);
     final responseTimeout = Duration(seconds: isXhs ? 24 : 12);
-    for (var attempt = 0; attempt < attempts; attempt++) {
+    for (var attempt = 0; attempt < maxAttempts; attempt++) {
       final client = HttpClient()..connectionTimeout = connectTimeout;
       try {
         final request = await client.getUrl(Uri.parse(endpointFor(platform)));
@@ -398,7 +535,7 @@ class ReadingFetcher {
       } finally {
         client.close(force: true);
       }
-      if (attempt == 0) {
+      if (attempt + 1 < maxAttempts) {
         await Future<void>.delayed(const Duration(milliseconds: 350));
       }
     }

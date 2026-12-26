@@ -44,6 +44,7 @@ Future<void> main() async {
   await DouyinSession.load();
   await DouyuSession.load();
   await AppSettings.load();
+  await ReadingCache.load();
   await FavoriteStore.load();
   unawaited(VideoCacheService.instance.ensureReady());
   await VideoStats.load();
