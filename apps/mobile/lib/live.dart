@@ -9,6 +9,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:archipelago/src/rust/api/simple.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -63,6 +64,76 @@ String _formatLiveCount(int value) {
   return value.toString();
 }
 
+Map<String, String> _parseLiveQualityUrls(Object? raw) {
+  if (raw is! Map) return const {};
+  final urls = <String, String>{};
+  for (final entry in raw.entries) {
+    final key = entry.key.toString();
+    final url = _normalizeUrl(_text(entry.value));
+    if (key.isNotEmpty && url.isNotEmpty) urls[key] = url;
+  }
+  return urls;
+}
+
+const _liveQualityOrder = ['origin', 'high', 'standard', 'smooth'];
+
+String _liveQualityLabel(String value) {
+  switch (value) {
+    case 'origin':
+      return '原画';
+    case 'high':
+      return '高清';
+    case 'standard':
+      return '标清';
+    case 'smooth':
+      return '流畅';
+  }
+  return '高清';
+}
+
+String? _douyinQualityUrl(LiveRoom room, String quality) {
+  final keys = switch (quality) {
+    'origin' => const ['FULL_HD1', 'ORIGIN'],
+    'high' => const ['HD1'],
+    'standard' => const ['SD1'],
+    'smooth' => const ['SD2', 'LD1'],
+    _ => const <String>[],
+  };
+  for (final key in keys) {
+    final url = room.qualityUrls[key];
+    if (url != null && url.isNotEmpty) return url;
+  }
+  return null;
+}
+
+List<String> _availableLiveQualities(LiveRoom room) {
+  if (room.platform != 'douyin') {
+    return const ['origin', 'high', 'standard'];
+  }
+  final values = <String>[];
+  for (final value in _liveQualityOrder) {
+    if (_douyinQualityUrl(room, value) != null) values.add(value);
+  }
+  // Search-opened rooms do not carry the HLS map. Keep the current URL
+  // usable and present it as one quality choice instead of an empty sheet.
+  if (values.isEmpty) return const ['high'];
+  return values;
+}
+
+String _defaultLiveQuality(LiveRoom room) {
+  final desired = switch (AppSettings.quality.value) {
+    '1080p' => 'origin',
+    '480p' => 'standard',
+    _ => 'high',
+  };
+  final available = _availableLiveQualities(room);
+  if (available.contains(desired)) return desired;
+  for (final value in const ['high', 'origin', 'standard', 'smooth']) {
+    if (available.contains(value)) return value;
+  }
+  return available.first;
+}
+
 class LiveRoom {
   const LiveRoom({
     required this.platform,
@@ -76,6 +147,7 @@ class LiveRoom {
     required this.orientation,
     this.startedAt = 0,
     this.webRid = '',
+    this.qualityUrls = const {},
   });
 
   final String platform;
@@ -89,6 +161,7 @@ class LiveRoom {
   final int orientation;
   final int startedAt;
   final String webRid;
+  final Map<String, String> qualityUrls;
 
   bool get isDouyin => platform == 'douyin';
 
@@ -102,6 +175,7 @@ class LiveRoom {
       cover: _normalizeUrl(_text(json['cover'])),
       online: _asInt(json['online']),
       videoUrl: _normalizeUrl(_text(json['video_url'])),
+      qualityUrls: _parseLiveQualityUrls(json['video_urls']),
       orientation: _asInt(json['orientation']),
       startedAt: _asInt(json['started_at']),
       webRid: _text(json['web_rid']),
@@ -900,6 +974,8 @@ class _LiveRoomPageState extends State<LiveRoomPage>
   bool _sending = false;
   bool _polling = false;
   bool _fullscreen = false;
+  late String _liveQuality;
+  bool _qualitySheetOpen = false;
   bool _danmakuVisible = true;
   bool _fullscreenChrome = true;
   Timer? _fullscreenChromeTimer;
@@ -925,6 +1001,7 @@ class _LiveRoomPageState extends State<LiveRoomPage>
     WidgetsBinding.instance.addObserver(this);
     _appActive =
         WidgetsBinding.instance.lifecycleState != AppLifecycleState.paused;
+    _liveQuality = _defaultLiveQuality(widget.room);
     _start();
   }
 
@@ -1012,23 +1089,22 @@ class _LiveRoomPageState extends State<LiveRoomPage>
     );
   }
 
-  /// Live streams honour the same quality setting as VOD. Bilibili uses qn
-  /// (250 = 720p), Douyu uses rate (3 = 720p/超清); defaulting to 720p cuts
-  /// decode/network load on phones that were getting hot on 1080p60 streams.
+  /// Live quality starts from the global default but can be overridden inside
+  /// the room. Bilibili uses qn (250 = 720p), Douyu uses rate (3 = 720p/超清);
+  /// Douyin switches between the HLS renditions returned with the room.
   String _liveRequestRoomId() {
-    final quality = AppSettings.quality.value;
     switch (widget.room.platform) {
       case 'bilibili':
-        final qn = switch (quality) {
-          '1080p' => 400,
-          '480p' => 150,
+        final qn = switch (_liveQuality) {
+          'origin' => 400,
+          'standard' => 150,
           _ => 250,
         };
         return '${widget.room.roomId}|$qn';
       case 'douyu':
-        final rate = switch (quality) {
-          '1080p' => 4,
-          '480p' => 2,
+        final rate = switch (_liveQuality) {
+          'origin' => 4,
+          'standard' => 2,
           _ => 3,
         };
         return '${widget.room.roomId}|$rate';
@@ -1039,7 +1115,13 @@ class _LiveRoomPageState extends State<LiveRoomPage>
 
   Future<void> _start() async {
     final generation = ++_liveGeneration;
-    debugPrint('[live] start generation=$generation');
+    _timer?.cancel();
+    _timer = null;
+    final previous = _controller;
+    _controller = null;
+    if (previous != null) await _disposeLiveController(previous);
+    if (!mounted || generation != _liveGeneration) return;
+    debugPrint('[live] start generation=$generation quality=$_liveQuality');
     if (mounted) {
       setState(() {
         _loading = true;
@@ -1049,7 +1131,10 @@ class _LiveRoomPageState extends State<LiveRoomPage>
     }
     try {
       var url = widget.room.videoUrl;
-      if (widget.room.platform == 'bilibili') {
+      if (widget.room.isDouyin) {
+        final selected = _douyinQualityUrl(widget.room, _liveQuality);
+        if (selected != null && selected.isNotEmpty) url = selected;
+      } else if (widget.room.platform == 'bilibili') {
         final raw = await bilibiliLiveRoomJson(
           cookie: BilibiliSession.cookie ?? '',
           roomId: _liveRequestRoomId(),
@@ -1681,16 +1766,27 @@ class _LiveRoomPageState extends State<LiveRoomPage>
         ? controller.value.aspectRatio
         : 16 / 9;
     return PopScope(
-      canPop: !_fullscreen,
+      canPop: !_fullscreen && !_qualitySheetOpen,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _fullscreen) unawaited(_exitFullscreen());
+        if (didPop) return;
+        if (_qualitySheetOpen) {
+          _closeQualitySheet();
+          return;
+        }
+        if (_fullscreen) unawaited(_exitFullscreen());
       },
       child: Scaffold(
         backgroundColor: AppColors.black,
         resizeToAvoidBottomInset: true,
-        body: _fullscreen
-            ? _buildFullscreen(room, aspect)
-            : _buildPortrait(room, aspect),
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            _fullscreen
+                ? _buildFullscreen(room, aspect)
+                : _buildPortrait(room, aspect),
+            if (_qualitySheetOpen) _buildQualityOverlay(room),
+          ],
+        ),
       ),
     );
   }
@@ -1700,10 +1796,10 @@ class _LiveRoomPageState extends State<LiveRoomPage>
       builder: (context, constraints) {
         final width = constraints.maxWidth;
         final height = constraints.maxHeight;
-        // Keep the video directly under the top bar instead of reserving a
-        // fixed 20% of the screen. On portrait/vertical rooms that old gap was
-        // mostly empty black area and also pushed the chat overlay too low.
-        final topGap = MediaQuery.paddingOf(context).top + 64;
+        // The top bar now carries the anchor row plus a quality/viewer row.
+        // Reserve that height so floating danmaku and the video start below
+        // the chrome instead of colliding with the quality chip.
+        final topGap = MediaQuery.paddingOf(context).top + 106;
         final videoHeight = width / (aspect > 0 ? aspect : 16 / 9);
         // Start the chat fade below the video instead of over its last fifth.
         // Keep a small gap for rounding differences between the texture and
@@ -1780,7 +1876,10 @@ class _LiveRoomPageState extends State<LiveRoomPage>
               ),
             ),
           ),
-        _buildTopScrim(),
+        // The scrim belongs to the chrome: in immersive fullscreen it must
+        // disappear with the top bar/input instead of leaving a dark veil over
+        // the video.
+        if (!_fullscreen || _fullscreenChrome) _buildTopScrim(),
         if (_loading)
           const Center(
             child: CircularProgressIndicator(color: AppColors.white),
@@ -1877,6 +1976,216 @@ class _LiveRoomPageState extends State<LiveRoomPage>
     );
   }
 
+  void _openQualitySheet() {
+    if (_qualitySheetOpen) return;
+    if (_fullscreen) _fullscreenChromeTimer?.cancel();
+    setState(() => _qualitySheetOpen = true);
+  }
+
+  void _closeQualitySheet() {
+    if (!_qualitySheetOpen) return;
+    setState(() => _qualitySheetOpen = false);
+    if (_fullscreen) _scheduleFullscreenChromeHide();
+  }
+
+  Widget _buildQualityOverlay(LiveRoom room) {
+    final theme = Theme.of(context);
+    final options = _availableLiveQualities(room);
+    return Positioned.fill(
+      child: Material(
+        color: AppColors.black.withValues(alpha: 0.48),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: _closeQualitySheet,
+          child: SafeArea(
+            top: false,
+            child: Align(
+              alignment: Alignment.bottomCenter,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 420),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {},
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: AppColors.black.withValues(alpha: 0.72),
+                        borderRadius: BorderRadius.circular(AppRadius.sheet),
+                      ),
+                      child: GlassPanel(
+                        margin: EdgeInsets.zero,
+                        padding: const EdgeInsets.fromLTRB(16, 8, 12, 10),
+                        borderRadius: BorderRadius.circular(AppRadius.sheet),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Text(
+                                  '画质',
+                                  style: theme.textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                const Spacer(),
+                                IconButton(
+                                  tooltip: '关闭',
+                                  onPressed: _closeQualitySheet,
+                                  icon: const Icon(Icons.close_rounded),
+                                ),
+                              ],
+                            ),
+                            for (final value in options)
+                              InkWell(
+                                onTap: () {
+                                  _closeQualitySheet();
+                                  unawaited(_setLiveQuality(value));
+                                },
+                                borderRadius: BorderRadius.circular(
+                                  AppRadius.sm,
+                                ),
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    minHeight: 44,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          _liveQualityLabel(value),
+                                          style: theme.textTheme.bodyLarge
+                                              ?.copyWith(
+                                                fontWeight:
+                                                    value == _liveQuality
+                                                    ? FontWeight.w700
+                                                    : FontWeight.w500,
+                                                color: value == _liveQuality
+                                                    ? AppColors.white
+                                                    : AppColors.white70,
+                                              ),
+                                        ),
+                                      ),
+                                      if (value == _liveQuality)
+                                        const Icon(
+                                          Icons.check_rounded,
+                                          color: AppColors.livePink,
+                                          size: AppIconSize.sm,
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _setLiveQuality(String value) async {
+    if (value == _liveQuality) return;
+    if (!_availableLiveQualities(widget.room).contains(value)) return;
+    if (widget.room.isDouyin && _douyinQualityUrl(widget.room, value) == null) {
+      _showLiveMessage('当前直播源没有这个清晰度');
+      return;
+    }
+    setState(() => _liveQuality = value);
+    await _start();
+  }
+
+  Widget _buildQualityChip(LiveRoom room) {
+    final label = _liveQualityLabel(_liveQuality);
+    return Semantics(
+      button: true,
+      label: '画质，当前$label',
+      onTap: () => _openQualitySheet(),
+      excludeSemantics: true,
+      child: InkWell(
+        onTap: () => _openQualitySheet(),
+        borderRadius: BorderRadius.circular(AppRadius.pill),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            minWidth: AppLayout.touchTarget,
+            minHeight: AppLayout.touchTarget,
+          ),
+          child: Align(
+            widthFactor: 1,
+            heightFactor: 1,
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(10, 4, 6, 4),
+              decoration: BoxDecoration(
+                color: AppColors.black.withValues(alpha: 0.38),
+                borderRadius: BorderRadius.circular(AppRadius.pill),
+                border: Border.all(
+                  color: AppColors.white.withValues(alpha: 0.16),
+                  width: 0.7,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    label,
+                    style: const TextStyle(
+                      color: AppColors.white,
+                      fontSize: AppTextSize.label,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  const Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    size: AppIconSize.caption,
+                    color: AppColors.white70,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAnchorAvatar(LiveRoom room) {
+    Widget fallback() => const ColoredBox(
+      color: AppColors.white12,
+      child: Icon(Icons.person_rounded, color: AppColors.white70, size: 22),
+    );
+    return Container(
+      width: 40,
+      height: 40,
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: AppColors.black.withValues(alpha: 0.25),
+        border: Border.all(
+          color: AppColors.livePink.withValues(alpha: 0.9),
+          width: 1.4,
+        ),
+      ),
+      child: ClipOval(
+        child: room.avatar.isEmpty
+            ? fallback()
+            : Image.network(
+                room.avatar,
+                fit: BoxFit.cover,
+                headers: _liveImageHeaders(room.platform),
+                errorBuilder: (_, _, _) => fallback(),
+              ),
+      ),
+    );
+  }
+
   void _toggleDanmaku() {
     setState(() => _danmakuVisible = !_danmakuVisible);
     if (_fullscreen && _danmakuVisible && mounted) {
@@ -1896,102 +2205,116 @@ class _LiveRoomPageState extends State<LiveRoomPage>
       child: SafeArea(
         bottom: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
-          child: Row(
+          padding: const EdgeInsets.fromLTRB(4, 4, 8, 4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              IconButton(
-                onPressed: fullscreen
-                    ? () => unawaited(_exitFullscreen())
-                    : () => Navigator.of(context).pop(),
-                icon: const Icon(
-                  Icons.arrow_back,
-                  color: AppColors.white,
-                  shadows: [Shadow(blurRadius: 6)],
-                ),
-              ),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      room.title.isEmpty ? '直播间' : room.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: AppColors.white,
-                        fontSize: AppTextSize.body,
-                        fontWeight: FontWeight.w700,
-                        shadows: [
-                          Shadow(blurRadius: 6, color: AppColors.black54),
-                        ],
-                      ),
+              Row(
+                children: [
+                  IconButton(
+                    onPressed: fullscreen
+                        ? () => unawaited(_exitFullscreen())
+                        : () => Navigator.of(context).pop(),
+                    icon: const Icon(
+                      Icons.arrow_back,
+                      color: AppColors.white,
+                      shadows: [Shadow(blurRadius: 6)],
                     ),
-                    const SizedBox(height: 2),
-                    Row(
+                  ),
+                  _buildAnchorAvatar(room),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Flexible(
-                          child: Text(
-                            room.anchor.isEmpty ? '主播' : room.anchor,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: AppColors.white70,
-                              fontSize: AppTextSize.label,
-                              shadows: [
-                                Shadow(blurRadius: 5, color: AppColors.black54),
-                              ],
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                room.anchor.isEmpty ? '主播' : room.anchor,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: AppColors.white,
+                                  fontSize: AppTextSize.body,
+                                  fontWeight: FontWeight.w700,
+                                  shadows: [
+                                    Shadow(
+                                      blurRadius: 6,
+                                      color: AppColors.black54,
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
+                            const SizedBox(width: 6),
+                            PlatformBadge(
+                              platform: room.platform,
+                              compact: true,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 1),
+                        Text(
+                          room.title.isEmpty ? '直播间' : room.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: AppColors.white70,
+                            fontSize: AppTextSize.caption,
+                            shadows: [
+                              Shadow(blurRadius: 5, color: AppColors.black54),
+                            ],
                           ),
                         ),
-                        const SizedBox(width: 6),
-                        PlatformBadge(platform: room.platform, compact: true),
                       ],
                     ),
-                    if (MediaQuery.sizeOf(context).width < 1060) ...[
-                      const SizedBox(height: 2),
-                      Text(
+                  ),
+                  IconButton(
+                    tooltip: _danmakuVisible ? '隐藏弹幕' : '显示弹幕',
+                    onPressed: _toggleDanmaku,
+                    icon: Icon(
+                      _danmakuVisible ? Icons.subtitles : Icons.subtitles_off,
+                      color: AppColors.white,
+                      shadows: const [Shadow(blurRadius: 6)],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: fullscreen ? '退出全屏' : '全屏',
+                    onPressed: () => unawaited(_toggleFullscreen()),
+                    icon: Icon(
+                      fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
+                      color: AppColors.white,
+                      shadows: const [Shadow(blurRadius: 6)],
+                    ),
+                  ),
+                ],
+              ),
+              Padding(
+                padding: const EdgeInsets.only(left: 12, top: 2, right: 2),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.black.withValues(alpha: 0.38),
+                        borderRadius: BorderRadius.circular(AppRadius.pill),
+                      ),
+                      child: Text(
                         '${_formatLiveCount(room.online)} 人看过',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           color: AppColors.white70,
                           fontSize: AppTextSize.label,
-                          shadows: [
-                            Shadow(blurRadius: 5, color: AppColors.black54),
-                          ],
                         ),
                       ),
-                    ],
+                    ),
+                    const Spacer(),
+                    _buildQualityChip(room),
                   ],
-                ),
-              ),
-              if (MediaQuery.sizeOf(context).width >= 1060) ...[
-                Text(
-                  '${_formatLiveCount(room.online)} 人看过',
-                  style: const TextStyle(
-                    color: AppColors.white70,
-                    fontSize: AppTextSize.label,
-                    shadows: [Shadow(blurRadius: 5, color: AppColors.black54)],
-                  ),
-                ),
-                const SizedBox(width: 2),
-              ],
-              IconButton(
-                tooltip: _danmakuVisible ? '隐藏弹幕' : '显示弹幕',
-                onPressed: _toggleDanmaku,
-                icon: Icon(
-                  _danmakuVisible ? Icons.subtitles : Icons.subtitles_off,
-                  color: AppColors.white,
-                  shadows: const [Shadow(blurRadius: 6)],
-                ),
-              ),
-              IconButton(
-                tooltip: fullscreen ? '退出全屏' : '全屏',
-                onPressed: () => unawaited(_toggleFullscreen()),
-                icon: Icon(
-                  fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
-                  color: AppColors.white,
-                  shadows: const [Shadow(blurRadius: 6)],
                 ),
               ),
             ],
@@ -2009,54 +2332,18 @@ class _LiveRoomPageState extends State<LiveRoomPage>
           end: Alignment.bottomCenter,
           colors: [
             AppColors.transparent,
-            AppColors.black.withValues(alpha: 0.30),
-            AppColors.black.withValues(alpha: 0.82),
+            AppColors.black.withValues(alpha: 0.22),
+            AppColors.black.withValues(alpha: 0.62),
           ],
           stops: const [0, 0.25, 1],
         ),
       ),
       child: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
-            child: Row(
-              children: [
-                const Text(
-                  '直播弹幕',
-                  style: TextStyle(
-                    color: AppColors.white60,
-                    fontSize: AppTextSize.label,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const Spacer(),
-                const Text(
-                  '点击昵称查看主页',
-                  style: TextStyle(
-                    color: AppColors.white60,
-                    fontSize: AppTextSize.label,
-                  ),
-                ),
-              ],
-            ),
-          ),
           Expanded(
-            child: ShaderMask(
-              shaderCallback: (bounds) => const LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  AppColors.transparent,
-                  AppColors.white,
-                  AppColors.white,
-                ],
-                stops: [0, 0.26, 1],
-              ).createShader(bounds),
-              blendMode: BlendMode.dstIn,
-              child: ValueListenableBuilder<int>(
-                valueListenable: _chatRevision,
-                builder: (context, _, _) => _buildChatList(),
-              ),
+            child: ValueListenableBuilder<int>(
+              valueListenable: _chatRevision,
+              builder: (context, _, _) => _buildChatList(),
             ),
           ),
           _buildInputBar(),
@@ -2150,7 +2437,7 @@ class _LiveRoomPageState extends State<LiveRoomPage>
                       minLines: 1,
                       maxLines: 3,
                       decoration: const InputDecoration(
-                        hintText: '发一条弹幕',
+                        hintText: '说点什么...',
                         border: InputBorder.none,
                         enabledBorder: InputBorder.none,
                         focusedBorder: InputBorder.none,
@@ -2203,7 +2490,7 @@ class _LiveChatLine {
   final bool isSelf;
 }
 
-class _LiveChatRow extends StatelessWidget {
+class _LiveChatRow extends StatefulWidget {
   const _LiveChatRow({
     required this.line,
     this.emojiRegistry,
@@ -2215,7 +2502,41 @@ class _LiveChatRow extends StatelessWidget {
   final VoidCallback? onNicknameTap;
 
   @override
+  State<_LiveChatRow> createState() => _LiveChatRowState();
+}
+
+class _LiveChatRowState extends State<_LiveChatRow> {
+  TapGestureRecognizer? _nicknameTap;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncTap();
+  }
+
+  @override
+  void didUpdateWidget(covariant _LiveChatRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.onNicknameTap != widget.onNicknameTap) _syncTap();
+  }
+
+  void _syncTap() {
+    _nicknameTap?.dispose();
+    final onTap = widget.onNicknameTap;
+    _nicknameTap = onTap == null
+        ? null
+        : (TapGestureRecognizer()..onTap = onTap);
+  }
+
+  @override
+  void dispose() {
+    _nicknameTap?.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final line = widget.line;
     final nicknameColor = line.isSelf
         ? line.color
         : line.color == AppColors.white
@@ -2225,54 +2546,50 @@ class _LiveChatRow extends StatelessWidget {
         : line.color;
     final contentStyle = TextStyle(
       color: line.color,
-      fontSize: AppTextSize.bodySmall,
+      fontSize: AppTextSize.body,
       height: 1.35,
     );
+    final nicknameStyle = TextStyle(
+      color: nicknameColor,
+      fontSize: AppTextSize.body,
+      fontWeight: FontWeight.w700,
+      height: 1.35,
+    );
+    final nickname = line.nickname.trim().isEmpty ? '用户' : line.nickname.trim();
     return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 3, 14, 3),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          ConstrainedBox(
-            constraints: BoxConstraints(
-              maxWidth: MediaQuery.sizeOf(context).width * 0.33,
-            ),
-            child: Semantics(
-              button: onNicknameTap != null,
-              label: onNicknameTap == null
-                  ? line.nickname
-                  : '查看 ${line.nickname} 的主页',
-              excludeSemantics: true,
-              onTap: onNicknameTap,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: onNicknameTap,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 1),
-                  child: Text(
-                    line.nickname,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: nicknameColor,
-                      fontSize: AppTextSize.bodySmall,
-                      fontWeight: FontWeight.w700,
-                      height: 1.35,
-                    ),
-                  ),
+      padding: const EdgeInsets.fromLTRB(12, 2.5, 12, 2.5),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: MediaQuery.sizeOf(context).width * 0.86,
+          ),
+          child: IntrinsicWidth(
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(10, 5, 10, 5),
+              decoration: BoxDecoration(
+                color: AppColors.black.withValues(alpha: 0.42),
+                borderRadius: BorderRadius.circular(AppRadius.md),
+                border: Border.all(
+                  color: AppColors.white.withValues(alpha: 0.06),
+                  width: 0.6,
                 ),
+              ),
+              child: LiveEmojiText(
+                text: line.text,
+                style: contentStyle,
+                registry: widget.emojiRegistry,
+                leading: [
+                  TextSpan(
+                    text: '$nickname：',
+                    style: nicknameStyle,
+                    recognizer: _nicknameTap,
+                  ),
+                ],
               ),
             ),
           ),
-          const SizedBox(width: 7),
-          Expanded(
-            child: LiveEmojiText(
-              text: line.text,
-              style: contentStyle,
-              registry: emojiRegistry,
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }

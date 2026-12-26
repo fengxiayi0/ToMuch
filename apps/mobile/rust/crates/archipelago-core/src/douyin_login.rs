@@ -2183,6 +2183,33 @@ fn douyin_live_hls(room: &Value) -> String {
         .replace("http://", "https://")
 }
 
+/// Expose the available HLS renditions so the live room can switch quality
+/// without re-entering the room. Keys follow Douyin's own names
+/// (FULL_HD1/HD1/SD1/SD2/LD1); the Dart layer maps them to user-facing labels.
+fn douyin_live_urls(room: &Value) -> Value {
+    let mut urls = serde_json::Map::new();
+    if let Some(entries) = room
+        .pointer("/stream_url/hls_pull_url_map")
+        .and_then(Value::as_object)
+    {
+        for (key, value) in entries {
+            if let Some(url) = value.as_str() {
+                let url = url.replace("http://", "https://");
+                if !url.is_empty() {
+                    urls.insert(key.clone(), Value::String(url));
+                }
+            }
+        }
+    }
+    if urls.is_empty() {
+        let fallback = douyin_live_hls(room);
+        if !fallback.is_empty() {
+            urls.insert("HD1".to_string(), Value::String(fallback));
+        }
+    }
+    Value::Object(urls)
+}
+
 pub async fn live_list_json(maxtime: u64) -> Result<String, String> {
     let session = session_snapshot().ok_or_else(|| "需要先登录抖音".to_string())?;
     if !session.has_session_cookie() {
@@ -2270,6 +2297,7 @@ pub async fn live_list_json(maxtime: u64) -> Result<String, String> {
             "online": room["user_count"].as_i64().unwrap_or(0),
             "live_status": 1,
             "video_url": hls,
+            "video_urls": douyin_live_urls(room),
             "orientation": room
                 .pointer("/stream_url/stream_orientation")
                 .and_then(Value::as_i64)
@@ -2383,6 +2411,7 @@ pub async fn live_follow_top_json() -> Result<String, String> {
                 "live_status": 1,
                 "started_at": room.get("start_time").and_then(Value::as_u64).unwrap_or(0),
                 "video_url": hls,
+                "video_urls": douyin_live_urls(room),
             }));
         }
         let extra = value.get("extra").cloned().unwrap_or(Value::Null);
@@ -3341,6 +3370,37 @@ mod live_hls_tests {
             }
         });
         assert_eq!(douyin_live_hls(&room), "https://pull.example/live.m3u8");
+    }
+
+    #[test]
+    fn douyin_live_urls_preserve_available_renditions() {
+        let room = json!({
+            "stream_url": {
+                "hls_pull_url": "http://pull.example/generic.m3u8",
+                "hls_pull_url_map": {
+                    "FULL_HD1": "http://pull.example/full.m3u8",
+                    "HD1": "http://pull.example/hd.m3u8",
+                    "SD1": "http://pull.example/sd.m3u8",
+                    "SD2": "http://pull.example/ld.m3u8"
+                }
+            }
+        });
+        let urls = douyin_live_urls(&room);
+        assert_eq!(urls["FULL_HD1"], "https://pull.example/full.m3u8");
+        assert_eq!(urls["HD1"], "https://pull.example/hd.m3u8");
+        assert_eq!(urls["SD1"], "https://pull.example/sd.m3u8");
+        assert_eq!(urls["SD2"], "https://pull.example/ld.m3u8");
+    }
+
+    #[test]
+    fn douyin_live_urls_fall_back_to_generic_hd() {
+        let room = json!({
+            "stream_url": {
+                "hls_pull_url": "http://pull.example/generic.m3u8"
+            }
+        });
+        let urls = douyin_live_urls(&room);
+        assert_eq!(urls["HD1"], "https://pull.example/generic.m3u8");
     }
 }
 

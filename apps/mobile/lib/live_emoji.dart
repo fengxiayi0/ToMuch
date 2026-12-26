@@ -198,11 +198,13 @@ class LiveEmojiText extends StatelessWidget {
     required this.text,
     this.style,
     this.registry,
+    this.leading = const [],
   });
 
   final String text;
   final TextStyle? style;
   final LiveEmojiRegistry? registry;
+  final List<InlineSpan> leading;
 
   WidgetSpan _image(String fallback, LiveEmoji emoji) {
     final child = FutureBuilder<Uint8List?>(
@@ -234,10 +236,19 @@ class LiveEmojiText extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final reg = registry;
-    if (reg == null || !text.contains('[') && reg.exact(text) == null) {
-      return Text(text, style: style);
+    if (reg == null || (!text.contains('[') && reg.exact(text) == null)) {
+      if (leading.isEmpty) return Text(text, style: style);
+      return Text.rich(
+        TextSpan(
+          children: [
+            ...leading,
+            if (text.isNotEmpty) TextSpan(text: text),
+          ],
+        ),
+        style: style,
+      );
     }
-    final spans = <InlineSpan>[];
+    final spans = <InlineSpan>[...leading];
     for (final span in reg.spans(text)) {
       final emoji = span.emoji;
       if (emoji == null) {
