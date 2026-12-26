@@ -21,6 +21,7 @@ import 'favorites_page.dart';
 import 'friends_page.dart';
 import 'feed.dart';
 import 'glass.dart';
+import 'comment_prefetch.dart';
 import 'login_errors.dart';
 import 'platform_web_login.dart';
 import 'sms_login_page.dart';
@@ -65,6 +66,18 @@ class ArchipelagoApp extends StatelessWidget {
       darkTheme: buildArchipelagoTheme(),
       themeMode: ThemeMode.dark,
       navigatorObservers: [appRouteObserver, pageRouteObserver],
+      onGenerateRoute: (settings) {
+        if (settings.name == '/search') {
+          final query = settings.arguments is String
+              ? settings.arguments as String
+              : null;
+          return MaterialPageRoute<void>(
+            settings: settings,
+            builder: (_) => SearchScreen(initialQuery: query),
+          );
+        }
+        return null;
+      },
       home: const HomeShell(),
     );
   }
@@ -91,6 +104,7 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   void _handleSessionRevision() {
+    CommentPrefetch.instance.clear();
     if (mounted) setState(() {});
   }
 
@@ -1118,19 +1132,23 @@ class _RustProbeCardState extends State<RustProbeCard> {
 }
 
 class SearchScreen extends StatelessWidget {
-  const SearchScreen({super.key});
+  const SearchScreen({super.key, this.initialQuery});
+
+  final String? initialQuery;
 
   @override
   Widget build(BuildContext context) {
     return GlassScaffold(
       appBar: AppBar(title: const Text('搜索')),
-      body: const SearchPage(),
+      body: SearchPage(initialQuery: initialQuery),
     );
   }
 }
 
 class SearchPage extends StatefulWidget {
-  const SearchPage({super.key});
+  const SearchPage({super.key, this.initialQuery});
+
+  final String? initialQuery;
 
   @override
   State<SearchPage> createState() => _SearchPageState();
@@ -1161,6 +1179,13 @@ class _SearchPageState extends State<SearchPage> {
     super.initState();
     _controller.addListener(_handleQueryChanged);
     unawaited(_loadDiscovery());
+    final initial = widget.initialQuery?.trim() ?? '';
+    if (initial.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _searchTerm(initial);
+      });
+    }
   }
 
   @override

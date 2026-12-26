@@ -16,6 +16,7 @@ import 'dm_cache.dart';
 import 'android_video_surface.dart';
 import 'bilibili_comment_emote.dart';
 import 'bilibili_comment_actions.dart';
+import 'comment_prefetch.dart';
 import 'bilibili_comment_media.dart';
 import 'douyin_emoji.dart';
 import 'glass.dart';
@@ -146,14 +147,39 @@ String _shortError(Object error) {
 String _relativeTime(int seconds) {
   if (seconds <= 0) return '';
   final time = DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
-  final diff = DateTime.now().difference(time);
+  final now = DateTime.now();
+  final diff = now.difference(time);
   if (diff.isNegative || diff.inMinutes < 1) return '刚刚';
-  if (diff.inHours < 1) return '${diff.inMinutes}分钟前';
-  if (diff.inDays < 1) return '${diff.inHours}小时前';
-  if (diff.inDays < 30) return '${diff.inDays}天前';
-  final month = time.month.toString().padLeft(2, '0');
-  final day = time.day.toString().padLeft(2, '0');
-  return '${time.year}-$month-$day';
+  if (diff.inMinutes < 60) return '${diff.inMinutes}分钟前';
+  String two(int value) => value.toString().padLeft(2, '0');
+  final clock = '${two(time.hour)}:${two(time.minute)}';
+  final today = DateTime(now.year, now.month, now.day);
+  final day = DateTime(time.year, time.month, time.day);
+  final dayDiff = today.difference(day).inDays;
+  if (dayDiff == 0) return clock;
+  if (dayDiff == 1) return '昨天$clock';
+  if (dayDiff > 1 && dayDiff < 7) return '$dayDiff天前';
+  final year = time.year.toString();
+  final month = two(time.month);
+  final dayOfMonth = two(time.day);
+  if (time.year == now.year) return '$month-$dayOfMonth';
+  return '$year-$month-$dayOfMonth';
+}
+
+String _commentMetaText(CommentData comment) {
+  final time = _relativeTime(comment.ctime);
+  final region = comment.region.trim();
+  if (time.isEmpty) return region;
+  if (region.isEmpty) return time;
+  return '$time · $region';
+}
+
+String _commentSearchQuery(ReelEntry item) {
+  for (final raw in item.tags) {
+    final tag = raw.trim().replaceFirst(RegExp(r'^#+'), '').trim();
+    if (tag.isNotEmpty) return tag;
+  }
+  return item.title.trim();
 }
 
 Future<void> showCommentsSheet(BuildContext context, ReelEntry item) {
@@ -366,6 +392,19 @@ Widget _glassCommentComposer({
           ],
           const SizedBox(width: 2),
           IconButton(
+            tooltip: '提及',
+            style: toolStyle,
+            constraints: toolConstraints,
+            onPressed: () =>
+                _showCommentMentionPicker(context, controller, mentions),
+            icon: const Icon(
+              Icons.alternate_email_rounded,
+              color: AppColors.white70,
+              size: AppIconSize.lg,
+            ),
+          ),
+          const SizedBox(width: 2),
+          IconButton(
             tooltip: '表情',
             style: toolStyle,
             constraints: toolConstraints,
@@ -381,24 +420,12 @@ Widget _glassCommentComposer({
             ),
           ),
           const SizedBox(width: 2),
-          IconButton(
-            tooltip: '提及',
-            style: toolStyle,
-            constraints: toolConstraints,
-            onPressed: () =>
-                _showCommentMentionPicker(context, controller, mentions),
-            icon: const Icon(
-              Icons.alternate_email_rounded,
-              color: AppColors.white70,
-              size: AppIconSize.lg,
-            ),
-          ),
-          const SizedBox(width: 2),
           ValueListenableBuilder<TextEditingValue>(
             valueListenable: controller,
             builder: (context, value, _) {
-              final enabled =
-                  canSend && !sending && value.text.trim().isNotEmpty;
+              final hasText = value.text.trim().isNotEmpty;
+              if (!hasText && !sending) return const SizedBox.shrink();
+              final enabled = canSend && !sending && hasText;
               return IconButton(
                 tooltip: '发送',
                 onPressed: enabled ? onSend : null,
@@ -762,11 +789,58 @@ class _CommentEmojiSheetState extends State<_CommentEmojiSheet> {
   }
 }
 
+class _CommentHeaderButton extends StatelessWidget {
+  const _CommentHeaderButton({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: label,
+      excludeFromSemantics: true,
+      child: Semantics(
+        button: true,
+        label: label,
+        onTap: onTap,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: SizedBox(
+            width: AppLayout.touchTarget,
+            height: AppLayout.touchTarget,
+            child: Center(
+              child: Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: AppColors.white.withValues(alpha: 0.07),
+                  border: Border.all(
+                    color: AppColors.white.withValues(alpha: 0.12),
+                    width: 0.8,
+                  ),
+                ),
+                child: Icon(icon, color: AppColors.white, size: AppIconSize.lg),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _SheetHeader extends StatelessWidget {
-  const _SheetHeader({required this.title, this.onClose});
+  const _SheetHeader({required this.title});
 
   final String title;
-  final VoidCallback? onClose;
 
   @override
   Widget build(BuildContext context) {
@@ -787,7 +861,7 @@ class _SheetHeader extends StatelessWidget {
                 ),
               ),
               IconButton(
-                onPressed: onClose ?? () => Navigator.of(context).pop(),
+                onPressed: () => Navigator.of(context).pop(),
                 icon: const Icon(Icons.close),
                 tooltip: '关闭',
               ),
@@ -2410,6 +2484,8 @@ class _ReelViewState extends State<ReelView>
   bool _autoplayHandled = false;
   Offset? _primaryDownPosition;
   bool _commentsOpen = false;
+  bool _commentsExpanded = false;
+  Timer? _commentPrefetchTimer;
   bool _titleExpanded = false;
   bool _startedLocked = false;
   bool _cleanGestureHandled = false;
@@ -2451,6 +2527,7 @@ class _ReelViewState extends State<ReelView>
     AppSettings.quality.addListener(_onQualitySettingChanged);
     if (widget.active) {
       _startDwell();
+      _scheduleCommentPrefetch();
       unawaited(_activate());
     } else if (widget.preload) {
       _schedulePreload();
@@ -2467,11 +2544,17 @@ class _ReelViewState extends State<ReelView>
     _reelRoute = pageRoute;
     _routeActive = pageRoute?.isCurrent ?? true;
     if (pageRoute != null) pageRouteObserver.subscribe(this, pageRoute);
+    if (_routeActive) {
+      _scheduleCommentPrefetch();
+    } else {
+      _cancelCommentPrefetch();
+    }
   }
 
   @override
   void didPushNext() {
     _routeActive = false;
+    _cancelCommentPrefetch();
     _stopDwell();
     final controller = _controller;
     if (controller != null && controller.value.isPlaying) {
@@ -2484,6 +2567,7 @@ class _ReelViewState extends State<ReelView>
   void didPopNext() {
     _routeActive = true;
     _resumeIfVisible();
+    _scheduleCommentPrefetch();
   }
 
   void _resumeIfVisible() {
@@ -2513,6 +2597,53 @@ class _ReelViewState extends State<ReelView>
   void _cancelPreload() {
     _preloadTimer?.cancel();
     _preloadTimer = null;
+  }
+
+  void _scheduleCommentPrefetch() {
+    _commentPrefetchTimer?.cancel();
+    _commentPrefetchTimer = null;
+    if (!mounted ||
+        !widget.active ||
+        _commentsOpen ||
+        !_appActive ||
+        !_routeActive) {
+      return;
+    }
+    final entry = widget.entry;
+    if (entry.platform == 'bilibili' && entry.aid <= 0) return;
+    if (CommentPrefetch.instance.hasFresh(
+      platform: entry.platform,
+      id: entry.id,
+    )) {
+      return;
+    }
+    _commentPrefetchTimer = Timer(const Duration(milliseconds: 300), () {
+      _commentPrefetchTimer = null;
+      if (!mounted ||
+          !widget.active ||
+          _commentsOpen ||
+          !_appActive ||
+          !_routeActive) {
+        return;
+      }
+      if (entry.platform == 'bilibili' && entry.aid <= 0) return;
+      unawaited(() async {
+        try {
+          await CommentPrefetch.instance.ensure(
+            platform: entry.platform,
+            id: entry.id,
+            aid: entry.aid,
+          );
+        } catch (_) {
+          // The sheet retries through the same service when opened.
+        }
+      }());
+    });
+  }
+
+  void _cancelCommentPrefetch() {
+    _commentPrefetchTimer?.cancel();
+    _commentPrefetchTimer = null;
   }
 
   void _onSpeedChanged() {
@@ -2679,8 +2810,10 @@ class _ReelViewState extends State<ReelView>
     super.didUpdateWidget(oldWidget);
     if (widget.active && !oldWidget.active) {
       _startDwell();
+      _scheduleCommentPrefetch();
     } else if (!widget.active && oldWidget.active) {
       _stopDwell();
+      _cancelCommentPrefetch();
     }
     if (oldWidget.commentsCloseSignal != widget.commentsCloseSignal) {
       oldWidget.commentsCloseSignal?.removeListener(_handleCommentsCloseSignal);
@@ -2966,7 +3099,10 @@ class _ReelViewState extends State<ReelView>
         entry.directVideoUrl = url;
         debugPrint('[cache] bilibili fetched ${entry.id}');
         final aid = _asInt(decoded['aid']);
-        if (aid > 0) entry.aid = aid;
+        if (aid > 0) {
+          entry.aid = aid;
+          _scheduleCommentPrefetch();
+        }
         final stat = decoded['stat'];
         if (stat is Map) {
           entry.likeCount = _asInt(stat['like']);
@@ -3131,6 +3267,7 @@ class _ReelViewState extends State<ReelView>
     }
     widget.commentsCloseSignal?.removeListener(_handleCommentsCloseSignal);
     _cancelPreload();
+    _cancelCommentPrefetch();
     _unpinCacheKey();
     widget.speedController.speed.removeListener(_onSpeedChanged);
     widget.speedController.locked.removeListener(_onLockChanged);
@@ -3150,6 +3287,7 @@ class _ReelViewState extends State<ReelView>
     if (!widget.active) {
       if (!active) {
         _cancelPreload();
+        _cancelCommentPrefetch();
       } else if (widget.preload) {
         _schedulePreload();
       }
@@ -3157,7 +3295,9 @@ class _ReelViewState extends State<ReelView>
     }
     if (active) {
       _resumeIfVisible();
+      _scheduleCommentPrefetch();
     } else {
+      _cancelCommentPrefetch();
       _stopDwell();
       final controller = _controller;
       if (controller != null && controller.value.isPlaying) {
@@ -3701,14 +3841,27 @@ class _ReelViewState extends State<ReelView>
       _closeComments();
       return;
     }
-    setState(() => _commentsOpen = true);
+    _cancelCommentPrefetch();
+    setState(() {
+      _commentsOpen = true;
+      _commentsExpanded = false;
+    });
     widget.onCommentsOpenChanged?.call(true);
   }
 
   void _closeComments() {
     if (!_commentsOpen) return;
-    setState(() => _commentsOpen = false);
+    setState(() {
+      _commentsOpen = false;
+      _commentsExpanded = false;
+    });
     widget.onCommentsOpenChanged?.call(false);
+    _scheduleCommentPrefetch();
+  }
+
+  void _toggleCommentsExpanded() {
+    if (!_commentsOpen) return;
+    setState(() => _commentsExpanded = !_commentsExpanded);
   }
 
   void _handleCommentsCloseSignal() {
@@ -3738,6 +3891,7 @@ class _ReelViewState extends State<ReelView>
     final showVideo =
         controller != null && initialized && (widget.active || !widget.preload);
     final landscape = videoSize.width > videoSize.height;
+    final letterbox = landscape || _commentsOpen;
     final title = entry.title.isEmpty ? '无标题' : entry.title;
 
     final badgeText = _startedLocked
@@ -3756,18 +3910,20 @@ class _ReelViewState extends State<ReelView>
     final screenHeight = MediaQuery.sizeOf(context).height;
     final topInset = MediaQuery.viewPaddingOf(context).top;
     final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
-    final desiredCommentsHeight = screenHeight < 600
+    final collapsedCommentsHeight = screenHeight < 600
         ? screenHeight * 0.7
-        : (screenHeight * 0.6).clamp(320.0, screenHeight * 0.7);
+        : (screenHeight * 0.68).clamp(320.0, screenHeight * 0.74);
     // When the composer keyboard is up, cap the sheet so its title and close
     // button stay below the status bar instead of sliding under the clock.
     final availableCommentsHeight =
         (screenHeight - topInset - keyboardInset - 8)
             .clamp(0.0, screenHeight)
             .toDouble();
-    final commentsHeight = desiredCommentsHeight < availableCommentsHeight
-        ? desiredCommentsHeight
-        : availableCommentsHeight;
+    final commentsHeight = _commentsExpanded && keyboardInset == 0
+        ? availableCommentsHeight
+        : (collapsedCommentsHeight < availableCommentsHeight
+              ? collapsedCommentsHeight
+              : availableCommentsHeight);
     final video = Listener(
       onPointerDown: _handlePointerDown,
       onPointerMove: _handlePointerMove,
@@ -3804,7 +3960,7 @@ class _ReelViewState extends State<ReelView>
                     )
                   : const ColoredBox(color: AppColors.black),
             if (controller != null && controller.value.isInitialized)
-              _buildVideoLayer(controller!, landscape, videoSize),
+              _buildVideoLayer(controller!, letterbox, videoSize),
             // On HarmonyOS the native XComponent above owns the hit-test path
             // for the video area; ancestor taps are not delivered reliably.
             // Put a normal Flutter gesture layer above the platform view (but
@@ -4002,7 +4158,9 @@ class _ReelViewState extends State<ReelView>
           child: video,
         ),
         if (_commentsOpen)
-          Positioned(
+          AnimatedPositioned(
+            duration: const Duration(milliseconds: 260),
+            curve: Curves.easeOutCubic,
             left: 0,
             right: 0,
             bottom: 0,
@@ -4015,13 +4173,12 @@ class _ReelViewState extends State<ReelView>
                     top: Radius.circular(AppRadius.sheetLarge),
                   ),
                   blur: 30,
-                  child: Padding(
-                    padding: EdgeInsets.only(top: topInset),
-                    child: CommentsSheet(
-                      item: widget.entry,
-                      onClose: _closeComments,
-                      onOpenLogin: widget.onOpenLogin,
-                    ),
+                  child: CommentsSheet(
+                    item: widget.entry,
+                    onClose: _closeComments,
+                    onOpenLogin: widget.onOpenLogin,
+                    onToggleExpand: _toggleCommentsExpanded,
+                    expanded: _commentsExpanded,
                   ),
                 ),
               ),
@@ -5731,6 +5888,7 @@ class CommentData {
     this.downvoted = false,
     this.userId = '',
     this.userSecUid = '',
+    this.region = '',
     this.emotes = const [],
     this.pictures = const [],
   });
@@ -5746,6 +5904,7 @@ class CommentData {
   bool downvoted;
   final String userId;
   final String userSecUid;
+  final String region;
   final List<CommentEmote> emotes;
   final List<String> pictures;
 
@@ -5770,6 +5929,7 @@ class CommentData {
       downvoted: _asInt(json['action']) == 2,
       userId: _text(json['user_id']),
       userSecUid: _text(json['user_sec_uid']),
+      region: _text(json['region']),
       emotes: emotes,
       pictures: (json['pictures'] as List? ?? const [])
           .whereType<Map>()
@@ -5893,11 +6053,15 @@ class CommentsSheet extends StatefulWidget {
     required this.item,
     this.onClose,
     this.onOpenLogin,
+    this.onToggleExpand,
+    this.expanded = false,
   });
 
   final ReelEntry item;
   final VoidCallback? onClose;
   final VoidCallback? onOpenLogin;
+  final VoidCallback? onToggleExpand;
+  final bool expanded;
 
   @override
   State<CommentsSheet> createState() => _CommentsSheetState();
@@ -5929,7 +6093,18 @@ class _CommentsSheetState extends State<CommentsSheet> {
     _cursor = widget.item.isDouyin ? '0' : '1';
     _total = widget.item.commentCount;
     _scrollController.addListener(_handleCommentsScroll);
-    unawaited(_loadMore());
+    final cached = CommentPrefetch.instance.peek(
+      platform: widget.item.platform,
+      id: widget.item.id,
+    );
+    if (cached != null) {
+      debugPrint(
+        '[comments] sheet cache hit ${widget.item.platform}:${widget.item.id} total=${cached.total}',
+      );
+      _applyFirstPage(cached);
+    } else {
+      unawaited(_loadInitialComments());
+    }
   }
 
   @override
@@ -5939,6 +6114,59 @@ class _CommentsSheetState extends State<CommentsSheet> {
     _input.dispose();
     _composerFocus.dispose();
     super.dispose();
+  }
+
+  void _applyFirstPage(CommentFirstPage page) {
+    for (final comment in page.items.map(CommentData.fromJson)) {
+      if (comment.id.isNotEmpty && _seen.add(comment.id)) {
+        _items.add(comment);
+      }
+    }
+    _cursor = page.next;
+    _hasMore = page.hasMore;
+    _loading = false;
+    _error = null;
+    if (page.total > 0) {
+      _total = page.total;
+      widget.item.commentCount = page.total;
+    }
+  }
+
+  Future<void> _loadInitialComments() async {
+    if (_loadingMore) return;
+    _loadingMore = true;
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
+    try {
+      final page = await CommentPrefetch.instance.ensure(
+        platform: widget.item.platform,
+        id: widget.item.id,
+        aid: widget.item.aid,
+      );
+      if (!mounted) return;
+      setState(() {
+        _applyFirstPage(page);
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = _shortError(e);
+        _loading = false;
+      });
+    } finally {
+      _loadingMore = false;
+      if (mounted) {
+        setState(() {});
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => _handleCommentsScroll(),
+        );
+      }
+    }
   }
 
   void _handleCommentsScroll() {
@@ -5958,15 +6186,14 @@ class _CommentsSheetState extends State<CommentsSheet> {
   String get _hint {
     if (widget.item.isDouyin) {
       if (!DouyinSession.isLoggedIn) return '登录抖音后可发评论';
-      if (!DouyinSession.hasTicketGuard)
-        return '抖音登录态不完整（缺少 TicketGuard 证书），请到「我的」重新登录抖音';
-      return '发一条友善的评论';
+      if (!DouyinSession.hasTicketGuard) return '抖音登录不完整，请重新登录';
+      return '善语结善缘，友善发言…';
     }
     if (!BilibiliSession.isLoggedIn) return '登录 B站后可发评论';
     if (!BilibiliSession.canWrite) {
-      return 'B站登录态不完整（缺少 csrf 凭据），请到「我的」重新登录 B站';
+      return 'B站登录不完整，请重新登录';
     }
-    return '发一条友善的评论';
+    return '善语结善缘，友善发言…';
   }
 
   _CommentRepliesState _replyState(CommentData root) {
@@ -6016,6 +6243,10 @@ class _CommentsSheetState extends State<CommentsSheet> {
         }
         _notice = null;
       });
+      CommentPrefetch.instance.invalidate(
+        platform: widget.item.platform,
+        id: widget.item.id,
+      );
     } catch (e) {
       if (mounted) setState(() => _notice = '点赞失败：${_shortError(e)}');
     } finally {
@@ -6063,6 +6294,10 @@ class _CommentsSheetState extends State<CommentsSheet> {
         }
         _notice = null;
       });
+      CommentPrefetch.instance.invalidate(
+        platform: widget.item.platform,
+        id: widget.item.id,
+      );
     } catch (e) {
       if (mounted) setState(() => _notice = '点踩失败：${_shortError(e)}');
     } finally {
@@ -6206,6 +6441,10 @@ class _CommentsSheetState extends State<CommentsSheet> {
     }
     _total += 1;
     widget.item.commentCount = _total;
+    CommentPrefetch.instance.invalidate(
+      platform: widget.item.platform,
+      id: widget.item.id,
+    );
     _replyRoot = null;
     _replyParent = null;
     _notice = null;
@@ -6213,6 +6452,10 @@ class _CommentsSheetState extends State<CommentsSheet> {
 
   Future<void> _loadMore() async {
     if (_loadingMore || !_hasMore) return;
+    if (_items.isEmpty) {
+      await _loadInitialComments();
+      return;
+    }
     _loadingMore = true;
     if (mounted) {
       setState(() {
@@ -6305,6 +6548,10 @@ class _CommentsSheetState extends State<CommentsSheet> {
 
   void _reloadComments() {
     if (_loadingMore) return;
+    CommentPrefetch.instance.invalidate(
+      platform: widget.item.platform,
+      id: widget.item.id,
+    );
     setState(() {
       _items.clear();
       _seen.clear();
@@ -6315,7 +6562,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
       _error = null;
       _total = widget.item.commentCount;
     });
-    _loadMore();
+    unawaited(_loadInitialComments());
   }
 
   Future<void> _pickImage() async {
@@ -6490,14 +6737,94 @@ class _CommentsSheetState extends State<CommentsSheet> {
   Widget build(BuildContext context) {
     return Column(
       children: [
-        _SheetHeader(
-          title: _total > 0 ? '评论 ${_formatCount(_total)}' : '评论',
-          onClose: widget.onClose,
-        ),
-        const Divider(height: 1),
+        _buildCommentsHeader(context),
         Expanded(child: _buildList()),
         _buildNotice(),
         _buildComposer(),
+      ],
+    );
+  }
+
+  Widget _buildCommentsHeader(BuildContext context) {
+    final theme = Theme.of(context);
+    final query = _commentSearchQuery(widget.item);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 6, 8, 0),
+          child: Row(
+            children: [
+              Expanded(
+                child: query.isEmpty
+                    ? const SizedBox.shrink()
+                    : InkWell(
+                        onTap: () {
+                          if (ModalRoute.of(context)?.isCurrent != true) return;
+                          Navigator.of(context)
+                              .pushNamed('/search', arguments: query);
+                        },
+                        borderRadius: BorderRadius.circular(AppRadius.md),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          child: Row(
+                            children: [
+                              Text(
+                                '大家都在搜：',
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                              Flexible(
+                                child: Text(
+                                  query,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    color: theme.colorScheme.primary,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              Icon(
+                                Icons.search_rounded,
+                                size: AppIconSize.xs,
+                                color: theme.colorScheme.primary,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+              ),
+              if (widget.onToggleExpand != null)
+                _CommentHeaderButton(
+                  icon: widget.expanded
+                      ? Icons.close_fullscreen_rounded
+                      : Icons.open_in_full_rounded,
+                  label: widget.expanded ? '收起评论区' : '展开评论区',
+                  onTap: widget.onToggleExpand!,
+                ),
+              if (widget.onToggleExpand != null) const SizedBox(width: 2),
+              _CommentHeaderButton(
+                icon: Icons.close_rounded,
+                label: '关闭评论区',
+                onTap: widget.onClose ?? () => Navigator.of(context).maybePop(),
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: Center(
+            child: Text(
+              '${_formatCount(_total)}条评论',
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ),
       ],
     );
   }
@@ -6517,7 +6844,10 @@ class _CommentsSheetState extends State<CommentsSheet> {
                 child: Text(_error!, textAlign: TextAlign.center),
               ),
               const SizedBox(height: 12),
-              OutlinedButton(onPressed: _loadMore, child: const Text('重试')),
+              OutlinedButton(
+                onPressed: _loadInitialComments,
+                child: const Text('重试'),
+              ),
             ],
           ),
         );
@@ -7211,6 +7541,12 @@ class _CommentTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final meta = _commentMetaText(comment);
+    final likeLabel = _formatCount(comment.likeCount);
+    final textStyle = theme.textTheme.bodyLarge?.copyWith(
+      color: theme.colorScheme.onSurface,
+      height: 1.35,
+    );
     return Padding(
       padding: EdgeInsets.fromLTRB(16, compact ? 6 : 10, 16, compact ? 6 : 10),
       child: Row(
@@ -7222,7 +7558,7 @@ class _CommentTile extends StatelessWidget {
             child: _Avatar(
               url: comment.userAvatar,
               platform: platform,
-              size: compact ? 28 : 34,
+              size: compact ? 28 : 38,
             ),
           ),
           const SizedBox(width: 10),
@@ -7232,83 +7568,44 @@ class _CommentTile extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    Expanded(
-                      child: Row(
-                        children: [
-                          Flexible(
-                            child: InkWell(
-                              onTap: onReply,
-                              borderRadius: BorderRadius.circular(AppRadius.xs),
-                              child: Text(
-                                comment.userName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                  color: theme.colorScheme.onSurfaceVariant,
-                                ),
-                              ),
-                            ),
+                    Flexible(
+                      child: InkWell(
+                        onTap: onReply,
+                        borderRadius: BorderRadius.circular(AppRadius.xs),
+                        child: Text(
+                          comment.userName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                            color: theme.colorScheme.onSurfaceVariant,
                           ),
-                          if (isAuthor) ...[
-                            const SizedBox(width: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 1,
-                              ),
-                              decoration: BoxDecoration(
-                                color: AppColors.like.withValues(alpha: 0.16),
-                                borderRadius: BorderRadius.circular(
-                                  AppRadius.badgeSmall,
-                                ),
-                              ),
-                              child: const Text(
-                                '作者',
-                                style: TextStyle(
-                                  color: AppColors.like,
-                                  fontSize: AppTextSize.caption,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
+                        ),
                       ),
                     ),
-                    if (onLike != null || onDislike != null) ...[
-                      if (onLike != null)
-                        _CommentReactionButton(
-                          icon: comment.liked
-                              ? Icons.favorite
-                              : Icons.favorite_border,
-                          label: _formatCount(comment.likeCount),
-                          color: comment.liked
-                              ? AppColors.like
-                              : theme.colorScheme.onSurfaceVariant,
-                          onTap: actionBusy ? null : onLike,
-                          semanticsLabel:
-                              '${comment.liked ? '取消点赞' : '点赞'}，'
-                              '${_formatCount(comment.likeCount)}',
-                          toggled: comment.liked,
+                    if (isAuthor) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 1,
                         ),
-                      if (onDislike != null)
-                        _CommentReactionButton(
-                          icon: comment.downvoted
-                              ? Icons.thumb_down
-                              : Icons.thumb_down_outlined,
-                          color: comment.downvoted
-                              ? theme.colorScheme.error
-                              : theme.colorScheme.onSurfaceVariant,
-                          onTap: actionBusy ? null : onDislike,
-                          semanticsLabel: comment.downvoted ? '取消点踩' : '点踩',
-                          toggled: comment.downvoted,
+                        decoration: BoxDecoration(
+                          color: AppColors.like.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(
+                            AppRadius.badgeSmall,
+                          ),
                         ),
-                    ] else
-                      Text(
-                        '赞 ${_formatCount(comment.likeCount)}',
-                        style: theme.textTheme.labelSmall,
+                        child: const Text(
+                          '作者',
+                          style: TextStyle(
+                            color: AppColors.like,
+                            fontSize: AppTextSize.caption,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
                       ),
+                    ],
                   ],
                 ),
                 const SizedBox(height: 4),
@@ -7316,14 +7613,11 @@ class _CommentTile extends StatelessWidget {
                   onTap: onReply,
                   borderRadius: BorderRadius.circular(AppRadius.xs),
                   child: platform == 'douyin'
-                      ? DouyinEmojiText(
-                          text: comment.text,
-                          style: theme.textTheme.bodyMedium,
-                        )
+                      ? DouyinEmojiText(text: comment.text, style: textStyle)
                       : BilibiliEmojiText(
                           text: comment.text,
                           emotes: comment.emotes,
-                          style: theme.textTheme.bodyMedium,
+                          style: textStyle,
                         ),
                 ),
                 if (comment.pictures.isNotEmpty) ...[
@@ -7359,67 +7653,190 @@ class _CommentTile extends StatelessWidget {
                     ],
                   ),
                 ],
-                const SizedBox(height: 6),
-                Wrap(
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 12,
+                const SizedBox(height: 4),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    Text(
-                      _relativeTime(comment.ctime),
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                    if (onReply != null)
-                      InkWell(
-                        onTap: onReply,
-                        borderRadius: BorderRadius.circular(AppRadius.xs),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 4,
-                            vertical: 6,
-                          ),
-                          child: Text(
-                            '回复',
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ),
-                    if (onViewReplies != null && comment.replyCount > 0)
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(
-                          minWidth: 44,
-                          minHeight: 44,
-                        ),
-                        child: InkWell(
-                          onTap: onViewReplies,
-                          child: Center(
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 4,
-                              ),
+                    Expanded(
+                      child: Row(
+                        children: [
+                          if (meta.isNotEmpty)
+                            Flexible(
                               child: Text(
-                                repliesExpanded
-                                    ? '收起回复'
-                                    : '查看 ${_formatCount(comment.replyCount)} 条回复',
+                                meta,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.labelSmall?.copyWith(
-                                  color: theme.colorScheme.primary,
-                                  fontWeight: FontWeight.w600,
+                                  color: theme.colorScheme.onSurfaceVariant,
                                 ),
                               ),
                             ),
-                          ),
-                        ),
+                          if (meta.isNotEmpty && onReply != null)
+                            const SizedBox(width: 8),
+                          if (onReply != null)
+                            _CommentMetaAction(label: '回复', onTap: onReply!),
+                          if (onReply != null) const SizedBox(width: 2),
+                          if (onLike != null)
+                            _CommentReactionButton(
+                              icon: comment.liked
+                                  ? Icons.favorite
+                                  : Icons.favorite_border,
+                              label: likeLabel,
+                              color: comment.liked
+                                  ? AppColors.like
+                                  : theme.colorScheme.onSurfaceVariant,
+                              onTap: actionBusy ? null : onLike,
+                              semanticsLabel:
+                                  '${comment.liked ? '取消点赞' : '点赞'}，$likeLabel',
+                              toggled: comment.liked,
+                            )
+                          else
+                            _CommentStaticLike(label: likeLabel),
+                        ],
+                      ),
+                    ),
+                    if (onDislike != null)
+                      _CommentReactionButton(
+                        icon: comment.downvoted
+                            ? Icons.heart_broken
+                            : Icons.heart_broken_outlined,
+                        color: comment.downvoted
+                            ? theme.colorScheme.error
+                            : theme.colorScheme.onSurfaceVariant,
+                        onTap: actionBusy ? null : onDislike,
+                        semanticsLabel: comment.downvoted ? '取消点踩' : '点踩',
+                        toggled: comment.downvoted,
                       ),
                   ],
                 ),
+                if (onViewReplies != null && comment.replyCount > 0)
+                  _CommentRepliesExpander(
+                    label: repliesExpanded
+                        ? '收起回复'
+                        : '展开 ${_formatCount(comment.replyCount)} 条回复',
+                    expanded: repliesExpanded,
+                    onTap: onViewReplies!,
+                  ),
               ],
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _CommentMetaAction extends StatelessWidget {
+  const _CommentMetaAction({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(AppRadius.xs),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(
+          minWidth: AppLayout.touchTarget,
+          minHeight: AppLayout.touchTarget,
+        ),
+        child: Align(
+          widthFactor: 1,
+          heightFactor: 1,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Text(
+              label,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CommentStaticLike extends StatelessWidget {
+  const _CommentStaticLike({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(
+          Icons.favorite_border,
+          size: AppIconSize.sm,
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
+        const SizedBox(width: 3),
+        Text(
+          label,
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _CommentRepliesExpander extends StatelessWidget {
+  const _CommentRepliesExpander({
+    required this.label,
+    required this.expanded,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool expanded;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return SizedBox(
+      width: double.infinity,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AppRadius.xs),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: AppLayout.touchTarget),
+          child: Row(
+            children: [
+              Container(
+                width: 28,
+                height: 1,
+                color: AppColors.white.withValues(alpha: 0.16),
+              ),
+              const SizedBox(width: 12),
+              Text(
+                label,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              const SizedBox(width: 4),
+              Icon(
+                expanded
+                    ? Icons.keyboard_arrow_up_rounded
+                    : Icons.keyboard_arrow_down_rounded,
+                size: AppIconSize.label,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -7453,7 +7870,9 @@ class _CommentReactionButton extends StatelessWidget {
           minWidth: AppLayout.touchTarget,
           minHeight: AppLayout.touchTarget,
         ),
-        child: Center(
+        child: Align(
+          widthFactor: 1,
+          heightFactor: 1,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
             child: Row(
@@ -7462,7 +7881,10 @@ class _CommentReactionButton extends StatelessWidget {
                 Icon(icon, size: AppIconSize.sm, color: color),
                 if (label != null) ...[
                   const SizedBox(width: 3),
-                  Text(label!, style: theme.textTheme.labelSmall),
+                  Text(
+                    label!,
+                    style: theme.textTheme.labelSmall?.copyWith(color: color),
+                  ),
                 ],
               ],
             ),

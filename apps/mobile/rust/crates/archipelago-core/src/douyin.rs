@@ -680,6 +680,11 @@ fn normalize_feed_item(item: &Value, quality: u32) -> Option<Value> {
 
 pub(crate) fn normalize_comment_item(item: &Value) -> Value {
     let user = &item["user"];
+    let region = item["ip_label"]
+        .as_str()
+        .or_else(|| item["ip_location"].as_str())
+        .unwrap_or_default()
+        .trim();
     serde_json::json!({
         "id": value_text(&item["cid"]),
         "text": item["text"].as_str().unwrap_or_default(),
@@ -690,6 +695,7 @@ pub(crate) fn normalize_comment_item(item: &Value) -> Value {
         "user_avatar": normalize_url(&first_url(&user["avatar_thumb"])),
         "user_id": value_text(&user["uid"]),
         "user_sec_uid": user["sec_uid"].as_str().unwrap_or_default(),
+        "region": region,
         "liked": item["user_digged"].as_i64().unwrap_or(0) == 1,
         "root": value_text(&item["root_comment_id"]),
         "parent": value_text(&item["reply_id"]),

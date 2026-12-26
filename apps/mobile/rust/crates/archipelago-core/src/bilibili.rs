@@ -660,6 +660,12 @@ fn normalize_url(raw: &str) -> String {
 
 fn normalize_comment(c: &Value) -> Value {
     let member = &c["member"];
+    let region = c["reply_control"]["location"]
+        .as_str()
+        .unwrap_or_default()
+        .trim_start_matches("IP属地：")
+        .trim_start_matches("IP属地:")
+        .trim();
     // Bilibili attaches image emote metadata separately from the plain text:
     // content.emote maps "[doge]" (or another token) to its image URL/size.
     let emotes: Vec<Value> = c["content"]["emote"]
@@ -711,6 +717,7 @@ fn normalize_comment(c: &Value) -> Value {
         "user_name": member["uname"].as_str().unwrap_or_default(),
         "user_avatar": normalize_url(member["avatar"].as_str().unwrap_or_default()),
         "user_id": value_as_string(&member["mid"]),
+        "region": region,
         "root": value_as_string(&c["root"]),
         "parent": value_as_string(&c["parent"]),
         "liked": c["action"].as_i64().unwrap_or(0) == 1,
