@@ -42,6 +42,9 @@ class ReadingItem {
     this.summary = '',
     this.hot = '',
     this.cover = '',
+    this.author = '',
+    this.publishedAt = '',
+    this.meta = '',
   });
 
   final ReadingPlatform platform;
@@ -51,8 +54,17 @@ class ReadingItem {
   final String summary;
   final String hot;
   final String cover;
+  final String author;
+  final String publishedAt;
+  final String meta;
 
   String get id => '${platform.key}:$url';
+
+  String get metaLine => [
+    if (author.isNotEmpty) author,
+    if (meta.isNotEmpty) meta,
+    if (publishedAt.isNotEmpty) publishedAt,
+  ].join(' · ');
 }
 
 class ReadingFetchResult {
@@ -92,6 +104,20 @@ List<ReadingItem> parseReadingPayload(String platformKey, dynamic decoded) {
     final title = (row['title'] ?? '').toString().trim();
     final url = (row['link'] ?? row['url'] ?? '').toString().trim();
     if (title.isEmpty) continue;
+    final authorRaw = row['author'];
+    final author = authorRaw is Map
+        ? (authorRaw['name'] ?? '').toString().trim()
+        : (row['author_name'] ?? '').toString().trim();
+    final answerCount = (row['answer_cnt'] as num?)?.toInt() ?? 0;
+    final followerCount = (row['follower_cnt'] as num?)?.toInt() ?? 0;
+    final commentCount = (row['comment_cnt'] as num?)?.toInt() ?? 0;
+    final wordType = (row['word_type'] ?? '').toString().trim();
+    final stats = <String>[
+      if (answerCount > 0) '$answerCount 回答',
+      if (followerCount > 0) '$followerCount 关注',
+      if (commentCount > 0) '$commentCount 评论',
+      if (wordType.isNotEmpty) wordType,
+    ];
     items.add(
       ReadingItem(
         platform: platform,
@@ -99,14 +125,34 @@ List<ReadingItem> parseReadingPayload(String platformKey, dynamic decoded) {
         url: url,
         rank: i + 1,
         summary: (row['detail'] ?? row['description'] ?? '').toString().trim(),
-        hot: (row['hot_value_desc'] ?? row['hot_value'] ?? row['hot'] ?? '')
-            .toString()
-            .trim(),
+        hot:
+            (row['hot_value_desc'] ??
+                    row['hot_value'] ??
+                    row['hot'] ??
+                    row['score'] ??
+                    '')
+                .toString()
+                .trim(),
         cover: (row['cover'] ?? '').toString().trim(),
+        author: author == '用户' ? '' : author,
+        publishedAt: _readingTimeLabel(row),
+        meta: stats.join(' · '),
       ),
     );
   }
   return items;
+}
+
+String _readingTimeLabel(Map<dynamic, dynamic> row) {
+  final created = (row['created'] ?? '').toString().trim();
+  if (created.isNotEmpty)
+    return created.length >= 16 ? created.substring(0, 16) : created;
+  final raw = row['created_at'];
+  final ms = raw is num ? raw.toInt() : int.tryParse('${raw ?? ''}');
+  if (ms == null || ms <= 0) return '';
+  final value = DateTime.fromMillisecondsSinceEpoch(ms, isUtc: false);
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${two(value.month)}-${two(value.day)} ${two(value.hour)}:${two(value.minute)}';
 }
 
 /// Zhihu's public hot-list endpoint. Used only as a fallback when the
@@ -659,6 +705,28 @@ class _ReadingTile extends StatelessWidget {
               ),
             ),
           ),
+          if (item.cover.isNotEmpty) ...[
+            ClipRRect(
+              borderRadius: BorderRadius.circular(AppRadius.sm),
+              child: Image.network(
+                item.cover,
+                width: 64,
+                height: 64,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => Container(
+                  width: 64,
+                  height: 64,
+                  color: AppColors.white10,
+                  child: Icon(
+                    Icons.image_outlined,
+                    size: AppIconSize.md,
+                    color: AppColors.textTertiary,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: AppSpacing.sm),
+          ],
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -731,6 +799,18 @@ class _ReadingTile extends StatelessWidget {
                       color: AppColors.textSecondary,
                       fontSize: AppTextSize.bodySmall,
                       height: 1.35,
+                    ),
+                  ),
+                ],
+                if (item.metaLine.isNotEmpty) ...[
+                  const SizedBox(height: AppSpacing.xs),
+                  Text(
+                    item.metaLine,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: AppColors.textTertiary,
+                      fontSize: AppTextSize.caption,
                     ),
                   ),
                 ],

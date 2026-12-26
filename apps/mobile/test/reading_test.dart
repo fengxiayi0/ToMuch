@@ -12,6 +12,10 @@ void main() {
           'hot_value_desc': '648 万热度',
           'link': 'https://www.zhihu.com/question/1',
           'cover': 'https://pic.example/1.png',
+          'answer_cnt': 121,
+          'follower_cnt': 520,
+          'comment_cnt': 3,
+          'created': '2026/12/26 08:37:48',
         },
       ],
     });
@@ -19,6 +23,10 @@ void main() {
     expect(items.first.title, '如何评价这个功能？');
     expect(items.first.hot, '648 万热度');
     expect(items.first.platform, ReadingPlatform.zhihu);
+    expect(items.first.cover, 'https://pic.example/1.png');
+    expect(items.first.meta, '121 回答 · 520 关注 · 3 评论');
+    expect(items.first.publishedAt, '2026/12/26 08:37');
+    expect(items.first.metaLine, '121 回答 · 520 关注 · 3 评论 · 2026/12/26 08:37');
   });
 
   test('parses weibo v2 payload and hot value', () {
@@ -34,6 +42,24 @@ void main() {
     });
     expect(items.single.hot, '12345');
     expect(items.single.platform, ReadingPlatform.weibo);
+  });
+
+  test('parses Xiaohongshu score and type metadata', () {
+    final items = parseReadingPayload('xiaohongshu', {
+      'code': 200,
+      'data': [
+        {
+          'title': '测试小红书热搜',
+          'score': '947.5w',
+          'word_type': '热',
+          'link': 'https://www.xiaohongshu.com/search_result?keyword=test',
+        },
+      ],
+    });
+    expect(items, hasLength(1));
+    expect(items.single.hot, '947.5w');
+    expect(items.single.meta, '热');
+    expect(items.single.platform, ReadingPlatform.xiaohongshu);
   });
 
   test('parses Zhihu direct hot-list fallback', () {
