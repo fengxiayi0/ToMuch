@@ -195,6 +195,7 @@ class _HomeShellState extends State<HomeShell> {
           key: ValueKey('inbox-$sessionVersion'),
           active: _index == 2,
           prefetchUnread: true,
+          onOpenMe: () => _selectTab(4),
           onUnreadChanged: (value) {
             if (mounted && value != _inboxUnread) {
               setState(() => _inboxUnread = value);
@@ -2421,17 +2422,39 @@ Map<String, String> _searchImageHeaders(String platform) {
   return const {'Referer': 'https://www.douyin.com/'};
 }
 
+bool _isAccountError(String raw) {
+  final lower = raw.toLowerCase();
+  return raw.contains('登录') ||
+      raw.contains('会话校验') ||
+      raw.contains('失效') ||
+      lower.contains('cookie') ||
+      lower.contains('auth') ||
+      lower.contains('token');
+}
+
+String _friendlyAccountError(String raw) {
+  if (_isAccountError(raw)) {
+    return '部分平台登录已失效，请重新登录后重试';
+  }
+  if (raw.contains('超时') || raw.toLowerCase().contains('timeout')) {
+    return '加载超时，请检查网络后重试';
+  }
+  return '加载失败，请稍后重试';
+}
+
 class InboxPage extends StatefulWidget {
   const InboxPage({
     super.key,
     this.active = false,
     this.prefetchUnread = false,
     this.onUnreadChanged,
+    this.onOpenMe,
   });
 
   final bool active;
   final bool prefetchUnread;
   final ValueChanged<int>? onUnreadChanged;
+  final VoidCallback? onOpenMe;
 
   @override
   State<InboxPage> createState() => _InboxPageState();
@@ -2475,6 +2498,7 @@ class _InboxPageState extends State<InboxPage> {
           child: UnifiedInboxSection(
             active: (widget.active && _tab == 0) || widget.prefetchUnread,
             onUnreadChanged: widget.onUnreadChanged,
+            onOpenMe: widget.onOpenMe,
           ),
         ),
         Offstage(
@@ -2732,6 +2756,9 @@ class _NotificationsSectionState extends State<NotificationsSection> {
       _loaded = true;
       _expanded = false;
       _error = notifications.isEmpty && errors.isNotEmpty ? errors.first : null;
+      if (errors.isNotEmpty) {
+        debugPrint('[notifications] load errors: $errors');
+      }
     });
     await DmCache.saveInteractionNotices(
       notifications.map((item) => item.toJson()).toList(),
@@ -2809,8 +2836,10 @@ class _NotificationsSectionState extends State<NotificationsSection> {
             Padding(
               padding: const EdgeInsets.only(top: AppSpacing.sm),
               child: AppInlineNotice(
-                message: '部分提醒加载失败：$_error',
+                message: '部分提醒加载失败，请检查网络或登录后重试',
                 compact: true,
+                actionLabel: '重试',
+                onAction: _load,
               ),
             ),
           if (_loaded && !noLogin && filtered.isEmpty)
@@ -3054,10 +3083,12 @@ class UnifiedInboxSection extends StatefulWidget {
     super.key,
     this.active = false,
     this.onUnreadChanged,
+    this.onOpenMe,
   });
 
   final bool active;
   final ValueChanged<int>? onUnreadChanged;
+  final VoidCallback? onOpenMe;
 
   @override
   State<UnifiedInboxSection> createState() => _UnifiedInboxSectionState();
@@ -3193,6 +3224,9 @@ class _UnifiedInboxSectionState extends State<UnifiedInboxSection> {
         }
       }
       _error = errors.isEmpty ? null : errors.join('\n');
+      if (errors.isNotEmpty) {
+        debugPrint('[inbox] load errors: $errors');
+      }
       _loading = false;
       _refreshing = false;
     });
@@ -3521,6 +3555,11 @@ class _UnifiedInboxSectionState extends State<UnifiedInboxSection> {
       });
     }
     final noLogin = !biliLogged && !douyinLogged;
+    final inboxError = _error;
+    final canOpenMe =
+        inboxError != null &&
+        _isAccountError(inboxError) &&
+        widget.onOpenMe != null;
     return GlassPanel(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
       padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
@@ -3618,7 +3657,10 @@ class _UnifiedInboxSectionState extends State<UnifiedInboxSection> {
             Padding(
               padding: const EdgeInsets.only(top: AppSpacing.sm),
               child: AppInlineNotice(
-                message: '加载失败：$_error\n若提示登录态异常，请到“我的”重新登录',
+                message: _friendlyAccountError(_error!),
+                compact: true,
+                actionLabel: canOpenMe ? '去我的' : '重试',
+                onAction: canOpenMe ? widget.onOpenMe : _refresh,
               ),
             ),
           if (!_loading && _error == null && entries.isEmpty)
