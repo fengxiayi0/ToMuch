@@ -116,10 +116,6 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   void _selectTab(int navIndex) {
-    if (navIndex == 2) {
-      unawaited(_openQuickPanel());
-      return;
-    }
     final pageIndex = _pageByNavIndex[navIndex];
     if (pageIndex == null) return;
     if (pageIndex == _index) {
@@ -166,12 +162,6 @@ class _HomeShellState extends State<HomeShell> {
         .push(MaterialPageRoute<void>(builder: (_) => const SearchScreen()));
   }
 
-  Future<void> _openReading() {
-    if (ModalRoute.of(context)?.isCurrent != true) return Future.value();
-    return Navigator.of(context)
-        .push(MaterialPageRoute<void>(builder: (_) => const ReadingPage()));
-  }
-
   Future<void> _openFavorites() {
     if (ModalRoute.of(context)?.isCurrent != true) return Future.value();
     return Navigator.of(context)
@@ -193,7 +183,6 @@ class _HomeShellState extends State<HomeShell> {
         onImmersiveChanged: (hidden) => _navHidden.value = hidden,
         onSearch: _openSearch,
         onMenu: () => unawaited(_openQuickPanel()),
-        onOpenReading: () => unawaited(_openReading()),
         onOpenLogin: _openLoginFromComments,
       ),
       SafeArea(
@@ -205,9 +194,16 @@ class _HomeShellState extends State<HomeShell> {
       ),
       SafeArea(
         bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: _navHeight + _navBottomMargin),
+          child: const ReadingPage(),
+        ),
+      ),
+      SafeArea(
+        bottom: false,
         child: InboxPage(
           key: ValueKey('inbox-$sessionVersion'),
-          active: _index == 2,
+          active: _index == 3,
           prefetchUnread: true,
           onOpenMe: () => _selectTab(4),
           onUnreadChanged: (value) {
@@ -356,7 +352,7 @@ class _QuickPanel extends StatelessWidget {
               _QuickTile(
                 icon: Icons.search_rounded,
                 title: '搜索',
-                subtitle: '人物 / 视频 / 直播',
+                subtitle: '人物 / 视频 / 番剧 / 影视 / 直播',
                 action: _QuickAction.search,
               ),
               _QuickTile(
@@ -470,10 +466,9 @@ const _navItems = <_NavItem>[
     label: '直播',
   ),
   _NavItem(
-    icon: Icons.add_rounded,
-    selectedIcon: Icons.add_rounded,
-    label: '快捷入口',
-    centerAction: true,
+    icon: Icons.menu_book_outlined,
+    selectedIcon: Icons.menu_book_rounded,
+    label: '阅读',
   ),
   _NavItem(
     icon: Icons.chat_bubble_outline,
@@ -483,11 +478,11 @@ const _navItems = <_NavItem>[
   _NavItem(icon: Icons.person_outline, selectedIcon: Icons.person, label: '我的'),
 ];
 
-/// Bottom-nav index -> IndexedStack page index. Index 2 is the center '+' action.
-const List<int?> _pageByNavIndex = [0, 1, null, 2, 3];
+/// Bottom-nav index -> IndexedStack page index.
+const List<int?> _pageByNavIndex = [0, 1, 2, 3, 4];
 
 /// IndexedStack page index -> bottom-nav index.
-const List<int> _navByPageIndex = [0, 1, 3, 4];
+const List<int> _navByPageIndex = [0, 1, 2, 3, 4];
 
 class _GlassBottomBar extends StatelessWidget {
   const _GlassBottomBar({

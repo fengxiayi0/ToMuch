@@ -577,7 +577,7 @@ class _ReadingPageState extends State<ReadingPage> {
                 10,
               ),
               child: Text(
-                '热点数据来自知乎/微博公开接口与聚合服务；点击条目在应用内打开',
+                '热点数据来自知乎/微博/小红书公开接口与聚合服务；点击条目在应用内打开',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: AppColors.textTertiary,
                 ),
