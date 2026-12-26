@@ -499,6 +499,12 @@ Future<String> douyuSearchVideoJson({
 Future<String> douyuLiveListJson({required int page}) =>
     RustLib.instance.api.crateApiSimpleDouyuLiveListJson(page: page);
 
+Future<String> huyaLiveListJson({required int page}) =>
+    RustLib.instance.api.crateApiSimpleHuyaLiveListJson(page: page);
+
+Future<String> huyaLiveRoomJson({required String roomId}) =>
+    RustLib.instance.api.crateApiSimpleHuyaLiveRoomJson(roomId: roomId);
+
 Future<String> douyuLiveRoomJson({
   required String roomId,
   required String cookie,

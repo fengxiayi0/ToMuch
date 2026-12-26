@@ -19,6 +19,7 @@ import 'live_emoji.dart';
 import 'live_emoji_cache.dart';
 import 'feed.dart';
 import 'glass.dart';
+import 'huya_danmaku.dart';
 import 'session.dart';
 import 'settings.dart';
 import 'video_view_type.dart';
@@ -32,12 +33,15 @@ const _douyinLiveUA =
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36';
 const _douyuLiveUA =
     'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const _huyaLiveUA =
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 String _text(Object? value) => value == null ? '' : value.toString();
 
 String _liveFilterFromSetting(String value) {
   if (value == 'bilibili') return 'bilibili';
   if (value == 'douyin') return 'douyin';
+  if (value == 'huya') return 'huya';
   return 'all';
 }
 
@@ -148,6 +152,7 @@ class LiveRoom {
     this.startedAt = 0,
     this.webRid = '',
     this.qualityUrls = const {},
+    this.hostUid = '',
   });
 
   final String platform;
@@ -163,7 +168,11 @@ class LiveRoom {
   final String webRid;
   final Map<String, String> qualityUrls;
 
+  /// Anchor UID for platforms whose chat needs it (Huya group subscription).
+  final String hostUid;
+
   bool get isDouyin => platform == 'douyin';
+  bool get isHuya => platform == 'huya';
 
   factory LiveRoom.fromMap(Map<String, dynamic> json) {
     return LiveRoom(
@@ -190,6 +199,9 @@ Map<String, String> _liveImageHeaders(String platform) {
   if (platform == 'douyu') {
     return {'Referer': 'https://www.douyu.com/', 'User-Agent': _douyuLiveUA};
   }
+  if (platform == 'huya') {
+    return {'Referer': 'https://www.huya.com/', 'User-Agent': _huyaLiveUA};
+  }
   return {'Referer': 'https://live.bilibili.com/', 'User-Agent': _biliLiveUA};
 }
 
@@ -206,15 +218,18 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
   final _biliRooms = <LiveRoom>[];
   final _douyinRooms = <LiveRoom>[];
   final _douyuRooms = <LiveRoom>[];
+  final _huyaRooms = <LiveRoom>[];
   final _rooms = <LiveRoom>[];
   bool _loading = true;
   bool _loadingMore = false;
   bool _biliHasMore = true;
   bool _douyinHasMore = true;
   bool _douyuHasMore = true;
+  bool _huyaHasMore = true;
   int _biliPage = 1;
   int _douyinNext = 0;
   int _douyuPage = 1;
+  int _huyaPage = 1;
   String? _error;
   String _filter = _liveFilterFromSetting(AppSettings.source.value);
   bool _followSettings = true;
@@ -437,13 +452,16 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
       _biliRooms.clear();
       _douyinRooms.clear();
       _douyuRooms.clear();
+      _huyaRooms.clear();
       _rooms.clear();
       _biliPage = 1;
       _douyinNext = 0;
       _douyuPage = 1;
+      _huyaPage = 1;
       _biliHasMore = true;
       _douyinHasMore = true;
       _douyuHasMore = true;
+      _huyaHasMore = true;
     }
     if (mounted) {
       setState(() {
@@ -528,6 +546,23 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
         errors.add('斗鱼直播：${_short(e)}');
       }
     }
+    if (_huyaHasMore) {
+      try {
+        final raw = await huyaLiveListJson(page: _huyaPage);
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        final list = (decoded['items'] as List? ?? const [])
+            .whereType<Map>()
+            .map((item) => LiveRoom.fromMap(item.cast<String, dynamic>()))
+            .where((item) => item.roomId.isNotEmpty)
+            .toList();
+        final next = int.tryParse(_text(decoded['next']));
+        if (next != null) _huyaPage = next;
+        _huyaHasMore = decoded['has_more'] == true;
+        _huyaRooms.addAll(list);
+      } catch (e) {
+        errors.add('虎牙直播：${_short(e)}');
+      }
+    }
     if (!mounted || version != _version) return;
     final merged = _mergeRooms();
     setState(() {
@@ -546,6 +581,7 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
       _biliRooms.where((room) => seen.add('bilibili:${room.roomId}')).toList(),
       _douyinRooms.where((room) => seen.add('douyin:${room.roomId}')).toList(),
       _douyuRooms.where((room) => seen.add('douyu:${room.roomId}')).toList(),
+      _huyaRooms.where((room) => seen.add('huya:${room.roomId}')).toList(),
     ];
     final out = <LiveRoom>[];
     var index = 0;
@@ -577,15 +613,16 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
       if (_filter == 'bilibili') return room.platform == 'bilibili';
       if (_filter == 'douyin') return room.platform == 'douyin';
       if (_filter == 'douyu') return room.platform == 'douyu';
+      if (_filter == 'huya') return room.platform == 'huya';
       return true;
     }).toList();
-    final hasMore = _filter == 'douyin'
-        ? _douyinHasMore
-        : (_filter == 'bilibili'
-              ? _biliHasMore
-              : (_filter == 'douyu'
-                    ? _douyuHasMore
-                    : _biliHasMore || _douyinHasMore || _douyuHasMore));
+    final hasMore = switch (_filter) {
+      'douyin' => _douyinHasMore,
+      'bilibili' => _biliHasMore,
+      'douyu' => _douyuHasMore,
+      'huya' => _huyaHasMore,
+      _ => _biliHasMore || _douyinHasMore || _douyuHasMore || _huyaHasMore,
+    };
     return ListView(
       padding: EdgeInsets.only(
         bottom: MediaQuery.paddingOf(context).bottom + 96,
@@ -593,7 +630,7 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
       children: [
         PageHeader(
           title: '直播',
-          subtitle: 'B站 · 抖音 · 斗鱼直播',
+          subtitle: 'B站 · 抖音 · 斗鱼 · 虎牙直播',
           trailing: IconButton(
             tooltip: '刷新直播',
             onPressed: _loadingMore ? null : () => _load(refresh: true),
@@ -627,6 +664,8 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
                 _filterChip('抖音', 'douyin'),
                 const SizedBox(width: AppSpacing.xs),
                 _filterChip('斗鱼', 'douyu'),
+                const SizedBox(width: AppSpacing.xs),
+                _filterChip('虎牙', 'huya'),
               ],
             ),
           ),
@@ -987,6 +1026,11 @@ class _LiveRoomPageState extends State<LiveRoomPage>
   StreamSubscription<dynamic>? _douyuSubscription;
   Timer? _douyuHeartbeat;
   int _douyuGeneration = 0;
+  WebSocket? _huyaSocket;
+  StreamSubscription<dynamic>? _huyaSubscription;
+  Timer? _huyaHeartbeat;
+  int _huyaGeneration = 0;
+  String _huyaHostUid = '';
   DateTime? _lastSentAt;
   String _douyinCursor = '';
   String _douyinInternalExt = '';
@@ -1002,6 +1046,7 @@ class _LiveRoomPageState extends State<LiveRoomPage>
     _appActive =
         WidgetsBinding.instance.lifecycleState != AppLifecycleState.paused;
     _liveQuality = _defaultLiveQuality(widget.room);
+    _huyaHostUid = widget.room.hostUid;
     _start();
   }
 
@@ -1079,6 +1124,7 @@ class _LiveRoomPageState extends State<LiveRoomPage>
     _timer = null;
     _polling = false;
     _stopDouyuDanmaku();
+    _stopHuyaDanmaku();
     final controller = _controller;
     _controller = null;
     if (controller != null) {
@@ -1151,6 +1197,14 @@ class _LiveRoomPageState extends State<LiveRoomPage>
         if (!mounted || generation != _liveGeneration) return;
         final decoded = jsonDecode(raw) as Map<String, dynamic>;
         url = _normalizeUrl(_text(decoded['video_url']));
+      } else if (widget.room.platform == 'huya') {
+        final raw = await huyaLiveRoomJson(roomId: widget.room.roomId);
+        if (!mounted || generation != _liveGeneration) return;
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        _huyaHostUid = _text(decoded['host_uid']);
+        // Huya's HLS lines are HTTP-only for anonymous clients. Do not run
+        // this URL through _normalizeUrl, which would upgrade it to HTTPS.
+        url = _text(decoded['video_url']);
       }
       if (!mounted || generation != _liveGeneration) return;
       if (url.isEmpty) {
@@ -1164,10 +1218,16 @@ class _LiveRoomPageState extends State<LiveRoomPage>
               ? 'https://live.douyin.com/'
               : (widget.room.platform == 'douyu'
                     ? 'https://www.douyu.com/'
-                    : 'https://live.bilibili.com/'),
+                    : (widget.room.platform == 'huya'
+                          ? 'https://www.huya.com/'
+                          : 'https://live.bilibili.com/')),
           'User-Agent': widget.room.isDouyin
               ? _douyinLiveUA
-              : (widget.room.platform == 'douyu' ? _douyuLiveUA : _biliLiveUA),
+              : (widget.room.platform == 'douyu'
+                    ? _douyuLiveUA
+                    : (widget.room.platform == 'huya'
+                          ? _huyaLiveUA
+                          : _biliLiveUA)),
         },
       );
       _controller = controller;
@@ -1199,9 +1259,8 @@ class _LiveRoomPageState extends State<LiveRoomPage>
       if (widget.room.isDouyin || widget.room.platform == 'bilibili') {
         _timer = Timer.periodic(const Duration(seconds: 4), (_) {
           if (!mounted || generation != _liveGeneration) return;
-          // Fullscreen without danmaku has no chat surface at all: do not
-          // spend network/CPU polling invisible messages.
-          if (_fullscreen && !_danmakuVisible) return;
+          // No visible chat surface while danmaku is switched off.
+          if (!_danmakuVisible) return;
           if (widget.room.isDouyin) {
             unawaited(_pollDouyinDanmaku());
           } else {
@@ -1211,6 +1270,9 @@ class _LiveRoomPageState extends State<LiveRoomPage>
       }
       if (widget.room.platform == 'douyu') {
         unawaited(_startDouyuDanmaku());
+      }
+      if (widget.room.platform == 'huya') {
+        unawaited(_startHuyaDanmaku());
       }
     } catch (e) {
       if (!mounted || generation != _liveGeneration) return;
@@ -1421,6 +1483,97 @@ class _LiveRoomPageState extends State<LiveRoomPage>
     }
   }
 
+  void _stopHuyaDanmaku() {
+    _huyaGeneration++;
+    _huyaHeartbeat?.cancel();
+    _huyaHeartbeat = null;
+    final subscription = _huyaSubscription;
+    _huyaSubscription = null;
+    if (subscription != null) {
+      unawaited(subscription.cancel());
+    }
+    final socket = _huyaSocket;
+    _huyaSocket = null;
+    if (socket != null) {
+      unawaited(socket.close());
+    }
+  }
+
+  void _handleHuyaFrame(Uint8List bytes) {
+    final frame = HuyaDanmakuProtocol.decode(bytes);
+    for (final message in frame.messages) {
+      final id = message.id;
+      if (id.isEmpty || !_seen.add(id)) continue;
+      if (_lastSentText == message.text &&
+          _lastSentAt != null &&
+          DateTime.now().difference(_lastSentAt!).inSeconds < 8) {
+        _lastSentText = null;
+        continue;
+      }
+      final color = message.color <= 0
+          ? AppColors.white
+          : Color(0xFF000000 | (message.color & 0xFFFFFF));
+      _addChatLine(
+        id: id,
+        platform: 'huya',
+        nickname: message.nickname,
+        text: message.text,
+        uid: message.uid,
+        secUid: '',
+        avatar: message.avatar,
+        color: color,
+      );
+      _danmakuKey.currentState?.add(
+        message.text,
+        color: color,
+        platform: 'huya',
+      );
+    }
+  }
+
+  Future<void> _startHuyaDanmaku() async {
+    if (widget.room.platform != 'huya') return;
+    final uid = int.tryParse(_huyaHostUid);
+    if (uid == null || uid <= 0) return;
+    _stopHuyaDanmaku();
+    final generation = ++_huyaGeneration;
+    try {
+      final socket = await WebSocket.connect(HuyaDanmakuProtocol.endpoint)
+          .timeout(const Duration(seconds: 10));
+      if (!mounted || generation != _huyaGeneration) {
+        await socket.close();
+        return;
+      }
+      _huyaSocket = socket;
+      socket.add(HuyaDanmakuProtocol.registerFrame(uid));
+      socket.add(HuyaDanmakuProtocol.heartbeatFrame());
+      _huyaHeartbeat = Timer.periodic(const Duration(seconds: 60), (_) {
+        try {
+          socket.add(HuyaDanmakuProtocol.heartbeatFrame());
+        } catch (_) {}
+      });
+      _huyaSubscription = socket.listen(
+        (data) {
+          if (!mounted || generation != _huyaGeneration) return;
+          if (data is Uint8List) {
+            _handleHuyaFrame(data);
+          } else if (data is List<int>) {
+            _handleHuyaFrame(Uint8List.fromList(data));
+          }
+        },
+        onError: (_) {},
+        onDone: () {
+          if (generation == _huyaGeneration) {
+            _huyaSocket = null;
+          }
+        },
+        cancelOnError: false,
+      );
+    } catch (_) {
+      // Huya chat is an enhancement; video remains usable if the WS fails.
+    }
+  }
+
   Future<void> _pollDanmaku() async {
     if (_polling || widget.room.platform != 'bilibili') return;
     _polling = true;
@@ -1557,8 +1710,11 @@ class _LiveRoomPageState extends State<LiveRoomPage>
   Future<void> _send() async {
     final text = _input.text.trim();
     if (text.isEmpty || _sending) return;
-    if (widget.room.platform == 'douyu') {
-      setState(() => _notice = '斗鱼弹幕发送暂未接入');
+    if (widget.room.platform == 'douyu' || widget.room.platform == 'huya') {
+      setState(
+        () => _notice =
+            '${widget.room.platform == "douyu" ? "斗鱼" : "虎牙"}弹幕发送暂未接入',
+      );
       return;
     }
     if (widget.room.isDouyin && !DouyinSession.isLoggedIn) {
@@ -1601,6 +1757,9 @@ class _LiveRoomPageState extends State<LiveRoomPage>
       _input.clear();
       FocusScope.of(context).unfocus();
       _lastSentText = text;
+      if (!_danmakuVisible) {
+        setState(() => _danmakuVisible = true);
+      }
       _lastSentAt = DateTime.now();
       _addChatLine(
         id: 'local:${DateTime.now().microsecondsSinceEpoch}',
@@ -1815,25 +1974,8 @@ class _LiveRoomPageState extends State<LiveRoomPage>
               top: topGap,
               child: _buildVideoLayer(room, alignment: Alignment.topCenter),
             ),
-            if (_danmakuVisible && overlayTop > topGap)
-              Positioned(
-                left: 0,
-                right: 0,
-                top: topGap,
-                height: overlayTop - topGap,
-                child: IgnorePointer(
-                  child: DanmakuOverlay(
-                    key: _danmakuKey,
-                    registry: widget.room.platform == 'douyin'
-                        ? _douyinLiveEmojis
-                        : (widget.room.platform == 'bilibili'
-                              ? _biliLiveEmojis
-                              : (widget.room.platform == 'douyu'
-                                    ? _douyuLiveEmojis
-                                    : null)),
-                  ),
-                ),
-              ),
+            // Portrait shows the message list below the video; scrolling
+            // danmaku is landscape/fullscreen only.
             Positioned(
               left: 0,
               right: 0,
@@ -2188,12 +2330,13 @@ class _LiveRoomPageState extends State<LiveRoomPage>
 
   void _toggleDanmaku() {
     setState(() => _danmakuVisible = !_danmakuVisible);
-    if (_fullscreen && _danmakuVisible && mounted) {
-      if (widget.room.isDouyin) {
-        unawaited(_pollDouyinDanmaku());
-      } else if (widget.room.platform == 'bilibili') {
-        unawaited(_pollDanmaku());
-      }
+    if (!_danmakuVisible || !mounted) return;
+    if (widget.room.isDouyin) {
+      unawaited(_pollDouyinDanmaku());
+    } else if (widget.room.platform == 'bilibili') {
+      unawaited(_pollDanmaku());
+    } else if (widget.room.platform == 'huya' && _huyaSocket == null) {
+      unawaited(_startHuyaDanmaku());
     }
   }
 
@@ -2272,15 +2415,6 @@ class _LiveRoomPageState extends State<LiveRoomPage>
                     ),
                   ),
                   IconButton(
-                    tooltip: _danmakuVisible ? '隐藏弹幕' : '显示弹幕',
-                    onPressed: _toggleDanmaku,
-                    icon: Icon(
-                      _danmakuVisible ? Icons.subtitles : Icons.subtitles_off,
-                      color: AppColors.white,
-                      shadows: const [Shadow(blurRadius: 6)],
-                    ),
-                  ),
-                  IconButton(
                     tooltip: fullscreen ? '退出全屏' : '全屏',
                     onPressed: () => unawaited(_toggleFullscreen()),
                     icon: Icon(
@@ -2313,8 +2447,82 @@ class _LiveRoomPageState extends State<LiveRoomPage>
                       ),
                     ),
                     const Spacer(),
+                    _buildDanmakuSwitch(),
+                    const SizedBox(width: 8),
                     _buildQualityChip(room),
                   ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDanmakuSwitch() {
+    return Semantics(
+      toggled: _danmakuVisible,
+      label: '弹幕开关',
+      button: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _toggleDanmaku,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOut,
+          padding: const EdgeInsets.fromLTRB(8, 4, 4, 4),
+          decoration: BoxDecoration(
+            color: AppColors.black.withValues(alpha: 0.38),
+            borderRadius: BorderRadius.circular(AppRadius.pill),
+            border: Border.all(
+              color: _danmakuVisible
+                  ? AppColors.livePink.withValues(alpha: 0.55)
+                  : AppColors.white.withValues(alpha: 0.14),
+              width: 0.8,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                _danmakuVisible
+                    ? Icons.subtitles_rounded
+                    : Icons.subtitles_off_rounded,
+                size: 14,
+                color: _danmakuVisible ? AppColors.white : AppColors.white54,
+              ),
+              const SizedBox(width: 4),
+              Text(
+                '弹幕',
+                style: TextStyle(
+                  color: _danmakuVisible ? AppColors.white : AppColors.white54,
+                  fontSize: AppTextSize.label,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(width: 6),
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                width: 26,
+                height: 14,
+                decoration: BoxDecoration(
+                  color: _danmakuVisible
+                      ? AppColors.liveBadgeRed
+                      : AppColors.white.withValues(alpha: 0.22),
+                  borderRadius: BorderRadius.circular(AppRadius.pill),
+                ),
+                alignment: _danmakuVisible
+                    ? Alignment.centerRight
+                    : Alignment.centerLeft,
+                padding: const EdgeInsets.all(2),
+                child: Container(
+                  width: 10,
+                  height: 10,
+                  decoration: const BoxDecoration(
+                    color: AppColors.white,
+                    shape: BoxShape.circle,
+                  ),
                 ),
               ),
             ],
@@ -2340,13 +2548,82 @@ class _LiveRoomPageState extends State<LiveRoomPage>
       ),
       child: Column(
         children: [
-          Expanded(
-            child: ValueListenableBuilder<int>(
-              valueListenable: _chatRevision,
-              builder: (context, _, _) => _buildChatList(),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),
+            child: Row(
+              children: [
+                Container(
+                  width: 3,
+                  height: 13,
+                  decoration: BoxDecoration(
+                    color: AppColors.livePink,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                const SizedBox(width: 7),
+                const Text(
+                  '直播弹幕',
+                  style: TextStyle(
+                    color: AppColors.white70,
+                    fontSize: AppTextSize.label,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(width: 7),
+                ValueListenableBuilder<int>(
+                  valueListenable: _chatRevision,
+                  builder: (context, _, _) => Text(
+                    _danmakuVisible ? '${_chat.length} 条' : '已关闭',
+                    style: const TextStyle(
+                      color: AppColors.white38,
+                      fontSize: AppTextSize.caption,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
+          Expanded(
+            child: _danmakuVisible
+                ? ValueListenableBuilder<int>(
+                    valueListenable: _chatRevision,
+                    builder: (context, _, _) => _buildChatList(),
+                  )
+                : _buildDanmakuOff(),
+          ),
           _buildInputBar(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDanmakuOff() {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(
+            Icons.subtitles_off_rounded,
+            color: AppColors.white38,
+            size: 30,
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            '弹幕已关闭',
+            style: TextStyle(
+              color: AppColors.white70,
+              fontSize: AppTextSize.label,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            '点击顶部「弹幕」开关重新开启',
+            style: TextStyle(
+              color: AppColors.white.withValues(alpha: 0.38),
+              fontSize: AppTextSize.caption,
+            ),
+          ),
         ],
       ),
     );
@@ -2359,6 +2636,9 @@ class _LiveRoomPageState extends State<LiveRoomPage>
         hint = '登录 B 站后查看弹幕';
       } else if (widget.room.isDouyin && !DouyinSession.isLoggedIn) {
         hint = '登录抖音后查看弹幕';
+      } else if (widget.room.platform == 'douyu' ||
+          widget.room.platform == 'huya') {
+        hint = '还没有弹幕';
       }
       return Center(
         child: Text(
@@ -2383,13 +2663,21 @@ class _LiveRoomPageState extends State<LiveRoomPage>
               : (line.platform == 'bilibili'
                     ? _biliLiveEmojis
                     : (line.platform == 'douyu' ? _douyuLiveEmojis : null)),
-          onNicknameTap: line.isSelf ? null : () => _openLiveChatProfile(line),
+          onNicknameTap:
+              line.isSelf || line.platform == 'douyu' || line.platform == 'huya'
+              ? null
+              : () => _openLiveChatProfile(line),
         );
       },
     );
   }
 
   Widget _buildInputBar() {
+    final readOnly =
+        widget.room.platform == 'douyu' || widget.room.platform == 'huya';
+    final readOnlyHint = widget.room.platform == 'huya'
+        ? '虎牙弹幕发送暂未接入，仅支持查看弹幕'
+        : '斗鱼弹幕发送暂未接入，仅支持查看弹幕';
     return SafeArea(
       top: false,
       child: Column(
@@ -2401,8 +2689,11 @@ class _LiveRoomPageState extends State<LiveRoomPage>
               margin: const EdgeInsets.fromLTRB(12, 0, 12, 6),
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
               decoration: BoxDecoration(
-                color: AppColors.black.withValues(alpha: 0.55),
+                color: AppColors.black.withValues(alpha: 0.58),
                 borderRadius: BorderRadius.circular(AppRadius.md),
+                border: Border.all(
+                  color: AppColors.white.withValues(alpha: 0.08),
+                ),
               ),
               child: Text(
                 _notice!,
@@ -2412,50 +2703,144 @@ class _LiveRoomPageState extends State<LiveRoomPage>
                 ),
               ),
             ),
-          if (widget.room.platform == 'douyu')
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 8, 16, 14),
-              child: Text(
-                '斗鱼弹幕发送暂未接入，仅支持查看弹幕',
-                style: TextStyle(
-                  color: AppColors.white60,
-                  fontSize: AppTextSize.label,
+          if (readOnly)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 12,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.black.withValues(alpha: 0.48),
+                  borderRadius: BorderRadius.circular(AppRadius.sheet),
+                  border: Border.all(
+                    color: AppColors.white.withValues(alpha: 0.10),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.lock_outline_rounded,
+                      size: 16,
+                      color: AppColors.white.withValues(alpha: 0.46),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        readOnlyHint,
+                        style: TextStyle(
+                          color: AppColors.white.withValues(alpha: 0.58),
+                          fontSize: AppTextSize.label,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             )
           else
-            GlassPanel(
+            Container(
               margin: const EdgeInsets.fromLTRB(12, 4, 12, 10),
-              padding: const EdgeInsets.fromLTRB(14, 2, 8, 2),
-              borderRadius: BorderRadius.circular(AppRadius.sheet),
+              padding: const EdgeInsets.fromLTRB(16, 2, 4, 2),
+              decoration: BoxDecoration(
+                color: AppColors.black.withValues(alpha: 0.52),
+                borderRadius: BorderRadius.circular(AppRadius.pill),
+                border: Border.all(
+                  color: AppColors.white.withValues(alpha: 0.13),
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: AppColors.black.withValues(alpha: 0.28),
+                    blurRadius: 18,
+                    offset: const Offset(0, 6),
+                  ),
+                ],
+              ),
               child: Row(
                 children: [
                   Expanded(
                     child: TextField(
                       controller: _input,
-                      style: const TextStyle(color: AppColors.white),
+                      style: const TextStyle(
+                        color: AppColors.white,
+                        fontSize: AppTextSize.body,
+                      ),
+                      cursorColor: AppColors.livePink,
                       minLines: 1,
                       maxLines: 3,
-                      decoration: const InputDecoration(
-                        hintText: '说点什么...',
+                      textInputAction: TextInputAction.send,
+                      onSubmitted: (_) => _send(),
+                      decoration: InputDecoration(
+                        hintText: '发一条友善的弹幕…',
+                        hintStyle: TextStyle(
+                          color: AppColors.white.withValues(alpha: 0.42),
+                          fontSize: AppTextSize.body,
+                        ),
                         border: InputBorder.none,
                         enabledBorder: InputBorder.none,
                         focusedBorder: InputBorder.none,
                         isDense: true,
-                        contentPadding: EdgeInsets.symmetric(vertical: 11),
+                        contentPadding: const EdgeInsets.symmetric(
+                          vertical: 12,
+                        ),
                       ),
                     ),
                   ),
-                  IconButton(
-                    tooltip: '发送',
-                    onPressed: _sending ? null : _send,
-                    icon: _sending
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.send),
+                  const SizedBox(width: 6),
+                  ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: _input,
+                    builder: (context, value, _) {
+                      final canSend = !_sending && value.text.trim().isNotEmpty;
+                      return Semantics(
+                        button: true,
+                        label: '发送弹幕',
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: canSend ? _send : null,
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 160),
+                            width: 40,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              gradient: canSend
+                                  ? const LinearGradient(
+                                      begin: Alignment.topLeft,
+                                      end: Alignment.bottomRight,
+                                      colors: [
+                                        AppColors.liveBadgeRed,
+                                        AppColors.livePink,
+                                      ],
+                                    )
+                                  : null,
+                              color: canSend
+                                  ? null
+                                  : AppColors.white.withValues(alpha: 0.12),
+                            ),
+                            alignment: Alignment.center,
+                            child: _sending
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: AppColors.white,
+                                    ),
+                                  )
+                                : Icon(
+                                    Icons.arrow_upward_rounded,
+                                    size: 20,
+                                    color: canSend
+                                        ? AppColors.white
+                                        : AppColors.white.withValues(
+                                            alpha: 0.35,
+                                          ),
+                                  ),
+                          ),
+                        ),
+                      );
+                    },
                   ),
                 ],
               ),

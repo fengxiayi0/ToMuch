@@ -708,10 +708,13 @@ class PlatformBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDouyin = platform == 'douyin';
     final isDouyu = platform == 'douyu';
-    final label = isDouyu ? '斗鱼' : (isDouyin ? '抖音' : 'B站');
-    final color = isDouyu
-        ? AppColors.douyuBrand
-        : (isDouyin ? AppColors.douyinBrand : AppColors.bilibiliBrand);
+    final isHuya = platform == 'huya';
+    final label = isHuya ? '虎牙' : (isDouyu ? '斗鱼' : (isDouyin ? '抖音' : 'B站'));
+    final color = isHuya
+        ? AppColors.huyaBrand
+        : (isDouyu
+              ? AppColors.douyuBrand
+              : (isDouyin ? AppColors.douyinBrand : AppColors.bilibiliBrand));
     final foreground =
         Color.lerp(AppColors.white, color, 0.22) ?? AppColors.white;
     return Container(

@@ -10,6 +10,7 @@ pub mod douyin_login;
 pub mod douyin_sign;
 pub mod douyin_ticket;
 pub mod douyu;
+pub mod huya;
 
 use serde::{Deserialize, Serialize};
 

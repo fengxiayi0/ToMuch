@@ -479,6 +479,16 @@ pub async fn douyu_live_list_json(page: u32) -> Result<String, String> {
 }
 
 #[flutter_rust_bridge::frb]
+pub async fn huya_live_list_json(page: u32) -> Result<String, String> {
+    archipelago_core::huya::live_list_json(page).await
+}
+
+#[flutter_rust_bridge::frb]
+pub async fn huya_live_room_json(room_id: String) -> Result<String, String> {
+    archipelago_core::huya::live_room_json(room_id).await
+}
+
+#[flutter_rust_bridge::frb]
 pub async fn douyu_live_room_json(
     room_id: String,
     cookie: String,
