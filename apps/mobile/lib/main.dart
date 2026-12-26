@@ -2486,110 +2486,17 @@ class InboxPage extends StatefulWidget {
 }
 
 class _InboxPageState extends State<InboxPage> {
-  int _tab = 0;
-
   @override
   Widget build(BuildContext context) {
-    return ListView(
-      padding: EdgeInsets.only(
-        bottom:
-            MediaQuery.paddingOf(context).bottom +
-            _navHeight +
-            _navBottomMargin +
-            16,
-      ),
-      children: [
-        const PageHeader(title: '消息', subtitle: '私信 · 互动提醒'),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-          child: Row(
-            children: [
-              _InboxTab(
-                label: '私信',
-                selected: _tab == 0,
-                onTap: () => setState(() => _tab = 0),
-              ),
-              const SizedBox(width: 8),
-              _InboxTab(
-                label: '互动提醒',
-                selected: _tab == 1,
-                onTap: () => setState(() => _tab = 1),
-              ),
-            ],
-          ),
-        ),
-        Offstage(
-          offstage: _tab != 0,
-          child: UnifiedInboxSection(
-            active: (widget.active && _tab == 0) || widget.prefetchUnread,
-            onUnreadChanged: widget.onUnreadChanged,
-            onOpenMe: widget.onOpenMe,
-          ),
-        ),
-        Offstage(
-          offstage: _tab != 1,
-          child: NotificationsSection(active: widget.active && _tab == 1),
-        ),
-      ],
-    );
-  }
-}
-
-class _InboxTab extends StatelessWidget {
-  const _InboxTab({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final action = selected ? null : onTap;
-    return Semantics(
-      button: true,
-      selected: selected,
-      label: label,
-      excludeSemantics: true,
-      onTap: action,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: action,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(
-            minWidth: AppLayout.touchTarget,
-            minHeight: AppLayout.touchTarget,
-          ),
-          child: Center(
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 150),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-              decoration: BoxDecoration(
-                color: selected
-                    ? AppColors.white
-                    : AppColors.white.withValues(alpha: 0.06),
-                borderRadius: BorderRadius.circular(AppRadius.chip),
-                border: Border.all(
-                  color: selected
-                      ? AppColors.transparent
-                      : AppColors.white.withValues(alpha: 0.10),
-                ),
-              ),
-              child: Text(
-                label,
-                style: TextStyle(
-                  color: selected ? AppColors.black : AppColors.white70,
-                  fontSize: AppTextSize.bodySmall,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
+    return UnifiedInboxSection(
+      active: widget.active || widget.prefetchUnread,
+      onUnreadChanged: widget.onUnreadChanged,
+      onOpenMe: widget.onOpenMe,
+      bottomPadding:
+          MediaQuery.paddingOf(context).bottom +
+          _navHeight +
+          _navBottomMargin +
+          16,
     );
   }
 }
@@ -2662,9 +2569,16 @@ class _InteractionNotice {
 }
 
 class NotificationsSection extends StatefulWidget {
-  const NotificationsSection({super.key, this.active = false});
+  const NotificationsSection({
+    super.key,
+    this.active = false,
+    this.initialFilter = 'all',
+    this.showHeader = true,
+  });
 
   final bool active;
+  final String initialFilter;
+  final bool showHeader;
 
   @override
   State<NotificationsSection> createState() => _NotificationsSectionState();
@@ -2682,6 +2596,15 @@ class _NotificationsSectionState extends State<NotificationsSection> {
   @override
   void initState() {
     super.initState();
+    if (const {
+      'all',
+      'like',
+      'reply',
+      'follow',
+      'interaction',
+    }.contains(widget.initialFilter)) {
+      _filter = widget.initialFilter;
+    }
     if (widget.active) _load();
   }
 
@@ -2795,6 +2718,9 @@ class _NotificationsSectionState extends State<NotificationsSection> {
     final theme = Theme.of(context);
     final filtered = _items.where((item) {
       if (_filter == 'all') return true;
+      if (_filter == 'interaction') {
+        return item.type == 'like' || item.type == 'reply';
+      }
       return item.type == _filter;
     }).toList();
     final noLogin = !BilibiliSession.isLoggedIn && !DouyinSession.isLoggedIn;
@@ -2804,30 +2730,31 @@ class _NotificationsSectionState extends State<NotificationsSection> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              const Expanded(
-                child: Text(
-                  '互动提醒',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w800,
-                    fontSize: AppTextSize.titleSmall,
+          if (widget.showHeader)
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    '互动提醒',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: AppTextSize.titleSmall,
+                    ),
                   ),
                 ),
-              ),
-              IconButton(
-                tooltip: '刷新互动提醒',
-                onPressed: _loading ? null : _load,
-                icon: _loading
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.refresh),
-              ),
-            ],
-          ),
+                IconButton(
+                  tooltip: '刷新互动提醒',
+                  onPressed: _loading ? null : _load,
+                  icon: _loading
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.refresh),
+                ),
+              ],
+            ),
           if (_loading) const LinearProgressIndicator(minHeight: 2),
           if (!_loading && noLogin)
             Padding(
@@ -2842,6 +2769,10 @@ class _NotificationsSectionState extends State<NotificationsSection> {
                 runSpacing: 4,
                 children: [
                   _filterChip('全部 ${_items.length}', 'all'),
+                  _filterChip(
+                    '互动 ${_items.where((item) => item.type == 'like' || item.type == 'reply').length}',
+                    'interaction',
+                  ),
                   _filterChip(
                     '点赞 ${_items.where((item) => item.type == 'like').length}',
                     'like',
@@ -2961,6 +2892,8 @@ class _NotificationsSectionState extends State<NotificationsSection> {
         return '回复';
       case 'follow':
         return '关注';
+      case 'interaction':
+        return '互动';
       default:
         return '';
     }
@@ -3103,17 +3036,305 @@ class _UnifiedInboxEntry {
   final String sparkState;
 }
 
+void _openInboxEntry(
+  BuildContext context,
+  _UnifiedInboxEntry entry,
+  VoidCallback? onRead,
+) {
+  if (entry.platform == 'bilibili') {
+    final raw = entry.data['talker_id'];
+    final talkerId = raw is int ? BigInt.from(raw) : BigInt.tryParse('$raw');
+    if (talkerId == null) return;
+    final type = entry.data['session_type'];
+    final sessionType = type is int ? type : int.tryParse('$type') ?? 1;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => BilibiliChatPage(
+          talkerId: talkerId,
+          sessionType: sessionType,
+          title: entry.name,
+          onRead: onRead,
+        ),
+      ),
+    );
+    return;
+  }
+  final id = '${entry.data['conversationId'] ?? ''}';
+  if (id.isEmpty) return;
+  final type = entry.data['conversationType'];
+  final conversationType = type is int ? type : int.tryParse('$type') ?? 1;
+  Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => DouyinChatPage(
+        conversationId: id,
+        conversationShortId: '${entry.data['conversationShortId'] ?? ''}',
+        conversationType: conversationType,
+        title: entry.name,
+        ticket: '${entry.data['ticket'] ?? ''}',
+        ownUid: entry.ownerUid,
+        sparkDays: entry.sparkDays,
+        sparkState: entry.sparkState,
+        unreadCount: entry.unread,
+        onRead: onRead,
+      ),
+    ),
+  );
+}
+
+class _InboxContactRail extends StatelessWidget {
+  const _InboxContactRail({required this.entries, required this.onOpen});
+
+  final List<_UnifiedInboxEntry> entries;
+  final ValueChanged<_UnifiedInboxEntry> onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 98,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),
+        itemCount: entries.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 12),
+        itemBuilder: (context, index) {
+          final entry = entries[index];
+          final ringColor = entry.platform == 'bilibili'
+              ? AppColors.livePaleBlue
+              : AppColors.livePink;
+          final fallback = ColoredBox(
+            color: AppColors.white12,
+            child: Icon(
+              entry.platform == 'bilibili'
+                  ? Icons.live_tv_rounded
+                  : Icons.person_rounded,
+              color: AppColors.white70,
+              size: 24,
+            ),
+          );
+          return SizedBox(
+            width: 66,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(AppRadius.md),
+              onTap: () => onOpen(entry),
+              child: Column(
+                children: [
+                  Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Container(
+                        width: 58,
+                        height: 58,
+                        padding: const EdgeInsets.all(2),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: ringColor.withValues(alpha: 0.8),
+                            width: 3,
+                          ),
+                          color: AppColors.black.withValues(alpha: 0.25),
+                        ),
+                        child: ClipOval(
+                          child: entry.avatar.isEmpty
+                              ? fallback
+                              : Image.network(
+                                  entry.avatar,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, _, _) => fallback,
+                                ),
+                        ),
+                      ),
+                      if (entry.unread > 0)
+                        Positioned(
+                          right: -1,
+                          top: -1,
+                          child: Container(
+                            width: 12,
+                            height: 12,
+                            decoration: BoxDecoration(
+                              color: AppColors.likeSoft,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: AppColors.black,
+                                width: 1.5,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 5),
+                  Text(
+                    entry.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: AppColors.white70,
+                      fontSize: AppTextSize.caption,
+                      height: 1.15,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _InboxCategoryPanel extends StatelessWidget {
+  const _InboxCategoryPanel({
+    required this.onOpenFollowers,
+    required this.onOpenInteractions,
+  });
+
+  final VoidCallback onOpenFollowers;
+  final VoidCallback onOpenInteractions;
+
+  @override
+  Widget build(BuildContext context) {
+    return GlassPanel(
+      margin: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Column(
+        children: [
+          _InboxCategoryRow(
+            icon: Icons.people_alt_rounded,
+            color: AppColors.interactionBlue,
+            title: '新关注我的',
+            subtitle: '查看新增关注',
+            onTap: onOpenFollowers,
+          ),
+          _InboxCategoryRow(
+            icon: Icons.forum_rounded,
+            color: AppColors.likeSoft,
+            title: '互动消息',
+            subtitle: '查看点赞、评论与回复',
+            onTap: onOpenInteractions,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _InboxCategoryRow extends StatelessWidget {
+  const _InboxCategoryRow({
+    required this.icon,
+    required this.color,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final Color color;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return InkWell(
+      onTap: onTap,
+      child: SizedBox(
+        height: 72,
+        child: Row(
+          children: [
+            const SizedBox(width: 14),
+            Container(
+              width: 46,
+              height: 46,
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.20),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(icon, color: color, size: AppIconSize.lg),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: theme.textTheme.bodyLarge?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: Icon(
+                Icons.chevron_right_rounded,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class InboxNotificationsPage extends StatelessWidget {
+  const InboxNotificationsPage({
+    super.key,
+    required this.title,
+    required this.initialFilter,
+  });
+
+  final String title;
+  final String initialFilter;
+
+  @override
+  Widget build(BuildContext context) {
+    return GlassScaffold(
+      appBar: AppBar(title: Text(title)),
+      body: ListView(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.paddingOf(context).bottom + 24,
+        ),
+        children: [
+          NotificationsSection(
+            active: true,
+            initialFilter: initialFilter,
+            showHeader: false,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class UnifiedInboxSection extends StatefulWidget {
   const UnifiedInboxSection({
     super.key,
     this.active = false,
     this.onUnreadChanged,
     this.onOpenMe,
+    this.bottomPadding = 0,
   });
 
   final bool active;
   final ValueChanged<int>? onUnreadChanged;
   final VoidCallback? onOpenMe;
+  final double bottomPadding;
 
   @override
   State<UnifiedInboxSection> createState() => _UnifiedInboxSectionState();
@@ -3122,7 +3343,7 @@ class UnifiedInboxSection extends StatefulWidget {
 class _UnifiedInboxSectionState extends State<UnifiedInboxSection> {
   bool _loading = true;
   bool _refreshing = false;
-  bool _biliMutualOnly = false;
+  bool _biliMutualOnly = true;
   _InboxFilter _filter = _InboxFilter.all;
   String? _error;
   List<Map<String, dynamic>> _biliSessions = [];
@@ -3585,24 +3806,92 @@ class _UnifiedInboxSectionState extends State<UnifiedInboxSection> {
         inboxError != null &&
         _isAccountError(inboxError) &&
         widget.onOpenMe != null;
-    return GlassPanel(
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-      padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+    final mutualEmptyText =
+        _biliMutualOnly && biliLogged && _filter != _InboxFilter.douyin;
+    final emptyText = noLogin
+        ? '请先到「我的」登录 B站或抖音'
+        : (mutualEmptyText ? '暂无互关私信' : '暂无私信会话');
+    return Column(
+      children: [
+        _buildInboxHeader(context),
+        Expanded(
+          child: ListView(
+            padding: EdgeInsets.only(bottom: widget.bottomPadding),
             children: [
-              const Expanded(
-                child: Text(
-                  '私信',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w800,
-                    fontSize: AppTextSize.titleSmall,
+              if (entries.isNotEmpty)
+                _InboxContactRail(
+                  entries: entries.take(8).toList(growable: false),
+                  onOpen: (entry) => _openInboxEntry(
+                    context,
+                    entry,
+                    () => _markEntryRead(entry),
                   ),
                 ),
+              _InboxCategoryPanel(
+                onOpenFollowers: () => _openInboxNotifications(
+                  context,
+                  title: '新关注我的',
+                  initialFilter: 'follow',
+                ),
+                onOpenInteractions: () => _openInboxNotifications(
+                  context,
+                  title: '互动消息',
+                  initialFilter: 'interaction',
+                ),
               ),
-              PopupMenuButton<_InboxMenuAction>(
+              GlassPanel(
+                margin: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+                padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (_loading) const LinearProgressIndicator(minHeight: 2),
+                    if (_error != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: AppSpacing.sm),
+                        child: AppInlineNotice(
+                          message: _friendlyAccountError(_error!),
+                          compact: true,
+                          actionLabel: canOpenMe ? '去我的' : '重试',
+                          onAction: canOpenMe ? widget.onOpenMe : _refresh,
+                        ),
+                      ),
+                    if (!_loading && _error == null && entries.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
+                        child: Text(
+                          emptyText,
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ),
+                    if (!_loading && (biliLogged || douyinLogged))
+                      for (final entry in entries)
+                        _UnifiedInboxTile(
+                          entry: entry,
+                          onRead: () => _markEntryRead(entry),
+                        ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildInboxHeader(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 2),
+      child: SizedBox(
+        height: 48,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            Align(
+              alignment: Alignment.centerLeft,
+              child: PopupMenuButton<_InboxMenuAction>(
                 tooltip: '筛选私信',
                 onSelected: _onMenu,
                 itemBuilder: (context) => [
@@ -3656,7 +3945,16 @@ class _UnifiedInboxSectionState extends State<UnifiedInboxSection> {
                   ),
                 ),
               ),
-              IconButton(
+            ),
+            Text(
+              '消息',
+              style: theme.textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            Align(
+              alignment: Alignment.centerRight,
+              child: IconButton(
                 tooltip: '刷新',
                 onPressed: _refreshing ? null : () => _refresh(),
                 icon: _refreshing
@@ -3667,39 +3965,22 @@ class _UnifiedInboxSectionState extends State<UnifiedInboxSection> {
                       )
                     : const Icon(Icons.refresh),
               ),
-            ],
-          ),
-          if (_filter != _InboxFilter.all)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 2),
-              child: Text(
-                '当前只看${_filter == _InboxFilter.bilibili ? ' B站' : '抖音'}',
-                style: theme.textTheme.labelSmall,
-              ),
             ),
-          if (_loading) const LinearProgressIndicator(),
-          if (_error != null)
-            Padding(
-              padding: const EdgeInsets.only(top: AppSpacing.sm),
-              child: AppInlineNotice(
-                message: _friendlyAccountError(_error!),
-                compact: true,
-                actionLabel: canOpenMe ? '去我的' : '重试',
-                onAction: canOpenMe ? widget.onOpenMe : _refresh,
-              ),
-            ),
-          if (!_loading && _error == null && entries.isEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 8, bottom: 4),
-              child: Text(noLogin ? '请先到「我的」登录 B站或抖音' : '暂无私信会话'),
-            ),
-          if (!_loading && (biliLogged || douyinLogged))
-            for (final entry in entries)
-              _UnifiedInboxTile(
-                entry: entry,
-                onRead: () => _markEntryRead(entry),
-              ),
-        ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _openInboxNotifications(
+    BuildContext context, {
+    required String title,
+    required String initialFilter,
+  }) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            InboxNotificationsPage(title: title, initialFilter: initialFilter),
       ),
     );
   }
@@ -3732,55 +4013,47 @@ class _UnifiedInboxTile extends StatelessWidget {
   final _UnifiedInboxEntry entry;
   final VoidCallback? onRead;
 
-  String _text(Object? value) => (value ?? '').toString();
-
-  void _open(BuildContext context) {
-    if (entry.platform == 'bilibili') {
-      final raw = entry.data['talker_id'];
-      final talkerId = raw is int ? BigInt.from(raw) : BigInt.tryParse('$raw');
-      if (talkerId == null) return;
-      final type = entry.data['session_type'];
-      final sessionType = type is int ? type : int.tryParse('$type') ?? 1;
-      Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => BilibiliChatPage(
-            talkerId: talkerId,
-            sessionType: sessionType,
-            title: entry.name,
-            onRead: onRead,
-          ),
-        ),
-      );
-      return;
-    }
-    final id = _text(entry.data['conversationId']);
-    if (id.isEmpty) return;
-    final type = entry.data['conversationType'];
-    final conversationType = type is int ? type : int.tryParse('$type') ?? 1;
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => DouyinChatPage(
-          conversationId: id,
-          conversationShortId: _text(entry.data['conversationShortId']),
-          conversationType: conversationType,
-          title: entry.name,
-          ticket: _text(entry.data['ticket']),
-          ownUid: entry.ownerUid,
-          sparkDays: entry.sparkDays,
-          sparkState: entry.sparkState,
-          unreadCount: entry.unread,
-          onRead: onRead,
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     final time = _formatDmTime(entry.timestampMs);
+    final unread = entry.unread > 0
+        ? Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.error,
+              borderRadius: BorderRadius.circular(AppRadius.sm),
+            ),
+            child: Text(
+              '${entry.unread}',
+              style: const TextStyle(
+                color: AppColors.white,
+                fontSize: AppTextSize.label,
+              ),
+            ),
+          )
+        : null;
+    final trailing = (time.isNotEmpty || unread != null)
+        ? Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              if (time.isNotEmpty)
+                Text(
+                  time,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              if (time.isNotEmpty && unread != null) const SizedBox(height: 6),
+              if (unread != null) unread,
+            ],
+          )
+        : null;
     return ListTile(
-      contentPadding: const EdgeInsets.only(right: 8),
+      contentPadding: const EdgeInsets.only(right: 10),
       leading: CircleAvatar(
+        radius: 24,
         backgroundImage: entry.avatar.isEmpty
             ? null
             : NetworkImage(entry.avatar),
@@ -3788,44 +4061,18 @@ class _UnifiedInboxTile extends StatelessWidget {
       ),
       title: Row(
         children: [
-          Expanded(
-            child: Row(
-              children: [
-                Flexible(
-                  child: Text(
-                    entry.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                const SizedBox(width: 6),
-                PlatformBadge(platform: entry.platform, compact: true),
-              ],
-            ),
-          ),
-          if (entry.unread > 0)
-            Padding(
-              padding: const EdgeInsets.only(left: 6),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.error,
-                  borderRadius: BorderRadius.circular(AppRadius.sm),
-                ),
-                child: Text(
-                  '${entry.unread}',
-                  style: const TextStyle(
-                    color: AppColors.white,
-                    fontSize: AppTextSize.label,
-                  ),
-                ),
+          Flexible(
+            child: Text(
+              entry.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodyLarge?.copyWith(
+                fontWeight: FontWeight.w600,
               ),
             ),
-          if (time.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(left: 8),
-              child: Text(time, style: Theme.of(context).textTheme.labelSmall),
-            ),
+          ),
+          const SizedBox(width: 6),
+          PlatformBadge(platform: entry.platform, compact: true),
         ],
       ),
       subtitle: Row(
@@ -3847,7 +4094,8 @@ class _UnifiedInboxTile extends StatelessWidget {
           ),
         ],
       ),
-      onTap: () => _open(context),
+      trailing: trailing,
+      onTap: () => _openInboxEntry(context, entry, onRead),
     );
   }
 }
@@ -4832,9 +5080,17 @@ String _formatDmTime(int milliseconds) {
   final date = DateTime.fromMillisecondsSinceEpoch(milliseconds);
   final now = DateTime.now();
   final two = (int value) => value.toString().padLeft(2, '0');
-  if (date.year == now.year && date.month == now.month && date.day == now.day) {
-    return '${two(date.hour)}:${two(date.minute)}';
+  final clock = '${two(date.hour)}:${two(date.minute)}';
+  final today = DateTime(now.year, now.month, now.day);
+  final day = DateTime(date.year, date.month, date.day);
+  final dayDiff = today.difference(day).inDays;
+  if (dayDiff == 0) {
+    final diff = now.difference(date);
+    if (diff.inSeconds < 60) return '刚刚';
+    if (diff.inMinutes < 60) return '${diff.inMinutes}分钟前';
+    return clock;
   }
+  if (dayDiff == 1) return '昨天 $clock';
   if (date.year == now.year) return '${date.month}-${date.day}';
   return '${date.year}-${date.month}-${date.day}';
 }
