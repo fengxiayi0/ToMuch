@@ -534,6 +534,20 @@ export class VideoPlayer {
   }
 
   /**
+   * The XComponent surface has gone away. Forget the stale surface id so a
+   * later AVPlayer INITIALIZED event defers prepare instead of retrying with a
+   * dead NativeWindow (SurfaceUtils 401 loop). A newly created XComponent
+   * calls setSurfaceId again and resumes the pending prepare.
+   */
+  clearSurfaceId(): void {
+    if (this.surfaceId.length === 0) {
+      return;
+    }
+    Log.i(TAG, 'clear stale surfaceId=' + this.surfaceId);
+    this.surfaceId = '';
+  }
+
+  /**
    * Release the video player.
    */
   async release() {

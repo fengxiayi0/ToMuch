@@ -34,12 +34,39 @@ export class PlatformVideoView extends PlatformView {
     this.player.setSurfaceId(surfaceId);
   }
 
+  detachSurface(): void {
+    this.player.clearSurfaceId();
+  }
+
   getView(): WrappedBuilder<[Params]> {
     return new WrappedBuilder(VideoSurfaceBuilder);
   }
 
   dispose(): void {
     Log.i(TAG, 'dispose platform view wrapper, playerId=' + this.playerId);
+    this.player.clearSurfaceId();
+  }
+}
+
+class VideoSurfaceController extends XComponentController {
+  private onCreated: (surfaceId: string) => void;
+  private onDestroyed: (surfaceId: string) => void;
+
+  constructor(
+    onCreated: (surfaceId: string) => void,
+    onDestroyed: (surfaceId: string) => void
+  ) {
+    super();
+    this.onCreated = onCreated;
+    this.onDestroyed = onDestroyed;
+  }
+
+  onSurfaceCreated(surfaceId: string): void {
+    this.onCreated(surfaceId);
+  }
+
+  onSurfaceDestroyed(surfaceId: string): void {
+    this.onDestroyed(surfaceId);
   }
 }
 
@@ -53,7 +80,18 @@ export function VideoSurfaceBuilder(params: Params) {
 @Component
 struct VideoSurface {
   platformView: PlatformVideoView = undefined as ESObject as PlatformVideoView;
-  private xComponentController: XComponentController = new XComponentController();
+  private xComponentController: VideoSurfaceController = new VideoSurfaceController(
+    (surfaceId: string) => {
+      Log.i(TAG, 'XComponent onSurfaceCreated playerId=' + this.platformView.getPlayerId() +
+        ' surfaceId=' + surfaceId);
+      this.platformView.attachSurface(surfaceId);
+    },
+    (surfaceId: string) => {
+      Log.i(TAG, 'XComponent onSurfaceDestroyed playerId=' + this.platformView.getPlayerId() +
+        ' surfaceId=' + surfaceId);
+      this.platformView.detachSurface();
+    }
+  );
   private xComponentId: string = '';
 
   aboutToAppear(): void {
