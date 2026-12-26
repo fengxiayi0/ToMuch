@@ -1133,12 +1133,16 @@ class _FeedBatchResult {
 class _FeedChannelBar extends StatelessWidget {
   const _FeedChannelBar({
     this.onMenu,
+    this.onRecommend,
     this.onOpenFollowing,
+    this.followingSelected = false,
     this.onOpenReading,
   });
 
   final VoidCallback? onMenu;
+  final VoidCallback? onRecommend;
   final VoidCallback? onOpenFollowing;
+  final bool followingSelected;
   final VoidCallback? onOpenReading;
 
   @override
@@ -1154,10 +1158,18 @@ class _FeedChannelBar extends StatelessWidget {
           ),
           const SizedBox(width: AppSpacing.xs),
         ],
-        const _FeedChannelChip(label: '推荐', selected: true),
+        _FeedChannelChip(
+          label: '推荐',
+          selected: !followingSelected,
+          onTap: onRecommend,
+        ),
         if (onOpenFollowing != null) ...[
           const SizedBox(width: AppSpacing.xxs),
-          _FeedChannelChip(label: '关注', onTap: onOpenFollowing),
+          _FeedChannelChip(
+            label: '关注',
+            selected: followingSelected,
+            onTap: onOpenFollowing,
+          ),
         ],
         if (onOpenReading != null) ...[
           const SizedBox(width: AppSpacing.xxs),
@@ -1280,8 +1292,17 @@ class _FeedPageState extends State<FeedPage> {
   bool _cleanHintVisible = false;
   bool _feedFullscreen = false;
   bool _feedChromeVisible = true;
-  bool _followingBusy = false;
-  bool _followingRouteOpen = false;
+  bool _followingChannel = false;
+  bool _followingLoading = false;
+  bool _followingLoaded = false;
+  bool _followingCommentsOpen = false;
+  String? _followingError;
+  List<ReelEntry> _followingEntries = [];
+  int _followingGeneration = 0;
+  int _followingVersion = 0;
+  final ValueNotifier<int> _followingCloseCommentsSignal = ValueNotifier<int>(
+    0,
+  );
   Timer? _cleanHintTimer;
   Timer? _feedChromeTimer;
   String? _error;
@@ -1391,10 +1412,12 @@ class _FeedPageState extends State<FeedPage> {
     if (_cleanMode || _feedFullscreen) {
       unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
     }
+    _followingGeneration++;
     _pageController.dispose();
     _speedController.dispose();
     _activeIndex.dispose();
     _closeCommentsSignal.dispose();
+    _followingCloseCommentsSignal.dispose();
     super.dispose();
   }
 
@@ -2026,7 +2049,7 @@ class _FeedPageState extends State<FeedPage> {
       child: ReelView(
         key: ValueKey('${entry.platform}:${entry.id}'),
         entry: entry,
-        active: widget.active && !_followingRouteOpen,
+        active: widget.active && !_followingChannel,
         preload: false,
         speedController: _speedController,
         onImmersiveChanged: _handleImmersiveChanged,
@@ -2048,6 +2071,7 @@ class _FeedPageState extends State<FeedPage> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     if (_items.isNotEmpty && _current >= 0 && _current < _items.length) {
       final current = _items[_current];
       if (current.isDouyin) {
@@ -2059,15 +2083,24 @@ class _FeedPageState extends State<FeedPage> {
       CurrentDouyinVideo.clear();
     }
     return PopScope(
-      canPop: !_commentsOpen && !_cleanMode && !_feedFullscreen,
+      canPop:
+          !_commentsOpen &&
+          !_followingCommentsOpen &&
+          !_cleanMode &&
+          !_feedFullscreen &&
+          !_followingChannel,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
         if (_feedFullscreen) {
           unawaited(_exitFeedFullscreen());
         } else if (_commentsOpen) {
           _closeCommentsSignal.value++;
+        } else if (_followingCommentsOpen) {
+          _followingCloseCommentsSignal.value++;
         } else if (_cleanMode) {
           _handleCleanModeChanged(false);
+        } else if (_followingChannel) {
+          _selectRecommendChannel();
         }
       },
       child: Scaffold(
@@ -2076,80 +2109,110 @@ class _FeedPageState extends State<FeedPage> {
         body: Stack(
           children: [
             Positioned.fill(
-              child: _items.isEmpty
-                  ? _buildEmptyState()
-                  : _nativeVideoPager
-                  ? _buildNativeVideoPager()
-                  : PageView.builder(
-                      key: ValueKey(_generation),
-                      controller: _pageController,
-                      clipBehavior: Clip.none,
-                      scrollDirection: Axis.vertical,
-                      allowImplicitScrolling: _preloadAhead > 0,
-                      physics:
-                          _commentsOpen || videoRenderPolicy.needsRawPageSwipes
-                          ? const NeverScrollableScrollPhysics()
-                          : null,
-                      // Build N pages on both sides so previous/next ReelViews
-                      // can prepare their players before the user swipes.
-                      scrollCacheExtent: ScrollCacheExtent.viewport(
-                        _preloadAhead.toDouble(),
+              child: Offstage(
+                offstage: _followingChannel,
+                child: _items.isEmpty
+                    ? _buildEmptyState()
+                    : _nativeVideoPager
+                    ? _buildNativeVideoPager()
+                    : PageView.builder(
+                        key: ValueKey(_generation),
+                        controller: _pageController,
+                        clipBehavior: Clip.none,
+                        scrollDirection: Axis.vertical,
+                        allowImplicitScrolling: _preloadAhead > 0,
+                        physics:
+                            _commentsOpen ||
+                                videoRenderPolicy.needsRawPageSwipes
+                            ? const NeverScrollableScrollPhysics()
+                            : null,
+                        // Build N pages on both sides so previous/next ReelViews
+                        // can prepare their players before the user swipes.
+                        scrollCacheExtent: ScrollCacheExtent.viewport(
+                          _preloadAhead.toDouble(),
+                        ),
+                        itemCount: _items.length,
+                        onPageChanged: (index) {
+                          _activeIndex.value = index;
+                          setState(() => _current = index);
+                          _saveQueue();
+                          if (index >= _items.length - 6) {
+                            _loadMore();
+                          }
+                        },
+                        itemBuilder: (context, index) {
+                          final entry = _items[index];
+                          return ValueListenableBuilder<int>(
+                            valueListenable: _activeIndex,
+                            builder: (context, activeIndex, _) {
+                              return ReelView(
+                                key: ValueKey('${entry.platform}:${entry.id}'),
+                                entry: entry,
+                                active:
+                                    widget.active &&
+                                    activeIndex == index &&
+                                    !_followingChannel,
+                                // Symmetric preload window: N pages before and N
+                                // pages after the active page. Older controllers
+                                // outside this bounded window are released.
+                                preload:
+                                    activeIndex >= 0 &&
+                                    index >= activeIndex - _preloadAhead &&
+                                    index <= activeIndex + _preloadAhead,
+                                speedController: _speedController,
+                                onImmersiveChanged: _handleImmersiveChanged,
+                                onSearch: widget.onSearch,
+                                onOpenLogin: widget.onOpenLogin,
+                                onCommentsOpenChanged:
+                                    _handleCommentsOpenChanged,
+                                cleanMode: _cleanMode,
+                                feedFullscreen: _feedFullscreen,
+                                feedChromeVisible: _feedChromeVisible,
+                                onFeedChromeTap: _toggleFeedChrome,
+                                onFeedFullscreenToggle: _toggleFeedFullscreen,
+                                onCleanModeChanged: _handleCleanModeChanged,
+                                onEntryUpdated: _saveQueue,
+                                commentsCloseSignal: _closeCommentsSignal,
+                                onAutoNext: _advanceToNext,
+                                onSwipeNext:
+                                    videoRenderPolicy.needsRawPageSwipes
+                                    ? () => unawaited(_advanceToNext())
+                                    : null,
+                                onSwipePrevious:
+                                    videoRenderPolicy.needsRawPageSwipes
+                                    ? _showPrevious
+                                    : null,
+                              );
+                            },
+                          );
+                        },
                       ),
-                      itemCount: _items.length,
-                      onPageChanged: (index) {
-                        _activeIndex.value = index;
-                        setState(() => _current = index);
-                        _saveQueue();
-                        if (index >= _items.length - 6) {
-                          _loadMore();
-                        }
-                      },
-                      itemBuilder: (context, index) {
-                        final entry = _items[index];
-                        return ValueListenableBuilder<int>(
-                          valueListenable: _activeIndex,
-                          builder: (context, activeIndex, _) {
-                            return ReelView(
-                              key: ValueKey('${entry.platform}:${entry.id}'),
-                              entry: entry,
-                              active:
-                                  widget.active &&
-                                  activeIndex == index &&
-                                  !_followingRouteOpen,
-                              // Symmetric preload window: N pages before and N
-                              // pages after the active page. Older controllers
-                              // outside this bounded window are released.
-                              preload:
-                                  activeIndex >= 0 &&
-                                  index >= activeIndex - _preloadAhead &&
-                                  index <= activeIndex + _preloadAhead,
-                              speedController: _speedController,
-                              onImmersiveChanged: _handleImmersiveChanged,
-                              onSearch: widget.onSearch,
-                              onOpenLogin: widget.onOpenLogin,
-                              onCommentsOpenChanged: _handleCommentsOpenChanged,
-                              cleanMode: _cleanMode,
-                              feedFullscreen: _feedFullscreen,
-                              feedChromeVisible: _feedChromeVisible,
-                              onFeedChromeTap: _toggleFeedChrome,
-                              onFeedFullscreenToggle: _toggleFeedFullscreen,
-                              onCleanModeChanged: _handleCleanModeChanged,
-                              onEntryUpdated: _saveQueue,
-                              commentsCloseSignal: _closeCommentsSignal,
-                              onAutoNext: _advanceToNext,
-                              onSwipeNext: videoRenderPolicy.needsRawPageSwipes
-                                  ? () => unawaited(_advanceToNext())
-                                  : null,
-                              onSwipePrevious:
-                                  videoRenderPolicy.needsRawPageSwipes
-                                  ? _showPrevious
-                                  : null,
-                            );
-                          },
-                        );
-                      },
-                    ),
+              ),
             ),
+
+            if (_followingEntries.isNotEmpty)
+              Positioned.fill(
+                child: Offstage(
+                  offstage: !_followingChannel,
+                  child: _FollowingFeedView(
+                    key: ValueKey('following-$_followingVersion'),
+                    items: _followingEntries,
+                    active: widget.active && _followingChannel,
+                    speedController: _speedController,
+                    commentsCloseSignal: _followingCloseCommentsSignal,
+                    onImmersiveChanged: _handleImmersiveChanged,
+                    onCommentsOpenChanged: (open) {
+                      if (mounted && _followingCommentsOpen != open) {
+                        setState(() => _followingCommentsOpen = open);
+                      }
+                    },
+                    onSearch: widget.onSearch,
+                    onOpenLogin: widget.onOpenLogin,
+                  ),
+                ),
+              )
+            else if (_followingChannel)
+              Positioned.fill(child: _buildFollowingState(theme)),
 
             if (!_cleanMode && !_feedFullscreen && !_immersive)
               Positioned(
@@ -2174,6 +2237,7 @@ class _FeedPageState extends State<FeedPage> {
               ),
             if ((widget.onMenu != null || widget.onOpenReading != null) &&
                 !_commentsOpen &&
+                !_followingCommentsOpen &&
                 !_cleanMode &&
                 !_feedFullscreen &&
                 !_immersive)
@@ -2183,7 +2247,9 @@ class _FeedPageState extends State<FeedPage> {
                 child: SafeArea(
                   child: _FeedChannelBar(
                     onMenu: widget.onMenu,
-                    onOpenFollowing: _openFollowingChannel,
+                    onRecommend: _selectRecommendChannel,
+                    onOpenFollowing: _selectFollowingChannel,
+                    followingSelected: _followingChannel,
                     onOpenReading: widget.onOpenReading,
                   ),
                 ),
@@ -2329,23 +2395,40 @@ class _FeedPageState extends State<FeedPage> {
     return seconds;
   }
 
-  Future<void> _openFollowingChannel() async {
-    if (_followingBusy) return;
-    final messenger = ScaffoldMessenger.of(context);
-    setState(() => _followingBusy = true);
-    messenger.hideCurrentSnackBar();
-    messenger.showSnackBar(
-      const SnackBar(
-        content: Text('正在加载关注视频…'),
-        duration: Duration(seconds: 8),
-      ),
-    );
+  void _selectRecommendChannel() {
+    if (!_followingChannel) return;
+    setState(() => _followingChannel = false);
+  }
+
+  void _selectFollowingChannel() {
+    if (_followingChannel) {
+      // Tapping the active tab refreshes the follow feed in place.
+      unawaited(_loadFollowingChannel(refresh: true));
+      return;
+    }
+    setState(() => _followingChannel = true);
+    if (!_followingLoaded && !_followingLoading) {
+      unawaited(_loadFollowingChannel());
+    }
+  }
+
+  Future<void> _loadFollowingChannel({bool refresh = false}) async {
+    if (_followingLoading) return;
+    final generation = ++_followingGeneration;
+    if (mounted) {
+      setState(() {
+        _followingLoading = true;
+        if (!refresh) _followingError = null;
+      });
+    }
+    String? fetchError;
+    final followed = <ReelEntry>[];
+    final seen = <String>{};
     try {
       final localFollowed = _items
           .where((entry) => entry.authorFollowed)
           .toList();
       var biliFollowed = const <ReelEntry>[];
-      String? fetchError;
       if (BilibiliSession.isLoggedIn) {
         try {
           biliFollowed = await _fetchBilibiliFollowingEntries();
@@ -2353,41 +2436,94 @@ class _FeedPageState extends State<FeedPage> {
           fetchError = _shortError(e);
         }
       }
-      final followed = <ReelEntry>[];
-      final seen = <String>{};
       for (final entry in [...biliFollowed, ...localFollowed]) {
         if (seen.add('${entry.platform}:${entry.id}')) followed.add(entry);
       }
-      if (!mounted) return;
-      messenger.hideCurrentSnackBar();
-      if (followed.isEmpty) {
-        final message = fetchError != null
-            ? '关注流加载失败：$fetchError'
-            : BilibiliSession.isLoggedIn
-            ? '关注的主播暂未开播，或还没有关注主播'
-            : '登录 B站后可查看关注流；也可以在推荐流关注作者';
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text(message),
-            duration: const Duration(seconds: 3),
-          ),
-        );
-        return;
-      }
-      setState(() => _followingRouteOpen = true);
-      await Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => ReelPagerPage(items: followed, initialIndex: 0),
+    } catch (e) {
+      fetchError = _shortError(e);
+    }
+    if (!mounted || generation != _followingGeneration) return;
+    if (followed.isEmpty) {
+      final message = fetchError != null
+          ? '关注流加载失败：$fetchError'
+          : BilibiliSession.isLoggedIn
+          ? '关注的主播暂未开播，或还没有关注主播'
+          : '登录 B站后可查看关注流；也可以在推荐流关注作者';
+      setState(() {
+        _followingLoading = false;
+        _followingLoaded = true;
+        _followingEntries = const [];
+        _followingError = message;
+        _followingVersion++;
+      });
+      return;
+    }
+    setState(() {
+      _followingLoading = false;
+      _followingLoaded = true;
+      _followingEntries = followed;
+      _followingError = null;
+      _followingVersion++;
+    });
+  }
+
+  Widget _buildFollowingState(ThemeData theme) {
+    if (_followingLoading && _followingEntries.isEmpty) {
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(),
+            SizedBox(height: 12),
+            Text('正在加载关注视频…', style: TextStyle(color: AppColors.white70)),
+          ],
         ),
       );
-    } finally {
-      if (mounted) {
-        setState(() {
-          _followingBusy = false;
-          _followingRouteOpen = false;
-        });
-      }
     }
+    if (_followingError != null && _followingEntries.isEmpty) {
+      final needLogin = !BilibiliSession.isLoggedIn;
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.people_alt_outlined,
+                size: 46,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                _followingError!,
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
+                children: [
+                  OutlinedButton(
+                    onPressed: _followingLoading
+                        ? null
+                        : () => _loadFollowingChannel(refresh: true),
+                    child: const Text('刷新'),
+                  ),
+                  if (needLogin && widget.onOpenLogin != null)
+                    FilledButton(
+                      onPressed: widget.onOpenLogin,
+                      child: const Text('去登录'),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return const SizedBox.shrink();
   }
 
   Widget _buildEmptyState() {
@@ -5678,6 +5814,144 @@ class _ProfileVideoCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Inline following feed used by the Home 关注 sub-tab. It mirrors the
+/// recommendation pager but has no route/back chrome; the Home channel bar
+/// stays above it and owns tab switching.
+class _FollowingFeedView extends StatefulWidget {
+  const _FollowingFeedView({
+    super.key,
+    required this.items,
+    required this.active,
+    required this.speedController,
+    required this.commentsCloseSignal,
+    this.onImmersiveChanged,
+    this.onCommentsOpenChanged,
+    this.onSearch,
+    this.onOpenLogin,
+  });
+
+  final List<ReelEntry> items;
+  final bool active;
+  final PlaybackSpeedController speedController;
+  final ValueNotifier<int> commentsCloseSignal;
+  final ValueChanged<bool>? onImmersiveChanged;
+  final ValueChanged<bool>? onCommentsOpenChanged;
+  final Future<void> Function()? onSearch;
+  final VoidCallback? onOpenLogin;
+
+  @override
+  State<_FollowingFeedView> createState() => _FollowingFeedViewState();
+}
+
+class _FollowingFeedViewState extends State<_FollowingFeedView> {
+  late final PageController _controller;
+  final ValueNotifier<int> _activeIndex = ValueNotifier<int>(0);
+  bool _commentsOpen = false;
+  int _current = 0;
+  int _preloadAhead = AppSettings.preloadCount.value;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = PageController();
+    _activeIndex.value = 0;
+    AppSettings.preloadCount.addListener(_handlePreloadSettingChanged);
+  }
+
+  @override
+  void dispose() {
+    AppSettings.preloadCount.removeListener(_handlePreloadSettingChanged);
+    _controller.dispose();
+    _activeIndex.dispose();
+    super.dispose();
+  }
+
+  void _handlePreloadSettingChanged() {
+    final next = AppSettings.preloadCount.value;
+    if (next == _preloadAhead) return;
+    setState(() => _preloadAhead = next);
+  }
+
+  Future<void> _advanceToNext() async {
+    if (!mounted || _commentsOpen) return;
+    final next = _current + 1;
+    if (next >= widget.items.length || !_controller.hasClients) return;
+    await _controller.animateToPage(
+      next,
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  void _previous() {
+    if (!mounted || _commentsOpen || _current <= 0 || !_controller.hasClients) {
+      return;
+    }
+    unawaited(
+      _controller.animateToPage(
+        _current - 1,
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PageView.builder(
+      controller: _controller,
+      clipBehavior: Clip.none,
+      scrollDirection: Axis.vertical,
+      allowImplicitScrolling: true,
+      physics: _commentsOpen || videoRenderPolicy.needsRawPageSwipes
+          ? const NeverScrollableScrollPhysics()
+          : null,
+      scrollCacheExtent: ScrollCacheExtent.viewport(_preloadAhead.toDouble()),
+      itemCount: widget.items.length,
+      onPageChanged: (index) {
+        _activeIndex.value = index;
+        setState(() => _current = index);
+        widget.onCommentsOpenChanged?.call(false);
+      },
+      itemBuilder: (context, index) {
+        final entry = widget.items[index];
+        return ValueListenableBuilder<int>(
+          valueListenable: _activeIndex,
+          builder: (context, activeIndex, _) {
+            return ReelView(
+              key: ValueKey('following:${entry.platform}:${entry.id}'),
+              entry: entry,
+              active: widget.active && activeIndex == index,
+              preload:
+                  activeIndex >= 0 &&
+                  index >= activeIndex - _preloadAhead &&
+                  index <= activeIndex + _preloadAhead,
+              speedController: widget.speedController,
+              onImmersiveChanged: widget.onImmersiveChanged,
+              onSearch: widget.onSearch,
+              onOpenLogin: widget.onOpenLogin,
+              onCommentsOpenChanged: (open) {
+                if (mounted && _commentsOpen != open) {
+                  setState(() => _commentsOpen = open);
+                }
+                widget.onCommentsOpenChanged?.call(open);
+              },
+              commentsCloseSignal: widget.commentsCloseSignal,
+              onAutoNext: _advanceToNext,
+              onSwipeNext: videoRenderPolicy.needsRawPageSwipes
+                  ? () => unawaited(_advanceToNext())
+                  : null,
+              onSwipePrevious: videoRenderPolicy.needsRawPageSwipes
+                  ? _previous
+                  : null,
+            );
+          },
+        );
+      },
     );
   }
 }
