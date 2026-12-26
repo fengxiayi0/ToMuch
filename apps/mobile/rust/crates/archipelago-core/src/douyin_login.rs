@@ -3424,6 +3424,96 @@ pub async fn comment_publish_json(
     .to_string())
 }
 
+/// Delete one's own Douyin comment (used for cleanup and future UI).
+pub async fn comment_delete_json(
+    aweme_id: String,
+    comment_id: String,
+) -> Result<String, String> {
+    let aweme_id = aweme_id.trim().to_string();
+    let comment_id = comment_id.trim().to_string();
+    if aweme_id.is_empty() || !aweme_id.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("无效的抖音作品 ID".to_string());
+    }
+    if comment_id.is_empty() || !comment_id.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("无效的抖音评论 ID".to_string());
+    }
+    let mut session = session_snapshot().ok_or_else(|| "需要先登录抖音".to_string())?;
+    if !session.has_session_cookie() {
+        return Err("需要先登录抖音".to_string());
+    }
+    fetch_user_bootstrap(&mut session).await?;
+    let webid = session
+        .webid
+        .clone()
+        .ok_or_else(|| "未取得抖音 webid".to_string())?;
+    let user_uid = session
+        .user_uid
+        .clone()
+        .ok_or_else(|| "未取得抖音 uid".to_string())?;
+    let csrf = fetch_web_csrf(&mut session).await?;
+    let fp = cookie_value(&session.cookie, "s_v_web_id")
+        .ok_or_else(|| "抖音会话缺少 s_v_web_id".to_string())?;
+    let ms_token = session
+        .ms_token
+        .clone()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(ms_token);
+    let mut pairs = BROWSER_PARAMS
+        .iter()
+        .map(|(key, value)| (key.to_string(), value.to_string()))
+        .collect::<Vec<_>>();
+    push(&mut pairs, "webid", webid);
+    if let Some(uifid) = session_uifid(&session) {
+        push(&mut pairs, "uifid", uifid);
+    }
+    push(&mut pairs, "verifyFp", fp.clone());
+    push(&mut pairs, "fp", fp);
+    push(&mut pairs, "msToken", ms_token);
+    push(&mut pairs, "cid", comment_id.clone());
+    push(&mut pairs, "channel_id", "0".to_string());
+    push(&mut pairs, "app_name", "aweme".to_string());
+    let query = encode_form_pairs(&pairs);
+    let ab = douyin_sign::a_bogus_main(&query, "", UA);
+    push(&mut pairs, "a_bogus", ab);
+    push(&mut pairs, "uid", md5_hex(&user_uid));
+    let path = "/aweme/v1/web/comment/delete";
+    let url = form_url(&format!("{HOME_URL}{path}"), &pairs);
+    let headers = web_write_headers(
+        &session,
+        path,
+        &format!("{HOME_URL}/video/{aweme_id}"),
+        &csrf,
+        true,
+    )?;
+    let reply = session_send(Method::POST, &url, headers, Some(String::new())).await?;
+    apply_reply_to_session(&mut session, &reply);
+    let logged_in = session.has_session_cookie();
+    store_session(session);
+    if let Some(error) = risk_header_error(&reply.headers) {
+        return Err(format!("删除评论失败：{error}"));
+    }
+    if reply.status >= 400 {
+        return Err(format!("删除评论失败：HTTP {}", reply.status));
+    }
+    if reply.body.trim().is_empty() {
+        return Err("删除评论失败：抖音返回空响应（可能触发风控）".to_string());
+    }
+    let value = json_body(&reply);
+    let code = value
+        .get("status_code")
+        .and_then(Value::as_i64)
+        .unwrap_or(-1);
+    if code != 0 {
+        let detail = value
+            .get("status_msg")
+            .and_then(Value::as_str)
+            .unwrap_or("抖音拒绝删除请求");
+        let suffix = if logged_in { "" } else { "，登录态已失效" };
+        return Err(format!("删除评论失败：{detail} ({code}){suffix}"));
+    }
+    Ok(json!({"ok": true, "statusCode": code}).to_string())
+}
+
 pub async fn like_json(aweme_id: String, like: bool) -> Result<String, String> {
     let aweme_id = aweme_id.trim().to_string();
     if aweme_id.is_empty() || !aweme_id.bytes().all(|b| b.is_ascii_digit()) {
@@ -3571,14 +3661,18 @@ pub async fn comment_digg_json(
     push(&mut pairs, "verifyFp", fp.clone());
     push(&mut pairs, "fp", fp);
     push(&mut pairs, "msToken", ms_token);
+    // The web client puts the comment-dig like parameters in both the query
+    // string and the form body.  A cancel uses digg_type=2 (not 0), which the
+    // endpoint rejects with status_code=5 as "invalid parameters".
     let body = vec![
         ("cid".to_string(), comment_id.clone()),
         ("aweme_id".to_string(), aweme_id.clone()),
-        ("digg_type".to_string(), if like { "1" } else { "0" }.to_string()),
+        ("digg_type".to_string(), if like { "1" } else { "2" }.to_string()),
         ("channel_id".to_string(), "0".to_string()),
         ("app_name".to_string(), "aweme".to_string()),
         ("item_type".to_string(), "0".to_string()),
     ];
+    pairs.extend(body.iter().cloned());
     let body_text = encode_form_pairs(&body);
     let query = encode_form_pairs(&pairs);
     let ab = douyin_sign::a_bogus_main(&query, &body_text, UA);

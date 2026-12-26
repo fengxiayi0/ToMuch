@@ -439,6 +439,14 @@ Future<String> douyinLikeJson({required String awemeId, required bool like}) =>
       like: like,
     );
 
+Future<String> douyinCommentDeleteJson({
+  required String awemeId,
+  required String commentId,
+}) => RustLib.instance.api.crateApiSimpleDouyinCommentDeleteJson(
+  awemeId: awemeId,
+  commentId: commentId,
+);
+
 Future<String> douyinCommentDiggJson({
   required String awemeId,
   required String commentId,

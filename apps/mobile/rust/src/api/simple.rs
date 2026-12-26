@@ -410,6 +410,14 @@ pub async fn douyin_like_json(aweme_id: String, like: bool) -> Result<String, St
 }
 
 #[flutter_rust_bridge::frb]
+pub async fn douyin_comment_delete_json(
+    aweme_id: String,
+    comment_id: String,
+) -> Result<String, String> {
+    archipelago_core::douyin_login::comment_delete_json(aweme_id, comment_id).await
+}
+
+#[flutter_rust_bridge::frb]
 pub async fn douyin_comment_digg_json(
     aweme_id: String,
     comment_id: String,
