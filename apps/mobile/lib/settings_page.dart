@@ -334,7 +334,10 @@ class _PreloadStepper extends StatelessWidget {
                 ? () => AppSettings.setPreloadCount(value - 1)
                 : null,
             style: IconButton.styleFrom(
-              minimumSize: const Size(40, 40),
+              minimumSize: const Size(
+                AppLayout.touchTarget,
+                AppLayout.touchTarget,
+              ),
               padding: EdgeInsets.zero,
               backgroundColor: AppColors.white.withValues(alpha: 0.06),
               disabledBackgroundColor: AppColors.white.withValues(alpha: 0.03),
@@ -359,7 +362,10 @@ class _PreloadStepper extends StatelessWidget {
                 ? () => AppSettings.setPreloadCount(value + 1)
                 : null,
             style: IconButton.styleFrom(
-              minimumSize: const Size(40, 40),
+              minimumSize: const Size(
+                AppLayout.touchTarget,
+                AppLayout.touchTarget,
+              ),
               padding: EdgeInsets.zero,
               backgroundColor: AppColors.white.withValues(alpha: 0.06),
               disabledBackgroundColor: AppColors.white.withValues(alpha: 0.03),

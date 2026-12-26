@@ -1,9 +1,18 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'package:archipelago/src/rust/api/simple.dart';
+
+/// Incremented whenever a platform login state is loaded, saved, or cleared.
+/// Pages that display session-dependent data can rebuild/reload from this.
+final ValueNotifier<int> sessionRevision = ValueNotifier<int>(0);
+
+void _bumpSessionRevision() {
+  sessionRevision.value++;
+}
 
 class BilibiliSession {
   static String? cookie;
@@ -45,6 +54,7 @@ class BilibiliSession {
     } catch (_) {
       // Corrupt or unavailable storage: keep logged out.
     }
+    _bumpSessionRevision();
   }
 
   static Future<void> logout() async {
@@ -58,6 +68,7 @@ class BilibiliSession {
     } catch (_) {
       // Local state is still cleared below.
     }
+    _bumpSessionRevision();
   }
 
   static Future<void> save({
@@ -83,6 +94,7 @@ class BilibiliSession {
     } catch (_) {
       // Keep the in-memory session even if disk persistence fails.
     }
+    _bumpSessionRevision();
   }
 }
 
@@ -122,6 +134,7 @@ class DouyuSession {
       _cookie = null;
       profile = null;
     }
+    _bumpSessionRevision();
   }
 
   static Future<void> save(
@@ -137,6 +150,7 @@ class DouyuSession {
         jsonEncode({'cookie': _cookie, 'profile': profile ?? const {}}),
       );
     } catch (_) {}
+    _bumpSessionRevision();
   }
 
   static Future<void> logout() async {
@@ -147,6 +161,7 @@ class DouyuSession {
       final file = File('${dir.path}/douyu_session.json');
       if (await file.exists()) await file.delete();
     } catch (_) {}
+    _bumpSessionRevision();
   }
 }
 
@@ -179,6 +194,7 @@ class DouyinSession {
     } catch (_) {
       _data = null;
     }
+    _bumpSessionRevision();
   }
 
   static Future<bool> saveWebCookie(String cookie) async {
@@ -206,6 +222,7 @@ class DouyinSession {
     } catch (_) {
       // Keep the Rust-side session even if disk persistence fails.
     }
+    _bumpSessionRevision();
   }
 
   static Future<void> logout() async {
@@ -221,5 +238,6 @@ class DouyinSession {
     } catch (_) {
       // Ignore storage cleanup failures.
     }
+    _bumpSessionRevision();
   }
 }

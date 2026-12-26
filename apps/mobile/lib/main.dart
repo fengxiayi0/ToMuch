@@ -28,6 +28,7 @@ import 'video_view_type.dart';
 import 'reading.dart';
 import 'live.dart';
 import 'session.dart';
+import 'page_route_observer.dart';
 import 'search_discovery.dart';
 import 'settings.dart';
 import 'unified_search.dart';
@@ -63,7 +64,7 @@ class ArchipelagoApp extends StatelessWidget {
       theme: buildArchipelagoTheme(),
       darkTheme: buildArchipelagoTheme(),
       themeMode: ThemeMode.dark,
-      navigatorObservers: [appRouteObserver],
+      navigatorObservers: [appRouteObserver, pageRouteObserver],
       home: const HomeShell(),
     );
   }
@@ -80,10 +81,22 @@ class _HomeShellState extends State<HomeShell> {
   int _index = 0;
   int _homeRefreshToken = 0;
   int _inboxUnread = 0;
+  bool _quickPanelOpen = false;
   final _navHidden = ValueNotifier<bool>(false);
 
   @override
+  void initState() {
+    super.initState();
+    sessionRevision.addListener(_handleSessionRevision);
+  }
+
+  void _handleSessionRevision() {
+    if (mounted) setState(() {});
+  }
+
+  @override
   void dispose() {
+    sessionRevision.removeListener(_handleSessionRevision);
     _navHidden.dispose();
     super.dispose();
   }
@@ -104,13 +117,20 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Future<void> _openQuickPanel() async {
-    final action = await showModalBottomSheet<_QuickAction>(
-      context: context,
-      backgroundColor: AppColors.transparent,
-      barrierColor: AppColors.black.withValues(alpha: 0.5),
-      isScrollControlled: true,
-      builder: (_) => const _QuickPanel(),
-    );
+    if (_quickPanelOpen) return;
+    _quickPanelOpen = true;
+    final _QuickAction? action;
+    try {
+      action = await showModalBottomSheet<_QuickAction>(
+        context: context,
+        backgroundColor: AppColors.transparent,
+        barrierColor: AppColors.black.withValues(alpha: 0.5),
+        isScrollControlled: true,
+        builder: (_) => const _QuickPanel(),
+      );
+    } finally {
+      _quickPanelOpen = false;
+    }
     if (!mounted || action == null) return;
     switch (action) {
       case _QuickAction.search:
@@ -127,16 +147,19 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Future<void> _openSearch() {
+    if (ModalRoute.of(context)?.isCurrent != true) return Future.value();
     return Navigator.of(context)
         .push(MaterialPageRoute<void>(builder: (_) => const SearchScreen()));
   }
 
   Future<void> _openReading() {
+    if (ModalRoute.of(context)?.isCurrent != true) return Future.value();
     return Navigator.of(context)
         .push(MaterialPageRoute<void>(builder: (_) => const ReadingPage()));
   }
 
   Future<void> _openFavorites() {
+    if (ModalRoute.of(context)?.isCurrent != true) return Future.value();
     return Navigator.of(context)
         .push(MaterialPageRoute<void>(builder: (_) => const FavoritesPage()));
   }
@@ -148,6 +171,7 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
+    final sessionVersion = sessionRevision.value;
     final pages = <Widget>[
       FeedPage(
         active: _index == 0,
@@ -158,10 +182,17 @@ class _HomeShellState extends State<HomeShell> {
         onOpenReading: () => unawaited(_openReading()),
         onOpenLogin: _openLoginFromComments,
       ),
-      SafeArea(bottom: false, child: LivePage(active: _index == 1)),
+      SafeArea(
+        bottom: false,
+        child: LivePage(
+          key: ValueKey('live-$sessionVersion'),
+          active: _index == 1,
+        ),
+      ),
       SafeArea(
         bottom: false,
         child: InboxPage(
+          key: ValueKey('inbox-$sessionVersion'),
           active: _index == 2,
           prefetchUnread: true,
           onUnreadChanged: (value) {
@@ -171,7 +202,10 @@ class _HomeShellState extends State<HomeShell> {
           },
         ),
       ),
-      const SafeArea(bottom: false, child: MePage()),
+      SafeArea(
+        bottom: false,
+        child: MePage(key: ValueKey('me-$sessionVersion')),
+      ),
     ];
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: kAppOverlayStyle,
@@ -536,6 +570,8 @@ class _GlassBottomBar extends StatelessWidget {
                                       (i == 3 && unreadCount > 0
                                           ? '，$unreadCount 条未读'
                                           : ''),
+                                  excludeSemantics: true,
+                                  onTap: () => onSelected(i),
                                   child: GestureDetector(
                                     behavior: HitTestBehavior.opaque,
                                     onTap: () => onSelected(i),
@@ -887,6 +923,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
   VideoPlayerController? _controller;
   bool _loading = true;
   String? _error;
+  int _generation = 0;
 
   @override
   void initState() {
@@ -895,6 +932,18 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
   }
 
   Future<void> _init() async {
+    final generation = ++_generation;
+    final previous = _controller;
+    _controller = null;
+    if (previous != null) {
+      await previous.dispose();
+    }
+    if (!mounted || generation != _generation) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    VideoPlayerController? controller;
     try {
       final raw = await bilibiliVideoPlayJson(
         bvid: widget.bvid,
@@ -906,7 +955,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
       if (url.isEmpty) {
         throw StateError('empty video url: $raw');
       }
-      final controller = VideoPlayerController.networkUrl(
+      controller = VideoPlayerController.networkUrl(
         Uri.parse(url),
         httpHeaders: const {
           'Referer': 'https://www.bilibili.com/',
@@ -915,17 +964,23 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
         viewType: preferredVideoViewType,
       );
       await controller.initialize();
-      if (!mounted) {
+      if (!mounted || generation != _generation) {
         await controller.dispose();
         return;
       }
+      final loaded = controller;
       setState(() {
-        _controller = controller;
+        _controller = loaded;
         _loading = false;
       });
-      await controller.play();
+      await loaded.play();
     } catch (e) {
-      if (!mounted) return;
+      final failed = controller;
+      if (failed != null) {
+        await failed.dispose();
+        if (identical(_controller, failed)) _controller = null;
+      }
+      if (!mounted || generation != _generation) return;
       setState(() {
         _error = '$e';
         _loading = false;
@@ -935,7 +990,9 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
 
   @override
   void dispose() {
+    _generation++;
     _controller?.dispose();
+    _controller = null;
     super.dispose();
   }
 
@@ -952,9 +1009,24 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
             : _error != null
             ? Padding(
                 padding: const EdgeInsets.all(24),
-                child: Text(
-                  '播放失败：$_error',
-                  style: const TextStyle(color: AppColors.white),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      '播放失败：$_error',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: AppColors.white),
+                    ),
+                    const SizedBox(height: 12),
+                    OutlinedButton(
+                      onPressed: _init,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.white,
+                        side: const BorderSide(color: AppColors.white38),
+                      ),
+                      child: const Text('重试'),
+                    ),
+                  ],
                 ),
               )
             : _controller == null
@@ -1789,8 +1861,6 @@ class _SearchPageState extends State<SearchPage> {
                         horizontal: AppSpacing.xs,
                         vertical: AppSpacing.xxs,
                       ),
-                      visualDensity: VisualDensity.compact,
-                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       onSelected: (selected) {
                         if (!selected) return;
                         setState(() => _hotPlatform = section.platform);
@@ -2429,29 +2499,45 @@ class _InboxTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: selected ? null : onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-        decoration: BoxDecoration(
-          color: selected
-              ? AppColors.white
-              : AppColors.white.withValues(alpha: 0.06),
-          borderRadius: BorderRadius.circular(AppRadius.chip),
-          border: Border.all(
-            color: selected
-                ? AppColors.transparent
-                : AppColors.white.withValues(alpha: 0.10),
+    final action = selected ? null : onTap;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      excludeSemantics: true,
+      onTap: action,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: action,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            minWidth: AppLayout.touchTarget,
+            minHeight: AppLayout.touchTarget,
           ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            color: selected ? AppColors.black : AppColors.white70,
-            fontSize: AppTextSize.bodySmall,
-            fontWeight: FontWeight.w700,
+          child: Center(
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 150),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+              decoration: BoxDecoration(
+                color: selected
+                    ? AppColors.white
+                    : AppColors.white.withValues(alpha: 0.06),
+                borderRadius: BorderRadius.circular(AppRadius.chip),
+                border: Border.all(
+                  color: selected
+                      ? AppColors.transparent
+                      : AppColors.white.withValues(alpha: 0.10),
+                ),
+              ),
+              child: Text(
+                label,
+                style: TextStyle(
+                  color: selected ? AppColors.black : AppColors.white70,
+                  fontSize: AppTextSize.bodySmall,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
           ),
         ),
       ),
@@ -4418,6 +4504,7 @@ class _BilibiliChatPageState extends State<BilibiliChatPage> {
                   ),
                   const SizedBox(width: 4),
                   IconButton(
+                    tooltip: '发送',
                     onPressed: _sending ? null : _send,
                     style: IconButton.styleFrom(
                       backgroundColor: theme.colorScheme.primary,
@@ -5162,6 +5249,7 @@ class _DouyinChatPageState extends State<DouyinChatPage> {
                     ),
                   ),
                   IconButton(
+                    tooltip: '发送',
                     onPressed: _sending ? null : _send,
                     icon: _sending
                         ? const SizedBox(

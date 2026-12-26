@@ -613,8 +613,6 @@ class _FilterChip extends StatelessWidget {
         horizontal: AppSpacing.xs,
         vertical: AppSpacing.xxs,
       ),
-      visualDensity: VisualDensity.compact,
-      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
       onSelected: (value) {
         if (value) onTap();
       },

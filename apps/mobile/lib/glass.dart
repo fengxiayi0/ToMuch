@@ -70,7 +70,7 @@ ThemeData buildArchipelagoTheme() {
     focusColor: AppColors.white.withValues(alpha: 0.06),
     dividerColor: AppColors.white.withValues(alpha: 0.09),
     disabledColor: AppColors.white.withValues(alpha: 0.28),
-    hintColor: AppColors.white.withValues(alpha: 0.32),
+    hintColor: AppColors.white54,
     iconTheme: const IconThemeData(
       color: AppColors.white,
       size: AppIconSize.lg,
@@ -101,7 +101,7 @@ ThemeData buildArchipelagoTheme() {
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: AppColors.white.withValues(alpha: 0.06),
-      hintStyle: TextStyle(color: AppColors.white.withValues(alpha: 0.36)),
+      hintStyle: TextStyle(color: AppColors.white54),
       labelStyle: TextStyle(color: AppColors.white.withValues(alpha: 0.72)),
       prefixIconColor: AppColors.white.withValues(alpha: 0.62),
       suffixIconColor: AppColors.white.withValues(alpha: 0.62),
@@ -380,13 +380,7 @@ class GlassScaffold extends StatelessWidget {
       child: Scaffold(
         backgroundColor: AppColors.transparent,
         appBar: appBar,
-        body: SafeArea(
-          top: appBar == null,
-          bottom: true,
-          left: false,
-          right: false,
-          child: body,
-        ),
+        body: SafeArea(top: appBar == null, bottom: true, child: body),
         resizeToAvoidBottomInset: resizeToAvoidBottomInset,
       ),
     );
@@ -580,56 +574,59 @@ class AppInlineNotice extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Semantics(
-      liveRegion: true,
-      label: message,
-      child: Container(
-        padding: EdgeInsets.symmetric(
-          horizontal: AppSpacing.md,
-          vertical: compact ? AppSpacing.sm : AppSpacing.md,
+    return Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: compact ? AppSpacing.sm : AppSpacing.md,
+      ),
+      decoration: BoxDecoration(
+        color: AppColors.error.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        border: Border.all(
+          color: AppColors.error.withValues(alpha: 0.34),
+          width: 0.8,
         ),
-        decoration: BoxDecoration(
-          color: AppColors.error.withValues(alpha: 0.10),
-          borderRadius: BorderRadius.circular(AppRadius.md),
-          border: Border.all(
-            color: AppColors.error.withValues(alpha: 0.34),
-            width: 0.8,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            icon,
+            color: AppColors.error,
+            size: compact ? AppIconSize.xs : AppIconSize.sm,
           ),
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(
-              icon,
-              color: AppColors.error,
-              size: compact ? AppIconSize.xs : AppIconSize.sm,
-            ),
-            const SizedBox(width: AppSpacing.sm),
-            Expanded(
-              child: Text(
-                message,
-                style: TextStyle(
-                  color: AppColors.error,
-                  fontSize: compact ? AppTextSize.label : AppTextSize.bodySmall,
-                  height: 1.35,
-                ),
-              ),
-            ),
-            if (actionLabel != null)
-              TextButton(
-                onPressed: onAction,
-                style: TextButton.styleFrom(
-                  foregroundColor: AppColors.error,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.sm,
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Semantics(
+              container: true,
+              liveRegion: true,
+              label: message,
+              child: ExcludeSemantics(
+                child: Text(
+                  message,
+                  style: TextStyle(
+                    color: AppColors.error,
+                    fontSize: compact
+                        ? AppTextSize.label
+                        : AppTextSize.bodySmall,
+                    height: 1.35,
                   ),
-                  minimumSize: const Size(0, AppLayout.touchTarget),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
-                child: Text(actionLabel!),
               ),
-          ],
-        ),
+            ),
+          ),
+          if (actionLabel != null)
+            TextButton(
+              onPressed: onAction,
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.error,
+                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+                minimumSize: const Size(0, AppLayout.touchTarget),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: Text(actionLabel!),
+            ),
+        ],
       ),
     );
   }

@@ -22,6 +22,7 @@ import 'douyin_emoji.dart';
 import 'glass.dart';
 import 'search_discovery.dart';
 import 'session.dart';
+import 'page_route_observer.dart';
 import 'settings.dart';
 import 'video_cache_service.dart';
 import 'video_view_type.dart';
@@ -188,15 +189,19 @@ Widget _sheetFrame(BuildContext context, Widget child) {
   final bottom = MediaQuery.viewInsetsOf(context).bottom;
   return Padding(
     padding: EdgeInsets.only(bottom: bottom),
-    child: FractionallySizedBox(
-      heightFactor: 0.64,
-      alignment: Alignment.bottomCenter,
-      child: GlassPanel(
-        borderRadius: const BorderRadius.vertical(
-          top: Radius.circular(AppRadius.sheetLarge),
+    child: SafeArea(
+      top: false,
+      bottom: false,
+      child: FractionallySizedBox(
+        heightFactor: 0.64,
+        alignment: Alignment.bottomCenter,
+        child: GlassPanel(
+          borderRadius: const BorderRadius.vertical(
+            top: Radius.circular(AppRadius.sheetLarge),
+          ),
+          blur: 30,
+          child: child,
         ),
-        blur: 30,
-        child: child,
       ),
     ),
   );
@@ -217,12 +222,15 @@ Widget _glassCommentComposer({
 }) {
   final theme = Theme.of(context);
   final toolStyle = IconButton.styleFrom(
-    minimumSize: const Size(38, 38),
+    minimumSize: const Size(AppLayout.touchTarget, AppLayout.touchTarget),
     padding: EdgeInsets.zero,
     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
     visualDensity: VisualDensity.compact,
   );
-  const toolConstraints = BoxConstraints.tightFor(width: 38, height: 38);
+  const toolConstraints = BoxConstraints.tightFor(
+    width: AppLayout.touchTarget,
+    height: AppLayout.touchTarget,
+  );
   // FeedPage lives inside HomeShell's Scaffold; when the app tab bar is hidden
   // with extendBody the inherited MediaQuery can still have zero bottom
   // padding on Android, so use the root view padding as the safe-area base.
@@ -290,6 +298,7 @@ Widget _glassCommentComposer({
                 ),
                 const SizedBox(width: 6),
                 IconButton(
+                  tooltip: '发送',
                   onPressed: null,
                   style: IconButton.styleFrom(
                     backgroundColor: AppColors.white12,
@@ -392,6 +401,7 @@ Widget _glassCommentComposer({
               final enabled =
                   canSend && !sending && value.text.trim().isNotEmpty;
               return IconButton(
+                tooltip: '发送',
                 onPressed: enabled ? onSend : null,
                 style: IconButton.styleFrom(
                   backgroundColor: theme.colorScheme.primary,
@@ -639,8 +649,8 @@ class _CommentEmojiSheetState extends State<_CommentEmojiSheet> {
                         borderRadius: BorderRadius.circular(AppRadius.xs),
                         onTap: () => Navigator.of(context).pop(entry.key),
                         child: SizedBox(
-                          width: 40,
-                          height: 40,
+                          width: AppLayout.touchTarget,
+                          height: AppLayout.touchTarget,
                           child: Center(
                             child: Image.asset(
                               entry.value,
@@ -714,8 +724,8 @@ class _CommentEmojiSheetState extends State<_CommentEmojiSheet> {
                             borderRadius: BorderRadius.circular(AppRadius.xs),
                             onTap: () => Navigator.of(context).pop(emote.text),
                             child: SizedBox(
-                              width: 40,
-                              height: 40,
+                              width: AppLayout.touchTarget,
+                              height: AppLayout.touchTarget,
                               child: Center(
                                 child: Image.network(
                                   emote.url,
@@ -1128,10 +1138,12 @@ class _FeedChannelChip extends StatelessWidget {
       constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
       child: Center(child: chip),
     );
-    if (onTap == null) return target;
     return Semantics(
       button: true,
+      selected: selected,
       label: label,
+      excludeSemantics: true,
+      onTap: onTap,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
@@ -1181,6 +1193,8 @@ class _FeedPageState extends State<FeedPage> {
   final _biliBuffer = <ReelEntry>[];
   final _douyinBuffer = <ReelEntry>[];
   String? _lastBatchError;
+  String? _lastNotifiedBatchError;
+  bool _hasNetworkContent = false;
   int _generation = 0;
   bool _loading = true;
   bool _loadingMore = false;
@@ -1357,8 +1371,22 @@ class _FeedPageState extends State<FeedPage> {
     );
   }
 
+  Future<void> _advanceToPrevious() async {
+    if (!mounted || _commentsOpen || _current <= 0) return;
+    if (_nativeVideoPager) {
+      _selectFeedIndex(_current - 1, loadMore: false);
+      return;
+    }
+    if (!_pageController.hasClients) return;
+    await _pageController.animateToPage(
+      _current - 1,
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
   void _showPrevious() {
-    _selectFeedIndex(_current - 1);
+    unawaited(_advanceToPrevious());
   }
 
   void _handlePreloadSettingChanged() {
@@ -1389,6 +1417,36 @@ class _FeedPageState extends State<FeedPage> {
       ..showSnackBar(
         SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
       );
+  }
+
+  void _notifyPartialBatchError() {
+    final error = _lastBatchError;
+    if (error == null) {
+      _lastNotifiedBatchError = null;
+      return;
+    }
+    if (!mounted || !widget.active || _items.isEmpty) return;
+    if (error == _lastNotifiedBatchError) return;
+    _lastNotifiedBatchError = error;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.active) return;
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            _hasNetworkContent ? '部分来源加载失败，已保留当前内容' : '网络加载失败，当前显示已保存内容',
+          ),
+          duration: const Duration(seconds: 3),
+          action: SnackBarAction(
+            label: '重试',
+            onPressed: () {
+              if (mounted) unawaited(_loadMore());
+            },
+          ),
+        ),
+      );
+    });
   }
 
   void _handleImmersiveChanged(bool hidden) {
@@ -1524,6 +1582,7 @@ class _FeedPageState extends State<FeedPage> {
       _lastBatchError = null;
       _loading = true;
       _loadingMore = false;
+      _hasNetworkContent = false;
       _hasMore = true;
       _biliHasMore = true;
       _douyinHasMore = true;
@@ -1805,6 +1864,7 @@ class _FeedPageState extends State<FeedPage> {
 
       if (!mounted || generation != _generation) return;
       if (added.isNotEmpty) {
+        _hasNetworkContent = true;
         setState(() {
           _items.addAll(added);
           _loading = false;
@@ -1839,6 +1899,7 @@ class _FeedPageState extends State<FeedPage> {
       if (generation == _generation) {
         _loadingMore = false;
         if (mounted) setState(() {});
+        _notifyPartialBatchError();
         if (mounted && _error == null && _items.length < 6 && _hasMore) {
           scheduleMicrotask(_loadMore);
         }
@@ -2013,6 +2074,27 @@ class _FeedPageState extends State<FeedPage> {
                     ),
             ),
 
+            if (!_cleanMode && !_feedFullscreen && !_immersive)
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: IgnorePointer(
+                  child: Container(
+                    height: MediaQuery.paddingOf(context).top + 72,
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          AppColors.black.withValues(alpha: 0.52),
+                          AppColors.black.withValues(alpha: 0.0),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             if ((widget.onMenu != null || widget.onOpenReading != null) &&
                 !_commentsOpen &&
                 !_cleanMode &&
@@ -2308,7 +2390,8 @@ bool _hasMeaningfulCaption(String text, String title) {
   return RegExp(r'[A-Za-z0-9\u4e00-\u9fff]').hasMatch(value);
 }
 
-class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
+class _ReelViewState extends State<ReelView>
+    with WidgetsBindingObserver, RouteAware {
   VideoPlayerController? _controller;
   bool _loading = false;
   bool _likeBusy = false;
@@ -2341,6 +2424,9 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
   bool _dwellRunning = false;
   bool _appActive = true;
   bool _backgroundPaused = false;
+  bool _routeActive = true;
+  bool _routePaused = false;
+  PageRoute<dynamic>? _reelRoute;
   bool _tagsFetched = false;
   bool _douyinUrlStale = false;
   bool _qualityReloading = false;
@@ -2368,6 +2454,47 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
       unawaited(_activate());
     } else if (widget.preload) {
       _schedulePreload();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    final pageRoute = route is PageRoute<dynamic> ? route : null;
+    if (identical(pageRoute, _reelRoute)) return;
+    if (_reelRoute != null) pageRouteObserver.unsubscribe(this);
+    _reelRoute = pageRoute;
+    _routeActive = pageRoute?.isCurrent ?? true;
+    if (pageRoute != null) pageRouteObserver.subscribe(this, pageRoute);
+  }
+
+  @override
+  void didPushNext() {
+    _routeActive = false;
+    _stopDwell();
+    final controller = _controller;
+    if (controller != null && controller.value.isPlaying) {
+      _routePaused = true;
+      unawaited(controller.pause());
+    }
+  }
+
+  @override
+  void didPopNext() {
+    _routeActive = true;
+    _resumeIfVisible();
+  }
+
+  void _resumeIfVisible() {
+    if (!mounted || !widget.active || !_appActive || !_routeActive) return;
+    final controller = _controller;
+    if (controller == null || !controller.value.isInitialized) return;
+    if (_backgroundPaused || _routePaused) {
+      _backgroundPaused = false;
+      _routePaused = false;
+      unawaited(controller.play());
+      _startDwell();
     }
   }
 
@@ -2949,7 +3076,14 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
         );
         return true;
       }());
-      if (widget.active && !resumePaused) await controller.play();
+      if (widget.active && !resumePaused) {
+        if (_appActive && _routeActive) {
+          await controller.play();
+        } else {
+          if (!_appActive) _backgroundPaused = true;
+          if (!_routeActive) _routePaused = true;
+        }
+      }
       if (_qualityReloadPending) {
         _qualityReloadPending = false;
         unawaited(_reloadCurrentForQuality());
@@ -2990,6 +3124,11 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
   void dispose() {
     _stopDwell();
     WidgetsBinding.instance.removeObserver(this);
+    final route = _reelRoute;
+    if (route != null) {
+      pageRouteObserver.unsubscribe(this);
+      _reelRoute = null;
+    }
     widget.commentsCloseSignal?.removeListener(_handleCommentsCloseSignal);
     _cancelPreload();
     _unpinCacheKey();
@@ -3017,14 +3156,7 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
       return;
     }
     if (active) {
-      final controller = _controller;
-      if (_backgroundPaused &&
-          controller != null &&
-          controller.value.isInitialized) {
-        _backgroundPaused = false;
-        unawaited(controller.play());
-      }
-      _startDwell();
+      _resumeIfVisible();
     } else {
       _stopDwell();
       final controller = _controller;
@@ -3372,6 +3504,7 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
       await controller.pause();
     }
     if (!mounted || !widget.active) return;
+    if (ModalRoute.of(context)?.isCurrent != true) return;
     _stopDwell();
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -3393,6 +3526,8 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
     if (controller != null && controller.value.isPlaying) {
       await controller.pause();
     }
+    if (!mounted || !widget.active) return;
+    if (ModalRoute.of(context)?.isCurrent != true) return;
     _stopDwell();
     await action();
     if (!mounted) return;
@@ -4100,13 +4235,19 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
                     clipBehavior: Clip.none,
                     alignment: Alignment.topCenter,
                     children: [
-                      GestureDetector(
-                        behavior: HitTestBehavior.opaque,
+                      Semantics(
+                        button: true,
+                        label: '查看 ${entry.authorName} 的主页',
+                        excludeSemantics: true,
                         onTap: _openAuthor,
-                        child: _Avatar(
-                          url: entry.authorAvatar,
-                          platform: entry.platform,
-                          size: isLandscape ? 36 : 44,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: _openAuthor,
+                          child: _Avatar(
+                            url: entry.authorAvatar,
+                            platform: entry.platform,
+                            size: isLandscape ? 36 : 44,
+                          ),
                         ),
                       ),
                       Positioned(
@@ -4132,12 +4273,17 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
                       : AppColors.white,
                   count: _formatCount(entry.likeCount),
                   onTap: _toggleLike,
+                  semanticsLabel:
+                      '${entry.liked ? '取消点赞' : '点赞'}，'
+                      '${_formatCount(entry.likeCount)}',
+                  toggled: entry.liked,
                 ),
                 SizedBox(height: isLandscape ? 2 : 10),
                 _ReelAction(
                   icon: Icons.chat_bubble_outline,
                   count: _formatCount(entry.commentCount),
                   onTap: _openComments,
+                  semanticsLabel: '评论，${_formatCount(entry.commentCount)} 条',
                 ),
                 if (!isLandscape) ...[
                   SizedBox(height: isLandscape ? 2 : 10),
@@ -4157,6 +4303,8 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
                             : AppColors.white,
                         count: '收藏',
                         onTap: _toggleFavorite,
+                        semanticsLabel: favorited ? '取消收藏' : '收藏',
+                        toggled: favorited,
                       );
                     },
                   ),
@@ -4168,6 +4316,9 @@ class _ReelViewState extends State<ReelView> with WidgetsBindingObserver {
                       ? _formatCount(entry.shareCount)
                       : '分享',
                   onTap: _share,
+                  semanticsLabel: entry.shareCount > 0
+                      ? '分享，${_formatCount(entry.shareCount)}'
+                      : '分享',
                 ),
               ],
             ),
@@ -4297,16 +4448,20 @@ class _ReelAction extends StatelessWidget {
     required this.count,
     this.iconColor = AppColors.white,
     this.onTap,
+    this.semanticsLabel,
+    this.toggled,
   });
 
   final IconData icon;
   final Object? count;
   final Color iconColor;
   final VoidCallback? onTap;
+  final String? semanticsLabel;
+  final bool? toggled;
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    final action = GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
       child: ConstrainedBox(
@@ -4337,6 +4492,15 @@ class _ReelAction extends StatelessWidget {
           ),
         ),
       ),
+    );
+    if (semanticsLabel == null) return action;
+    return Semantics(
+      button: true,
+      label: semanticsLabel,
+      toggled: toggled,
+      excludeSemantics: true,
+      onTap: onTap,
+      child: action,
     );
   }
 }
@@ -4768,36 +4932,47 @@ class _FollowPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: busy ? null : onTap,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-        child: Center(
-          child: Opacity(
-            opacity: busy ? 0.5 : 1,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-              decoration: BoxDecoration(
-                color: followed ? AppColors.white24 : AppColors.like,
-                borderRadius: BorderRadius.circular(AppRadius.sm),
-                boxShadow: [
-                  BoxShadow(
-                    color: AppColors.black.withValues(alpha: 0.24),
-                    blurRadius: 4,
-                    offset: const Offset(0, 1),
+    final action = busy ? null : onTap;
+    return Semantics(
+      button: true,
+      label: followed ? '已关注，点击取消关注' : '关注作者',
+      toggled: followed,
+      excludeSemantics: true,
+      onTap: action,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: action,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            minWidth: AppLayout.touchTarget,
+            minHeight: AppLayout.touchTarget,
+          ),
+          child: Center(
+            child: Opacity(
+              opacity: busy ? 0.5 : 1,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                decoration: BoxDecoration(
+                  color: followed ? AppColors.white24 : AppColors.like,
+                  borderRadius: BorderRadius.circular(AppRadius.sm),
+                  boxShadow: [
+                    BoxShadow(
+                      color: AppColors.black.withValues(alpha: 0.24),
+                      blurRadius: 4,
+                      offset: const Offset(0, 1),
+                    ),
+                  ],
+                ),
+                child: Text(
+                  followed ? '已关注' : '关注',
+                  maxLines: 1,
+                  softWrap: false,
+                  style: const TextStyle(
+                    color: AppColors.white,
+                    fontSize: AppTextSize.label,
+                    height: 1.0,
+                    fontWeight: FontWeight.w700,
                   ),
-                ],
-              ),
-              child: Text(
-                followed ? '已关注' : '关注',
-                maxLines: 1,
-                softWrap: false,
-                style: const TextStyle(
-                  color: AppColors.white,
-                  fontSize: AppTextSize.label,
-                  height: 1.0,
-                  fontWeight: FontWeight.w700,
                 ),
               ),
             ),
@@ -4848,29 +5023,34 @@ class _ProfileStat extends StatelessWidget {
   const _ProfileStat({required this.label, required this.value});
 
   final String label;
-  final int value;
+  final int? value;
 
   @override
   Widget build(BuildContext context) {
-    return RichText(
-      text: TextSpan(
-        children: [
-          TextSpan(
-            text: '$label ',
-            style: const TextStyle(
-              color: AppColors.white54,
-              fontSize: AppTextSize.label,
+    final valueText = value == null ? '—' : _formatCount(value!);
+    return Semantics(
+      label: '$label ${value == null ? '加载中' : valueText}',
+      excludeSemantics: true,
+      child: RichText(
+        text: TextSpan(
+          children: [
+            TextSpan(
+              text: '$label ',
+              style: const TextStyle(
+                color: AppColors.white54,
+                fontSize: AppTextSize.label,
+              ),
             ),
-          ),
-          TextSpan(
-            text: _formatCount(value),
-            style: const TextStyle(
-              color: AppColors.white,
-              fontSize: AppTextSize.body,
-              fontWeight: FontWeight.w700,
+            TextSpan(
+              text: valueText,
+              style: const TextStyle(
+                color: AppColors.white,
+                fontSize: AppTextSize.body,
+                fontWeight: FontWeight.w700,
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -4894,6 +5074,7 @@ class _AuthorProfilePageState extends State<AuthorProfilePage> {
   bool _followBusy = false;
   bool _followed = false;
   bool _isSelf = false;
+  bool _profileLoaded = false;
   String? _error;
   String _next = '';
   late String _name;
@@ -4972,6 +5153,7 @@ class _AuthorProfilePageState extends State<AuthorProfilePage> {
         _likedCount = _asInt(profile['liked_count']);
         _followed = profile['followed'] == true;
         _isSelf = profile['is_self'] == true;
+        _profileLoaded = true;
         widget.seed.authorFollowed = _followed;
         for (final entry in fresh) {
           entry.authorFollowed = _followed;
@@ -5077,6 +5259,7 @@ class _AuthorProfilePageState extends State<AuthorProfilePage> {
   }
 
   Future<void> _openVideo(int index) async {
+    if (ModalRoute.of(context)?.isCurrent != true) return;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => ReelPagerPage(
@@ -5198,9 +5381,11 @@ class _AuthorProfilePageState extends State<AuthorProfilePage> {
                         ),
                         if (!_isSelf)
                           SizedBox(
-                            height: 34,
+                            height: AppLayout.touchTarget,
                             child: FilledButton(
-                              onPressed: _followBusy ? null : _toggleFollow,
+                              onPressed: _followBusy || !_profileLoaded
+                                  ? null
+                                  : _toggleFollow,
                               style: FilledButton.styleFrom(
                                 backgroundColor: _followed
                                     ? AppColors.white24
@@ -5209,7 +5394,10 @@ class _AuthorProfilePageState extends State<AuthorProfilePage> {
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 12,
                                 ),
-                                minimumSize: Size.zero,
+                                minimumSize: const Size(
+                                  0,
+                                  AppLayout.touchTarget,
+                                ),
                                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                                 textStyle: const TextStyle(
                                   fontSize: AppTextSize.label,
@@ -5244,12 +5432,33 @@ class _AuthorProfilePageState extends State<AuthorProfilePage> {
             spacing: 20,
             runSpacing: 6,
             children: [
-              _ProfileStat(label: '关注', value: _followingCount),
-              _ProfileStat(label: '粉丝', value: _followerCount),
-              _ProfileStat(label: '获赞', value: _likedCount),
-              _ProfileStat(label: '作品', value: _videoCount),
+              _ProfileStat(
+                label: '关注',
+                value: _profileLoaded ? _followingCount : null,
+              ),
+              _ProfileStat(
+                label: '粉丝',
+                value: _profileLoaded ? _followerCount : null,
+              ),
+              _ProfileStat(
+                label: '获赞',
+                value: _profileLoaded ? _likedCount : null,
+              ),
+              _ProfileStat(
+                label: '作品',
+                value: _profileLoaded ? _videoCount : null,
+              ),
             ],
           ),
+          if (!_profileLoaded && _error != null) ...[
+            const SizedBox(height: AppSpacing.sm),
+            AppInlineNotice(
+              message: '作者资料加载失败',
+              compact: true,
+              actionLabel: '重试',
+              onAction: _loadingMore ? null : _loadMore,
+            ),
+          ],
         ],
       ),
     );
@@ -5694,6 +5903,7 @@ void _openCommentAuthorProfile(
     liked: false,
     likeStateKnown: true,
   );
+  if (ModalRoute.of(context)?.isCurrent != true) return;
   Navigator.of(context).push(
     MaterialPageRoute<void>(builder: (_) => AuthorProfilePage(seed: seed)),
   );
@@ -7113,6 +7323,10 @@ class _CommentTile extends StatelessWidget {
                               ? AppColors.like
                               : theme.colorScheme.onSurfaceVariant,
                           onTap: actionBusy ? null : onLike,
+                          semanticsLabel:
+                              '${comment.liked ? '取消点赞' : '点赞'}，'
+                              '${_formatCount(comment.likeCount)}',
+                          toggled: comment.liked,
                         ),
                       if (onDislike != null)
                         _CommentReactionButton(
@@ -7123,6 +7337,8 @@ class _CommentTile extends StatelessWidget {
                               ? theme.colorScheme.error
                               : theme.colorScheme.onSurfaceVariant,
                           onTap: actionBusy ? null : onDislike,
+                          semanticsLabel: comment.downvoted ? '取消点踩' : '点踩',
+                          toggled: comment.downvoted,
                         ),
                     ] else
                       Text(
@@ -7251,32 +7467,53 @@ class _CommentReactionButton extends StatelessWidget {
     required this.color,
     this.label,
     this.onTap,
+    this.semanticsLabel,
+    this.toggled,
   });
 
   final IconData icon;
   final Color color;
   final String? label;
   final VoidCallback? onTap;
+  final String? semanticsLabel;
+  final bool? toggled;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return InkWell(
+    final target = InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(AppRadius.xs),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: AppIconSize.sm, color: color),
-            if (label != null) ...[
-              const SizedBox(width: 3),
-              Text(label!, style: theme.textTheme.labelSmall),
-            ],
-          ],
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(
+          minWidth: AppLayout.touchTarget,
+          minHeight: AppLayout.touchTarget,
+        ),
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: AppIconSize.sm, color: color),
+                if (label != null) ...[
+                  const SizedBox(width: 3),
+                  Text(label!, style: theme.textTheme.labelSmall),
+                ],
+              ],
+            ),
+          ),
         ),
       ),
+    );
+    if (semanticsLabel == null) return target;
+    return Semantics(
+      button: true,
+      label: semanticsLabel,
+      toggled: toggled,
+      excludeSemantics: true,
+      onTap: onTap,
+      child: target,
     );
   }
 }

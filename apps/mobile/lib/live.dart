@@ -490,6 +490,7 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
   }
 
   Future<void> _open(LiveRoom room) async {
+    if (ModalRoute.of(context)?.isCurrent != true) return;
     await Navigator.of(
       context,
     ).push(MaterialPageRoute<void>(builder: (_) => LiveRoomPage(room: room)));
@@ -718,8 +719,6 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
         horizontal: AppSpacing.xs,
         vertical: AppSpacing.xxs,
       ),
-      visualDensity: VisualDensity.compact,
-      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
       onSelected: (selected) {
         if (!selected) return;
         _selectFilter(value);
@@ -2034,7 +2033,7 @@ class _LiveRoomPageState extends State<LiveRoomPage>
                 const Text(
                   '点击昵称查看主页',
                   style: TextStyle(
-                    color: AppColors.white38,
+                    color: AppColors.white60,
                     fontSize: AppTextSize.label,
                   ),
                 ),
@@ -2126,41 +2125,54 @@ class _LiveRoomPageState extends State<LiveRoomPage>
                 ),
               ),
             ),
-          GlassPanel(
-            margin: const EdgeInsets.fromLTRB(12, 4, 12, 10),
-            padding: const EdgeInsets.fromLTRB(14, 2, 8, 2),
-            borderRadius: BorderRadius.circular(AppRadius.sheet),
-            child: Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _input,
-                    style: const TextStyle(color: AppColors.white),
-                    minLines: 1,
-                    maxLines: 3,
-                    decoration: const InputDecoration(
-                      hintText: '发一条弹幕',
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      isDense: true,
-                      contentPadding: EdgeInsets.symmetric(vertical: 11),
+          if (widget.room.platform == 'douyu')
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 8, 16, 14),
+              child: Text(
+                '斗鱼弹幕发送暂未接入，仅支持查看弹幕',
+                style: TextStyle(
+                  color: AppColors.white60,
+                  fontSize: AppTextSize.label,
+                ),
+              ),
+            )
+          else
+            GlassPanel(
+              margin: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+              padding: const EdgeInsets.fromLTRB(14, 2, 8, 2),
+              borderRadius: BorderRadius.circular(AppRadius.sheet),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _input,
+                      style: const TextStyle(color: AppColors.white),
+                      minLines: 1,
+                      maxLines: 3,
+                      decoration: const InputDecoration(
+                        hintText: '发一条弹幕',
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        isDense: true,
+                        contentPadding: EdgeInsets.symmetric(vertical: 11),
+                      ),
                     ),
                   ),
-                ),
-                IconButton(
-                  onPressed: _sending ? null : _send,
-                  icon: _sending
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.send),
-                ),
-              ],
+                  IconButton(
+                    tooltip: '发送',
+                    onPressed: _sending ? null : _send,
+                    icon: _sending
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.send),
+                  ),
+                ],
+              ),
             ),
-          ),
         ],
       ),
     );
@@ -2230,6 +2242,8 @@ class _LiveChatRow extends StatelessWidget {
               label: onNicknameTap == null
                   ? line.nickname
                   : '查看 ${line.nickname} 的主页',
+              excludeSemantics: true,
+              onTap: onNicknameTap,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: onNicknameTap,
