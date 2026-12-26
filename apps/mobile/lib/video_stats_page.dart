@@ -70,7 +70,7 @@ class VideoStatsPage extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.only(top: 24),
                   child: Text(
-                    '还没有观看统计，去首页刷几条视频吧。播放时长、标签和视频类型会自动记录在本机。',
+                    '还没有观看统计，去视频页刷几条视频吧。播放时长、标签和视频类型会自动记录在本机。',
                     style: theme.textTheme.bodyMedium?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                       height: 1.5,

@@ -18,6 +18,9 @@ class AppSettings {
   static const defaultAutoplayNext = true;
   static const defaultMixBiliRatio = 0.5;
   static const defaultGuestMode = false;
+  static const defaultLastTab = 0;
+  static const maxTabIndex = 4;
+  static const defaultHomeFollowing = false;
   static const sourceValues = {'mix', 'douyin', 'bilibili'};
   static const qualityValues = {'auto', '480p', '720p', '1080p'};
   static const speedValues = [0.75, 1.0, 1.25, 1.5, 2.0];
@@ -39,6 +42,10 @@ class AppSettings {
     defaultMixBiliRatio,
   );
   static final ValueNotifier<bool> guestMode = ValueNotifier(defaultGuestMode);
+  static final ValueNotifier<int> lastTab = ValueNotifier(defaultLastTab);
+  static final ValueNotifier<bool> homeFollowing = ValueNotifier(
+    defaultHomeFollowing,
+  );
   static final ValueNotifier<List<String>> searchHistory = ValueNotifier(
     const <String>[],
   );
@@ -79,6 +86,17 @@ class AppSettings {
       }
       final savedGuestMode = decoded['guestMode'];
       if (savedGuestMode is bool) guestMode.value = savedGuestMode;
+      final savedLastTab = decoded['lastTab'];
+      final parsedLastTab = savedLastTab is num
+          ? savedLastTab.toInt()
+          : int.tryParse('${savedLastTab ?? ''}');
+      if (parsedLastTab != null &&
+          parsedLastTab >= 0 &&
+          parsedLastTab <= maxTabIndex) {
+        lastTab.value = parsedLastTab;
+      }
+      final savedHomeFollowing = decoded['homeFollowing'];
+      if (savedHomeFollowing is bool) homeFollowing.value = savedHomeFollowing;
       final savedSearches = decoded['searchHistory'];
       if (savedSearches is List) {
         searchHistory.value = savedSearches
@@ -118,12 +136,26 @@ class AppSettings {
           'autoplayNext': autoplayNext.value,
           'mixBiliRatio': mixBiliRatio.value,
           'guestMode': guestMode.value,
+          'lastTab': lastTab.value,
+          'homeFollowing': homeFollowing.value,
           'searchHistory': searchHistory.value,
         }),
       );
     } catch (_) {
       // Preferences are best-effort; the defaults still work.
     }
+  }
+
+  static void setLastTab(int index) {
+    if (index < 0 || index > maxTabIndex || lastTab.value == index) return;
+    lastTab.value = index;
+    unawaited(_save());
+  }
+
+  static void setHomeFollowing(bool value) {
+    if (homeFollowing.value == value) return;
+    homeFollowing.value = value;
+    unawaited(_save());
   }
 
   static void setSource(String value) {

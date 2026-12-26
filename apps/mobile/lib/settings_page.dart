@@ -68,7 +68,7 @@ class SettingsPage extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           Text(
-            '综合是首页和直播的默认视图：首页混合 B站与抖音，直播还包含斗鱼与虎牙。画质会用于 B站/抖音视频和直播的默认请求；进入直播间后还可以在顶部单独切换清晰度。1080p/原画会消耗更多流量和性能，实际可用清晰度取决于平台、视频源和登录态。',
+            '综合是视频和直播的默认视图：视频混合 B站与抖音，直播还包含斗鱼与虎牙。画质会用于 B站/抖音视频和直播的默认请求；进入直播间后还可以在顶部单独切换清晰度。1080p/原画会消耗更多流量和性能，实际可用清晰度取决于平台、视频源和登录态。',
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
               height: 1.5,
@@ -506,7 +506,7 @@ class _MixRatioPreferenceState extends State<_MixRatioPreference> {
           ),
           const SizedBox(height: 4),
           const Text(
-            '仅影响综合流；刷新后重新生成首页队列。',
+            '仅影响综合流；刷新后重新生成视频队列。',
             style: TextStyle(
               fontSize: AppTextSize.label,
               color: AppColors.white60,

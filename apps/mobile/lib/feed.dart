@@ -1292,7 +1292,7 @@ class _FeedPageState extends State<FeedPage> {
   bool _cleanHintVisible = false;
   bool _feedFullscreen = false;
   bool _feedChromeVisible = true;
-  bool _followingChannel = false;
+  bool _followingChannel = AppSettings.homeFollowing.value;
   bool _followingLoading = false;
   bool _followingLoaded = false;
   bool _followingCommentsOpen = false;
@@ -1331,6 +1331,11 @@ class _FeedPageState extends State<FeedPage> {
     AppSettings.mixBiliRatio.addListener(_handleMixRatioSettingChanged);
     AppSettings.guestMode.addListener(_handleGuestModeChanged);
     unawaited(_bootstrapFeed());
+    if (_followingChannel && widget.active) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_loadFollowingChannel());
+      });
+    }
   }
 
   Future<void> _bootstrapFeed() async {
@@ -1709,6 +1714,14 @@ class _FeedPageState extends State<FeedPage> {
         WidgetsBinding.instance.addPostFrameCallback(
           (_) => _showMixFallbackIfNeeded(),
         );
+        if (_followingChannel &&
+            !_followingLoaded &&
+            !_followingLoading &&
+            mounted) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) unawaited(_loadFollowingChannel());
+          });
+        }
       }
     }
     if (widget.refreshToken != oldWidget.refreshToken) {
@@ -2398,6 +2411,7 @@ class _FeedPageState extends State<FeedPage> {
   void _selectRecommendChannel() {
     if (!_followingChannel) return;
     setState(() => _followingChannel = false);
+    AppSettings.setHomeFollowing(false);
   }
 
   void _selectFollowingChannel() {
@@ -2407,6 +2421,7 @@ class _FeedPageState extends State<FeedPage> {
       return;
     }
     setState(() => _followingChannel = true);
+    AppSettings.setHomeFollowing(true);
     if (!_followingLoaded && !_followingLoading) {
       unawaited(_loadFollowingChannel());
     }
@@ -4877,7 +4892,7 @@ class _MixRatioSheetState extends State<_MixRatioSheet> {
             ),
             const SizedBox(height: 10),
             Text(
-              '仅影响「综合」视频来源；应用后会重新生成首页队列。单端内容不足时由另一端补足。',
+              '仅影响「综合」视频来源；应用后会重新生成视频队列。单端内容不足时由另一端补足。',
               style: theme.textTheme.labelSmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),

@@ -92,7 +92,7 @@ class HomeShell extends StatefulWidget {
 }
 
 class _HomeShellState extends State<HomeShell> {
-  int _index = 0;
+  int _index = AppSettings.lastTab.value.clamp(0, AppSettings.maxTabIndex);
   int _homeRefreshToken = 0;
   int _inboxUnread = 0;
   bool _quickPanelOpen = false;
@@ -125,6 +125,7 @@ class _HomeShellState extends State<HomeShell> {
     }
     if (_navHidden.value) _navHidden.value = false;
     setState(() => _index = pageIndex);
+    AppSettings.setLastTab(pageIndex);
   }
 
   Future<void> _openQuickPanel() async {
@@ -459,7 +460,7 @@ const _navItems = <_NavItem>[
   _NavItem(
     icon: Icons.play_circle_outline,
     selectedIcon: Icons.play_circle_fill,
-    label: '首页',
+    label: '视频',
   ),
   _NavItem(
     icon: Icons.live_tv_outlined,
