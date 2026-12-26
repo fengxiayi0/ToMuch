@@ -4401,7 +4401,7 @@ class _ReelViewState extends State<ReelView>
               entry.cover.isNotEmpty
                   ? Image.network(
                       entry.cover,
-                      fit: BoxFit.cover,
+                      fit: BoxFit.contain,
                       cacheWidth: 1080,
                       headers: _imageHeaders(entry.platform),
                       errorBuilder: (_, _, _) =>
@@ -4648,19 +4648,21 @@ class _ReelViewState extends State<ReelView>
     final video = videoRenderPolicy.useNativeSurface
         ? AndroidVideoSurface(playerId: controller.playerId)
         : VideoPlayer(controller);
-    if (landscape) {
+    final nativeSurface = videoRenderPolicy.useNativeSurface || platformView;
+    if (landscape || nativeSurface) {
+      // Always give the native surface the true video aspect ratio. A
+      // full-screen XComponent/PlayerView stretches or center-crops portrait
+      // videos; sizing the platform view itself keeps the whole frame visible.
       return Center(
-        child: AspectRatio(aspectRatio: size.width / size.height, child: video),
+        child: AspectRatio(
+          aspectRatio: size.width / size.height,
+          child: video,
+        ),
       );
-    }
-    if (videoRenderPolicy.useNativeSurface || platformView) {
-      // Native platform views cannot be transformed through FittedBox. Keep the
-      // native surface untransformed until its own scale/crop is applied.
-      return SizedBox.expand(child: video);
     }
     return SizedBox.expand(
       child: FittedBox(
-        fit: BoxFit.cover,
+        fit: BoxFit.contain,
         clipBehavior: Clip.hardEdge,
         child: SizedBox(
           width: size.width,
