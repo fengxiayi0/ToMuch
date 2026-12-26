@@ -75,6 +75,34 @@ Future<String> bilibiliSearchJson({
   pageSize: pageSize,
 );
 
+Future<String> bilibiliSearchBangumiJson({
+  required String keyword,
+  required int page,
+  required int pageSize,
+}) => RustLib.instance.api.crateApiSimpleBilibiliSearchBangumiJson(
+  keyword: keyword,
+  page: page,
+  pageSize: pageSize,
+);
+
+Future<String> bilibiliSearchMediaJson({
+  required String keyword,
+  required int page,
+  required int pageSize,
+}) => RustLib.instance.api.crateApiSimpleBilibiliSearchMediaJson(
+  keyword: keyword,
+  page: page,
+  pageSize: pageSize,
+);
+
+Future<String> bilibiliPgcSeasonJson({
+  required String seasonId,
+  required String cookie,
+}) => RustLib.instance.api.crateApiSimpleBilibiliPgcSeasonJson(
+  seasonId: seasonId,
+  cookie: cookie,
+);
+
 Future<String> bilibiliVideoPlayJson({
   required String bvid,
   required int qn,

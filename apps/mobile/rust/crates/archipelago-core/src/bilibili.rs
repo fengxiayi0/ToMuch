@@ -547,6 +547,36 @@ async fn search_type_json(
     serde_json::to_string(&v).map_err(|e| e.to_string())
 }
 
+/// WBI-signed bangumi (anime) search. Returns the raw Bilibili JSON object.
+pub async fn search_bangumi_json(
+    keyword: String,
+    page: u32,
+    page_size: u32,
+) -> Result<String, String> {
+    search_type_json("media_bangumi", keyword, page, page_size).await
+}
+
+/// WBI-signed film/TV search. Returns the raw Bilibili JSON object.
+pub async fn search_media_json(
+    keyword: String,
+    page: u32,
+    page_size: u32,
+) -> Result<String, String> {
+    search_type_json("media_ft", keyword, page, page_size).await
+}
+
+/// PGC season detail, including the full episode list.
+pub async fn pgc_season_json(season_id: String, cookie: String) -> Result<String, String> {
+    let season_id = season_id.trim().to_string();
+    if season_id.is_empty() || !season_id.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("无效的番剧/影视 season_id".to_string());
+    }
+    let cookie = effective_cookie(&cookie).await?;
+    let url = format!("https://api.bilibili.com/pgc/view/web/season?season_id={season_id}");
+    let v = get_json(&url, Some(&cookie)).await?;
+    serde_json::to_string(&v).map_err(|e| e.to_string())
+}
+
 /// WBI-signed user search. Returns the raw Bilibili JSON object.
 pub async fn search_users_json(
     keyword: String,

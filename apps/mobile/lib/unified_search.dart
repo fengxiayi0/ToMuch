@@ -27,7 +27,7 @@ class UnifiedSearchItem {
     this.relevance = 0,
   });
 
-  final String kind; // user / video / live
+  final String kind; // user / video / live / bangumi / media
   final String platform;
   final String id;
   final String title;
@@ -57,10 +57,16 @@ class SearchSectionState {
   String? error;
   final List<UnifiedSearchItem> users = [];
   final List<UnifiedSearchItem> videos = [];
+  final List<UnifiedSearchItem> bangumis = [];
+  final List<UnifiedSearchItem> medias = [];
   final List<UnifiedSearchItem> lives = [];
 
   bool get hasContent =>
-      users.isNotEmpty || videos.isNotEmpty || lives.isNotEmpty;
+      users.isNotEmpty ||
+      videos.isNotEmpty ||
+      bangumis.isNotEmpty ||
+      medias.isNotEmpty ||
+      lives.isNotEmpty;
 }
 
 String searchText(Object? value) => value == null ? '' : value.toString();
@@ -190,6 +196,63 @@ List<UnifiedSearchItem> parseBilibiliVideos(String raw, String keyword) {
   }
   return out;
 }
+
+/// Bilibili PGC (bangumi / film / TV) search results. These entries carry a
+/// season id instead of a bvid; the season detail is fetched when the user
+/// opens the episode picker.
+List<UnifiedSearchItem> parseBilibiliPgc(
+  String raw,
+  String keyword, {
+  required String kind,
+}) {
+  final decoded = asMap(jsonDecode(raw));
+  final result = asMap(decoded['data'])['result'];
+  final out = <UnifiedSearchItem>[];
+  for (final item in asMapList(result)) {
+    final seasonId = searchText(
+      item['season_id'] ?? item['pgc_season_id'] ?? item['media_id'],
+    );
+    if (seasonId.isEmpty) continue;
+    final title = searchTitle(searchText(item['title']));
+    final areas = searchText(item['areas']);
+    final styles = searchText(item['styles']);
+    final typeName = searchText(item['season_type_name']);
+    final indexShow = searchText(item['index_show']);
+    final epSize = searchInt(item['ep_size']);
+    final score = searchText(asMap(item['media_score'])['score']);
+    final scoreValue = double.tryParse(score) ?? 0;
+    final meta = <String>[
+      if (kind == 'media' && typeName.isNotEmpty) typeName,
+      if (indexShow.isNotEmpty) indexShow else if (epSize > 0) '全$epSize话',
+      if (scoreValue > 0) '$score分',
+    ];
+    out.add(
+      UnifiedSearchItem(
+        kind: kind,
+        platform: 'bilibili',
+        id: seasonId,
+        title: title,
+        cover: searchUrl(item['cover']),
+        authorName: [areas, styles].where((e) => e.isNotEmpty).join(' · '),
+        authorId: seasonId,
+        publishTime: searchInt(item['pubtime']),
+        subtitle: meta.join(' · '),
+        relevance: searchRelevance(keyword, [
+          '$title ${item['org_title'] ?? ''}',
+          areas,
+          seasonId,
+        ]),
+      ),
+    );
+  }
+  return out;
+}
+
+List<UnifiedSearchItem> parseBilibiliBangumis(String raw, String keyword) =>
+    parseBilibiliPgc(raw, keyword, kind: 'bangumi');
+
+List<UnifiedSearchItem> parseBilibiliMedias(String raw, String keyword) =>
+    parseBilibiliPgc(raw, keyword, kind: 'media');
 
 List<UnifiedSearchItem> parseBilibiliUsers(String raw, String keyword) {
   final decoded = asMap(jsonDecode(raw));

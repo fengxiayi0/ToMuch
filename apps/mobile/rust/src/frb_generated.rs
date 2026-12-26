@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1132618692;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1984497272;
 
 // Section: executor
 
@@ -857,6 +857,45 @@ fn wire__crate__api__simple__bilibili_notifications_json_impl(
         },
     )
 }
+fn wire__crate__api__simple__bilibili_pgc_season_json_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "bilibili_pgc_season_json",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_season_id = <String>::sse_decode(&mut deserializer);
+            let api_cookie = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, String>(
+                    (move || async move {
+                        let output_ok =
+                            crate::api::simple::bilibili_pgc_season_json(api_season_id, api_cookie)
+                                .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__simple__bilibili_popular_json_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -1042,6 +1081,49 @@ fn wire__crate__api__simple__bilibili_recommend_json_impl(
         },
     )
 }
+fn wire__crate__api__simple__bilibili_search_bangumi_json_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "bilibili_search_bangumi_json",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_keyword = <String>::sse_decode(&mut deserializer);
+            let api_page = <u32>::sse_decode(&mut deserializer);
+            let api_page_size = <u32>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, String>(
+                    (move || async move {
+                        let output_ok = crate::api::simple::bilibili_search_bangumi_json(
+                            api_keyword,
+                            api_page,
+                            api_page_size,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__simple__bilibili_search_json_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -1115,6 +1197,49 @@ fn wire__crate__api__simple__bilibili_search_live_json_impl(
                 transform_result_sse::<_, String>(
                     (move || async move {
                         let output_ok = crate::api::simple::bilibili_search_live_json(
+                            api_keyword,
+                            api_page,
+                            api_page_size,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__simple__bilibili_search_media_json_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "bilibili_search_media_json",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_keyword = <String>::sse_decode(&mut deserializer);
+            let api_page = <u32>::sse_decode(&mut deserializer);
+            let api_page_size = <u32>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, String>(
+                    (move || async move {
+                        let output_ok = crate::api::simple::bilibili_search_media_json(
                             api_keyword,
                             api_page,
                             api_page_size,
@@ -3222,228 +3347,246 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        20 => {
+        20 => wire__crate__api__simple__bilibili_pgc_season_json_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        21 => {
             wire__crate__api__simple__bilibili_popular_json_impl(port, ptr, rust_vec_len, data_len)
         }
-        21 => wire__crate__api__simple__bilibili_popular_page_json_impl(
+        22 => wire__crate__api__simple__bilibili_popular_page_json_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        22 => wire__crate__api__simple__bilibili_qrcode_generate_json_impl(
+        23 => wire__crate__api__simple__bilibili_qrcode_generate_json_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        23 => wire__crate__api__simple__bilibili_qrcode_poll_json_impl(
+        24 => wire__crate__api__simple__bilibili_qrcode_poll_json_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        24 => wire__crate__api__simple__bilibili_recommend_json_impl(
+        25 => wire__crate__api__simple__bilibili_recommend_json_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        25 => {
+        26 => wire__crate__api__simple__bilibili_search_bangumi_json_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        27 => {
             wire__crate__api__simple__bilibili_search_json_impl(port, ptr, rust_vec_len, data_len)
         }
-        26 => wire__crate__api__simple__bilibili_search_live_json_impl(
+        28 => wire__crate__api__simple__bilibili_search_live_json_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        27 => wire__crate__api__simple__bilibili_search_users_json_impl(
+        29 => wire__crate__api__simple__bilibili_search_media_json_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        28 => wire__crate__api__simple__bilibili_tags_json_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__simple__bilibili_user_cards_json_impl(
+        30 => wire__crate__api__simple__bilibili_search_users_json_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        30 => wire__crate__api__simple__bilibili_video_play_json_impl(
+        31 => wire__crate__api__simple__bilibili_tags_json_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__simple__bilibili_user_cards_json_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        32 => wire__crate__api__simple__douyin_author_json_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__simple__douyin_comment_digg_json_impl(
+        33 => wire__crate__api__simple__bilibili_video_play_json_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        34 => wire__crate__api__simple__douyin_comment_publish_json_impl(
+        35 => wire__crate__api__simple__douyin_author_json_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__simple__douyin_comment_digg_json_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        35 => wire__crate__api__simple__douyin_comments_page_json_impl(
+        37 => wire__crate__api__simple__douyin_comment_publish_json_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        36 => wire__crate__api__simple__douyin_dm_conversations_json_impl(
+        38 => wire__crate__api__simple__douyin_comments_page_json_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        37 => wire__crate__api__simple__douyin_dm_mark_read_json_impl(
+        39 => wire__crate__api__simple__douyin_dm_conversations_json_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        38 => wire__crate__api__simple__douyin_dm_messages_json_impl(
+        40 => wire__crate__api__simple__douyin_dm_mark_read_json_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        39 => wire__crate__api__simple__douyin_dm_send_text_json_impl(
+        41 => wire__crate__api__simple__douyin_dm_messages_json_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        40 => {
+        42 => wire__crate__api__simple__douyin_dm_send_text_json_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        43 => {
             wire__crate__api__simple__douyin_feed_items_json_impl(port, ptr, rust_vec_len, data_len)
         }
-        41 => wire__crate__api__simple__douyin_follow_json_impl(port, ptr, rust_vec_len, data_len),
-        42 => wire__crate__api__simple__douyin_like_json_impl(port, ptr, rust_vec_len, data_len),
-        43 => {
+        44 => wire__crate__api__simple__douyin_follow_json_impl(port, ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__simple__douyin_like_json_impl(port, ptr, rust_vec_len, data_len),
+        46 => {
             wire__crate__api__simple__douyin_live_chat_json_impl(port, ptr, rust_vec_len, data_len)
         }
-        44 => wire__crate__api__simple__douyin_live_follow_top_json_impl(
+        47 => wire__crate__api__simple__douyin_live_follow_top_json_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        45 => {
+        48 => {
             wire__crate__api__simple__douyin_live_list_json_impl(port, ptr, rust_vec_len, data_len)
         }
-        46 => wire__crate__api__simple__douyin_live_send_chat_json_impl(
+        49 => wire__crate__api__simple__douyin_live_send_chat_json_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        47 => {
+        50 => {
             wire__crate__api__simple__douyin_login_poll_json_impl(port, ptr, rust_vec_len, data_len)
         }
-        48 => wire__crate__api__simple__douyin_login_start_json_impl(
+        51 => wire__crate__api__simple__douyin_login_start_json_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        49 => wire__crate__api__simple__douyin_logout_json_impl(port, ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__simple__douyin_notifications_json_impl(
+        52 => wire__crate__api__simple__douyin_logout_json_impl(port, ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__simple__douyin_notifications_json_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        51 => wire__crate__api__simple__douyin_replies_page_json_impl(
+        54 => wire__crate__api__simple__douyin_replies_page_json_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        52 => wire__crate__api__simple__douyin_resolve_video_url_impl(
+        55 => wire__crate__api__simple__douyin_resolve_video_url_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        53 => wire__crate__api__simple__douyin_search_general_json_impl(
+        56 => wire__crate__api__simple__douyin_search_general_json_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        54 => wire__crate__api__simple__douyin_search_live_json_impl(
+        57 => wire__crate__api__simple__douyin_search_live_json_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        55 => wire__crate__api__simple__douyin_search_user_json_impl(
+        58 => wire__crate__api__simple__douyin_search_user_json_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        59 => {
+        62 => {
             wire__crate__api__simple__douyin_sms_login_json_impl(port, ptr, rust_vec_len, data_len)
         }
-        60 => wire__crate__api__simple__douyin_sms_send_code_json_impl(
-            port,
-            ptr,
-            rust_vec_len,
-            data_len,
-        ),
-        61 => {
-            wire__crate__api__simple__douyin_sms_start_json_impl(port, ptr, rust_vec_len, data_len)
-        }
-        62 => wire__crate__api__simple__douyin_video_detail_json_impl(
-            port,
-            ptr,
-            rust_vec_len,
-            data_len,
-        ),
-        63 => wire__crate__api__simple__douyu_live_followed_json_impl(
+        63 => wire__crate__api__simple__douyin_sms_send_code_json_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
         64 => {
-            wire__crate__api__simple__douyu_live_list_json_impl(port, ptr, rust_vec_len, data_len)
+            wire__crate__api__simple__douyin_sms_start_json_impl(port, ptr, rust_vec_len, data_len)
         }
-        65 => {
-            wire__crate__api__simple__douyu_live_room_json_impl(port, ptr, rust_vec_len, data_len)
-        }
-        66 => wire__crate__api__simple__douyu_qrcode_generate_json_impl(
+        65 => wire__crate__api__simple__douyin_video_detail_json_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        66 => wire__crate__api__simple__douyu_live_followed_json_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
         67 => {
-            wire__crate__api__simple__douyu_qrcode_poll_json_impl(port, ptr, rust_vec_len, data_len)
+            wire__crate__api__simple__douyu_live_list_json_impl(port, ptr, rust_vec_len, data_len)
         }
-        68 => wire__crate__api__simple__douyu_room_json_impl(port, ptr, rust_vec_len, data_len),
-        69 => {
-            wire__crate__api__simple__douyu_search_show_json_impl(port, ptr, rust_vec_len, data_len)
+        68 => {
+            wire__crate__api__simple__douyu_live_room_json_impl(port, ptr, rust_vec_len, data_len)
         }
-        70 => {
-            wire__crate__api__simple__douyu_search_user_json_impl(port, ptr, rust_vec_len, data_len)
-        }
-        71 => wire__crate__api__simple__douyu_search_video_json_impl(
+        69 => wire__crate__api__simple__douyu_qrcode_generate_json_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        73 => wire__crate__api__simple__huya_live_list_json_impl(port, ptr, rust_vec_len, data_len),
-        74 => wire__crate__api__simple__huya_live_room_json_impl(port, ptr, rust_vec_len, data_len),
-        75 => wire__crate__api__simple__init_app_impl(port, ptr, rust_vec_len, data_len),
+        70 => {
+            wire__crate__api__simple__douyu_qrcode_poll_json_impl(port, ptr, rust_vec_len, data_len)
+        }
+        71 => wire__crate__api__simple__douyu_room_json_impl(port, ptr, rust_vec_len, data_len),
+        72 => {
+            wire__crate__api__simple__douyu_search_show_json_impl(port, ptr, rust_vec_len, data_len)
+        }
+        73 => {
+            wire__crate__api__simple__douyu_search_user_json_impl(port, ptr, rust_vec_len, data_len)
+        }
+        74 => wire__crate__api__simple__douyu_search_video_json_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        76 => wire__crate__api__simple__huya_live_list_json_impl(port, ptr, rust_vec_len, data_len),
+        77 => wire__crate__api__simple__huya_live_room_json_impl(port, ptr, rust_vec_len, data_len),
+        78 => wire__crate__api__simple__init_app_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -3456,18 +3599,18 @@ fn pde_ffi_dispatcher_sync_impl(
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        31 => wire__crate__api__simple__core_info_json_impl(ptr, rust_vec_len, data_len),
-        56 => {
+        34 => wire__crate__api__simple__core_info_json_impl(ptr, rust_vec_len, data_len),
+        59 => {
             wire__crate__api__simple__douyin_session_export_json_impl(ptr, rust_vec_len, data_len)
         }
-        57 => {
+        60 => {
             wire__crate__api__simple__douyin_session_import_json_impl(ptr, rust_vec_len, data_len)
         }
-        58 => {
+        61 => {
             wire__crate__api__simple__douyin_session_status_json_impl(ptr, rust_vec_len, data_len)
         }
-        72 => wire__crate__api__simple__greet_impl(ptr, rust_vec_len, data_len),
-        76 => wire__crate__api__simple__ping_impl(ptr, rust_vec_len, data_len),
+        75 => wire__crate__api__simple__greet_impl(ptr, rust_vec_len, data_len),
+        79 => wire__crate__api__simple__ping_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }

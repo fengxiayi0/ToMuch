@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:ui' as ui;
 
 import 'package:archipelago/src/rust/api/simple.dart';
 import 'package:archipelago/src/rust/frb_generated.dart';
@@ -9,10 +8,10 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'bilibili_pgc.dart';
 import 'design_tokens.dart';
 
 import 'package:qr_flutter/qr_flutter.dart';
-import 'package:video_player/video_player.dart';
 
 import 'dm_cache.dart';
 import 'dm_widgets.dart';
@@ -26,7 +25,7 @@ import 'login_errors.dart';
 import 'platform_web_login.dart';
 import 'douyin_sms_login_page.dart';
 import 'sms_login_page.dart';
-import 'video_view_type.dart';
+import 'video_player_page.dart';
 import 'reading.dart';
 import 'live.dart';
 import 'session.dart';
@@ -925,137 +924,6 @@ class _CoverPlaceholder extends StatelessWidget {
   }
 }
 
-class VideoPlayerPage extends StatefulWidget {
-  const VideoPlayerPage({super.key, required this.bvid, required this.title});
-
-  final String bvid;
-  final String title;
-
-  @override
-  State<VideoPlayerPage> createState() => _VideoPlayerPageState();
-}
-
-class _VideoPlayerPageState extends State<VideoPlayerPage> {
-  VideoPlayerController? _controller;
-  bool _loading = true;
-  String? _error;
-  int _generation = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    _init();
-  }
-
-  Future<void> _init() async {
-    final generation = ++_generation;
-    final previous = _controller;
-    _controller = null;
-    if (previous != null) {
-      await previous.dispose();
-    }
-    if (!mounted || generation != _generation) return;
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    VideoPlayerController? controller;
-    try {
-      final raw = await bilibiliVideoPlayJson(
-        bvid: widget.bvid,
-        qn: AppSettings.qualityQn,
-        cookie: BilibiliSession.cookie ?? '',
-      );
-      final decoded = jsonDecode(raw) as Map<String, dynamic>;
-      final url = (decoded['video_url'] ?? '').toString();
-      if (url.isEmpty) {
-        throw StateError('empty video url: $raw');
-      }
-      controller = VideoPlayerController.networkUrl(
-        Uri.parse(url),
-        httpHeaders: const {
-          'Referer': 'https://www.bilibili.com/',
-          'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-        },
-        viewType: preferredVideoViewType,
-      );
-      await controller.initialize();
-      if (!mounted || generation != _generation) {
-        await controller.dispose();
-        return;
-      }
-      final loaded = controller;
-      setState(() {
-        _controller = loaded;
-        _loading = false;
-      });
-      await loaded.play();
-    } catch (e) {
-      final failed = controller;
-      if (failed != null) {
-        await failed.dispose();
-        if (identical(_controller, failed)) _controller = null;
-      }
-      if (!mounted || generation != _generation) return;
-      setState(() {
-        _error = '$e';
-        _loading = false;
-      });
-    }
-  }
-
-  @override
-  void dispose() {
-    _generation++;
-    _controller?.dispose();
-    _controller = null;
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-      ),
-      backgroundColor: AppColors.black,
-      body: Center(
-        child: _loading
-            ? const CircularProgressIndicator()
-            : _error != null
-            ? Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      '播放失败：$_error',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: AppColors.white),
-                    ),
-                    const SizedBox(height: 12),
-                    OutlinedButton(
-                      onPressed: _init,
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: AppColors.white,
-                        side: const BorderSide(color: AppColors.white38),
-                      ),
-                      child: const Text('重试'),
-                    ),
-                  ],
-                ),
-              )
-            : _controller == null
-            ? const Text('无播放器', style: TextStyle(color: AppColors.white))
-            : AspectRatio(
-                aspectRatio: _controller!.value.aspectRatio,
-                child: VideoPlayer(_controller!),
-              ),
-      ),
-    );
-  }
-}
-
 class _SpikeStatusCard extends StatelessWidget {
   const _SpikeStatusCard();
 
@@ -1155,7 +1023,7 @@ class SearchPage extends StatefulWidget {
   State<SearchPage> createState() => _SearchPageState();
 }
 
-enum _SearchKindFilter { all, user, video, live }
+enum _SearchKindFilter { all, user, video, bangumi, media, live }
 
 enum _SearchSort { relevance, latest, heat }
 
@@ -1237,6 +1105,8 @@ class _SearchPageState extends State<SearchPage> {
           ..error = null
           ..users.clear()
           ..videos.clear()
+          ..bangumis.clear()
+          ..medias.clear()
           ..lives.clear();
       }
     });
@@ -1255,6 +1125,8 @@ class _SearchPageState extends State<SearchPage> {
         ..error = null
         ..users.clear()
         ..videos.clear()
+        ..bangumis.clear()
+        ..medias.clear()
         ..lives.clear();
     });
     switch (platform) {
@@ -1272,6 +1144,8 @@ class _SearchPageState extends State<SearchPage> {
     final errors = <String>[];
     final users = <UnifiedSearchItem>[];
     final videos = <UnifiedSearchItem>[];
+    final bangumis = <UnifiedSearchItem>[];
+    final medias = <UnifiedSearchItem>[];
     final lives = <UnifiedSearchItem>[];
     try {
       videos.addAll(
@@ -1298,6 +1172,34 @@ class _SearchPageState extends State<SearchPage> {
       errors.add('人物');
     }
     try {
+      bangumis.addAll(
+        parseBilibiliBangumis(
+          await bilibiliSearchBangumiJson(
+            keyword: keyword,
+            page: 1,
+            pageSize: 20,
+          ),
+          keyword,
+        ),
+      );
+    } catch (_) {
+      errors.add('番剧');
+    }
+    try {
+      medias.addAll(
+        parseBilibiliMedias(
+          await bilibiliSearchMediaJson(
+            keyword: keyword,
+            page: 1,
+            pageSize: 20,
+          ),
+          keyword,
+        ),
+      );
+    } catch (_) {
+      errors.add('影视');
+    }
+    try {
       lives.addAll(
         parseBilibiliLives(
           await bilibiliSearchLiveJson(keyword: keyword, page: 1, pageSize: 20),
@@ -1312,6 +1214,8 @@ class _SearchPageState extends State<SearchPage> {
       section
         ..users.addAll(_uniqueSearchItems(users))
         ..videos.addAll(_uniqueSearchItems(videos))
+        ..bangumis.addAll(_uniqueSearchItems(bangumis))
+        ..medias.addAll(_uniqueSearchItems(medias))
         ..lives.addAll(_uniqueSearchItems(lives))
         ..error = errors.isEmpty ? null : '${errors.join('、')}请求失败'
         ..loading = false
@@ -1560,6 +1464,20 @@ class _SearchPageState extends State<SearchPage> {
       await _openLive(item);
       return;
     }
+    if (item.platform == 'bilibili' &&
+        (item.kind == 'bangumi' || item.kind == 'media')) {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => BilibiliPgcPage(
+            seasonId: item.id,
+            title: item.title,
+            kindLabel: item.kind == 'bangumi' ? '番剧' : '影视',
+            cover: item.cover,
+          ),
+        ),
+      );
+      return;
+    }
     if (item.platform == 'bilibili') {
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
@@ -1622,6 +1540,12 @@ class _SearchPageState extends State<SearchPage> {
       _SearchKindFilter.video => _sections.values.any(
         (section) => section.videos.isNotEmpty,
       ),
+      _SearchKindFilter.bangumi => _sections.values.any(
+        (section) => section.bangumis.isNotEmpty,
+      ),
+      _SearchKindFilter.media => _sections.values.any(
+        (section) => section.medias.isNotEmpty,
+      ),
       _SearchKindFilter.live => _sections.values.any(
         (section) => section.lives.isNotEmpty,
       ),
@@ -1654,7 +1578,7 @@ class _SearchPageState extends State<SearchPage> {
                   textInputAction: TextInputAction.search,
                   onSubmitted: (_) => _search(),
                   decoration: InputDecoration(
-                    hintText: '搜索人物、视频或直播',
+                    hintText: '搜索人物、视频、番剧、影视或直播',
                     prefixIcon: const Icon(Icons.search),
                     suffixIcon: _controller.text.isEmpty
                         ? null
@@ -1674,53 +1598,55 @@ class _SearchPageState extends State<SearchPage> {
         if (_started)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (final option in const [
-                    (_SearchKindFilter.all, '全部'),
-                    (_SearchKindFilter.user, '人物'),
-                    (_SearchKindFilter.video, '视频'),
-                    (_SearchKindFilter.live, '直播'),
-                  ])
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: ChoiceChip(
-                        label: Text(option.$2),
-                        selected: _kindFilter == option.$1,
-                        onSelected: (_) =>
-                            setState(() => _kindFilter = option.$1),
-                      ),
-                    ),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                for (final option in const [
+                  (_SearchKindFilter.all, '全部'),
+                  (_SearchKindFilter.user, '人物'),
+                  (_SearchKindFilter.video, '视频'),
+                  (_SearchKindFilter.bangumi, '番剧'),
+                  (_SearchKindFilter.media, '影视'),
+                  (_SearchKindFilter.live, '直播'),
+                ])
                   Padding(
                     padding: const EdgeInsets.only(right: 8),
-                    child: PopupMenuButton<_SearchSort>(
-                      tooltip: '排序方式',
-                      initialValue: _sort,
-                      onSelected: (value) => setState(() => _sort = value),
-                      itemBuilder: (context) => const [
-                        PopupMenuItem(
-                          value: _SearchSort.relevance,
-                          child: Text('综合排序'),
-                        ),
-                        PopupMenuItem(
-                          value: _SearchSort.latest,
-                          child: Text('最新发布'),
-                        ),
-                        PopupMenuItem(
-                          value: _SearchSort.heat,
-                          child: Text('热度优先'),
-                        ),
-                      ],
-                      child: Chip(
-                        label: Text('排序：${_sortLabel(_sort)}'),
-                        avatar: const Icon(Icons.sort, size: AppIconSize.xs),
-                      ),
+                    child: ChoiceChip(
+                      label: Text(option.$2),
+                      selected: _kindFilter == option.$1,
+                      onSelected: (_) =>
+                          setState(() => _kindFilter = option.$1),
                     ),
                   ),
-                ],
-              ),
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: PopupMenuButton<_SearchSort>(
+                    tooltip: '排序方式',
+                    initialValue: _sort,
+                    onSelected: (value) => setState(() => _sort = value),
+                    itemBuilder: (context) => const [
+                      PopupMenuItem(
+                        value: _SearchSort.relevance,
+                        child: Text('综合排序'),
+                      ),
+                      PopupMenuItem(
+                        value: _SearchSort.latest,
+                        child: Text('最新发布'),
+                      ),
+                      PopupMenuItem(
+                        value: _SearchSort.heat,
+                        child: Text('热度优先'),
+                      ),
+                    ],
+                    child: Chip(
+                      label: Text('排序：${_sortLabel(_sort)}'),
+                      avatar: const Icon(Icons.sort, size: AppIconSize.xs),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         if (!_started && _controller.text.trim().isEmpty)
@@ -1776,7 +1702,7 @@ class _SearchPageState extends State<SearchPage> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
             child: Text(
-              '输入关键词后同时搜索三个平台；各平台独立加载，单个平台失败不影响其他结果。人物结果优先展示。',
+              '输入关键词后同时搜索三个平台；B站支持视频、番剧、影视与直播，各平台独立加载，单个平台失败不影响其他结果。',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
                 height: 1.5,
@@ -1978,13 +1904,24 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   Widget _buildPlatformSection(String platform) {
+    if (platform != 'bilibili' &&
+        (_kindFilter == _SearchKindFilter.bangumi ||
+            _kindFilter == _SearchKindFilter.media)) {
+      // PGC results are a Bilibili-only category; do not show unrelated
+      // platform errors under the 番剧/影视 filters.
+      return const SizedBox.shrink();
+    }
     final section = _sections[platform]!;
     if (!section.loading && !section.completed) return const SizedBox.shrink();
     final entries = switch (_kindFilter) {
       _SearchKindFilter.video => <UnifiedSearchItem>[...section.videos],
+      _SearchKindFilter.bangumi => <UnifiedSearchItem>[...section.bangumis],
+      _SearchKindFilter.media => <UnifiedSearchItem>[...section.medias],
       _SearchKindFilter.live => <UnifiedSearchItem>[...section.lives],
       _SearchKindFilter.all => <UnifiedSearchItem>[
         ...section.videos,
+        ...section.bangumis,
+        ...section.medias,
         ...section.lives,
       ],
       _SearchKindFilter.user => <UnifiedSearchItem>[],
@@ -2200,8 +2137,17 @@ class _UnifiedResultCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isLive = item.kind == 'live';
+    final isBangumi = item.kind == 'bangumi';
+    final isPgc = isBangumi || item.kind == 'media';
+    final kindLabel = isLive
+        ? '直播'
+        : isPgc
+        ? (isBangumi ? '番剧' : '影视')
+        : '视频';
     final subtitle = isLive
         ? '${_searchCount(item.online)} 人气'
+        : isPgc
+        ? (item.subtitle.isEmpty ? kindLabel : item.subtitle)
         : '${_searchCount(item.likeCount)} 播放 · ${_searchDuration(item.durationMs)}';
     return GlassPanel(
       margin: const EdgeInsets.symmetric(vertical: 5),
@@ -2258,6 +2204,31 @@ class _UnifiedResultCard extends StatelessWidget {
                     ),
                   ),
                 ),
+              if (isPgc)
+                Positioned(
+                  left: 6,
+                  top: 6,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isBangumi
+                          ? const Color(0xFFFB7299)
+                          : const Color(0xFF7C5CFF),
+                      borderRadius: BorderRadius.circular(AppRadius.badge),
+                    ),
+                    child: Text(
+                      kindLabel,
+                      style: const TextStyle(
+                        color: AppColors.white,
+                        fontSize: AppTextSize.caption,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
             ],
           ),
           const SizedBox(width: 10),
@@ -2288,10 +2259,7 @@ class _UnifiedResultCard extends StatelessWidget {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     PlatformBadge(platform: item.platform, compact: true),
-                    Text(
-                      isLive ? '直播' : '视频',
-                      style: theme.textTheme.labelSmall,
-                    ),
+                    Text(kindLabel, style: theme.textTheme.labelSmall),
                     Text(
                       subtitle,
                       style: theme.textTheme.labelSmall?.copyWith(
@@ -2303,6 +2271,15 @@ class _UnifiedResultCard extends StatelessWidget {
               ],
             ),
           ),
+          if (isPgc)
+            Padding(
+              padding: const EdgeInsets.only(left: 6),
+              child: Icon(
+                Icons.playlist_play_rounded,
+                size: 22,
+                color: theme.colorScheme.primary,
+              ),
+            ),
         ],
       ),
     );

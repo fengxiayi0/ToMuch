@@ -1,3 +1,4 @@
+import 'package:archipelago/bilibili_pgc.dart';
 import 'package:archipelago/unified_search.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -19,6 +20,45 @@ void main() {
     expect(users, hasLength(1));
     expect(users.first.live, isTrue);
     expect(users.first.roomId, '9');
+  });
+
+  test('parses Bilibili bangumi and film/TV search results', () {
+    const bangumiRaw =
+        '{"data":{"result":[{"season_id":43164,"media_id":28339735,"title":"<em>孤独摇滚</em>！","cover":"https://i0.hdslb.com/a.jpg","areas":"日本","styles":"漫画改/音乐/日常","season_type_name":"番剧","index_show":"全12话","ep_size":12,"media_score":{"score":9.9},"pubtime":1665158400}]}}';
+    final bangumis = parseBilibiliBangumis(bangumiRaw, '孤独摇滚');
+    expect(bangumis, hasLength(1));
+    expect(bangumis.first.kind, 'bangumi');
+    expect(bangumis.first.id, '43164');
+    expect(bangumis.first.title, '孤独摇滚！');
+    expect(bangumis.first.authorName, '日本 · 漫画改/音乐/日常');
+    expect(bangumis.first.subtitle, '全12话 · 9.9分');
+    expect(bangumis.first.publishTime, 1665158400);
+
+    const mediaRaw =
+        '{"data":{"result":[{"season_id":44847,"title":"<em>流浪地球</em>2","cover":"https://i0.hdslb.com/b.jpg","areas":"中国大陆","styles":"科幻","season_type_name":"电影","index_show":"","ep_size":0,"media_score":{"score":9.8}}]}}';
+    final medias = parseBilibiliMedias(mediaRaw, '流浪地球');
+    expect(medias, hasLength(1));
+    expect(medias.first.kind, 'media');
+    expect(medias.first.id, '44847');
+    expect(medias.first.subtitle, '电影 · 9.8分');
+  });
+
+  test('parses PGC season episodes and extras', () {
+    const raw =
+        '{"code":0,"result":{"season_id":43164,"title":"孤独摇滚！","cover":"https://i0.hdslb.com/c.jpg","evaluate":"一个乐队的故事","areas":[{"name":"日本"}],"styles":["漫画改","音乐"],"rating":{"score":9.9,"count":1000},"total":2,"new_ep":{"desc":"已完结, 全2话"},"episodes":[{"ep_id":1,"bvid":"BV1","cid":11,"aid":21,"title":"1","long_title":"第一话","duration":1200000,"cover":"","badge":""},{"ep_id":2,"bvid":"BV2","cid":12,"aid":22,"title":"2","long_title":"第二话","duration":1200000,"cover":"","badge":"会员"}],"section":[{"title":"预告花絮","episodes":[{"ep_id":3,"bvid":"BV3","cid":13,"aid":23,"title":"PV1","long_title":"预告","duration":30000,"cover":"","badge":""}]}]}}';
+    final season = parseBilibiliPgcSeason(raw);
+    expect(season.title, '孤独摇滚！');
+    expect(season.areas, '日本');
+    expect(season.score, 9.9);
+    expect(season.statusText, '已完结, 全2话');
+    expect(season.episodes, hasLength(2));
+    expect(season.episodes.first.selectorTitle, '第1话');
+    expect(season.episodes.first.subtitle, '第一话');
+    expect(season.episodes.last.badge, '会员');
+    expect(season.sections, hasLength(1));
+    expect(season.sections.first.title, '预告花絮');
+    expect(season.allEpisodes, hasLength(3));
+    expect(season.allEpisodes.last.choice.displayTitle, 'PV1 预告');
   });
 
   test('parses Douyin video and live search entries', () {

@@ -59,6 +59,32 @@ pub async fn bilibili_search_json(keyword: String, page: u32, page_size: u32) ->
 }
 
 #[flutter_rust_bridge::frb]
+pub async fn bilibili_search_bangumi_json(
+    keyword: String,
+    page: u32,
+    page_size: u32,
+) -> Result<String, String> {
+    archipelago_core::bilibili::search_bangumi_json(keyword, page, page_size).await
+}
+
+#[flutter_rust_bridge::frb]
+pub async fn bilibili_search_media_json(
+    keyword: String,
+    page: u32,
+    page_size: u32,
+) -> Result<String, String> {
+    archipelago_core::bilibili::search_media_json(keyword, page, page_size).await
+}
+
+#[flutter_rust_bridge::frb]
+pub async fn bilibili_pgc_season_json(
+    season_id: String,
+    cookie: String,
+) -> Result<String, String> {
+    archipelago_core::bilibili::pgc_season_json(season_id, cookie).await
+}
+
+#[flutter_rust_bridge::frb]
 pub async fn bilibili_video_play_json(
     bvid: String,
     qn: u32,
