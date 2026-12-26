@@ -10,11 +10,10 @@ const bool _androidPlatformViewSetting = bool.fromEnvironment(
   defaultValue: true,
 );
 
-/// HAP live/feed stay on Flutter texture. PlatformView live sends its
-/// `initialized` event before prepare (size 0), so Flutter falls back to
-/// aspectRatio=1.0 and live video is stretched; this previously regressed
-/// BUG-015. PlatformView feed additionally breaks long-press 2x / settings.
-/// Set OHOS_LIVE_NATIVE=true only for live platformView diagnostics.
+/// HAP feed uses HCPP platform view with the wrapper touch-block patch
+/// (see scripts/ohos_hcpp_touch_block.patch), which keeps tap/double/long-press
+/// gestures in Flutter while removing external-texture buffer polling. Live
+/// stays on texture until aspect metadata is available before prepare.
 const bool _ohosLiveNativeSetting = bool.fromEnvironment(
   'OHOS_LIVE_NATIVE',
   defaultValue: false,
@@ -52,9 +51,11 @@ final VideoViewType liveVideoViewType =
     : VideoViewType.textureView;
 
 /// Android keeps the texture controller and swaps output to its native
-/// surface. HarmonyOS feed/live intentionally stay on texture: platformView
-/// feed blocks long-press 2x / center long-press settings, and platformView
-/// live reports size 0 before prepare, stretching the aspect ratio.
-final VideoViewType feedVideoViewType = VideoViewType.textureView;
+/// surface. HarmonyOS feed uses HCPP now that the wrapper touch-block patch
+/// restores Flutter long-press/double-tap gestures (see
+/// scripts/ohos_hcpp_touch_block.patch) and removes feed external textures.
+/// Live stays on texture because its platformView still reports 0x0 size and
+/// the controller falls back to 1:1 before AVPlayer is prepared.
+final VideoViewType feedVideoViewType = VideoViewType.platformView;
 
 final VideoViewType preferredVideoViewType = VideoViewType.textureView;

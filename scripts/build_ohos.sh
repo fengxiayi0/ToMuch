@@ -27,6 +27,8 @@ export PATH="$TOOLCHAINS/cargo/bin:$FLUTTER_SDK/bin:/Applications/DevEco-Studio.
 
 mkdir -p "$HOME" "$PUB_CACHE" "$ROOT/artifacts"
 
+FLUTTER_ROOT="$FLUTTER_SDK" bash "$ROOT/scripts/apply_ohos_engine_patches.sh"
+
 rsync -a --delete \
   --exclude build \
   --exclude .dart_tool \
