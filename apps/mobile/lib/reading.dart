@@ -327,17 +327,20 @@ class ReadingFetcher {
     // HarmonyOS devices can have high packet loss / slow TLS handshakes to the
     // public aggregate host. Retry one transient transport failure before
     // surfacing an error so a single lost connection does not empty a source.
+    // The rednote endpoint is much slower than the others; give it a longer
+    // connect/read window so a slow-but-successful fetch is not turned into a
+    // hard error on HarmonyOS.
     String? lastError;
-    final attempts = platform == ReadingPlatform.xiaohongshu ? 1 : 2;
+    final isXhs = platform == ReadingPlatform.xiaohongshu;
+    final attempts = 2;
+    final connectTimeout = Duration(seconds: isXhs ? 20 : 10);
+    final responseTimeout = Duration(seconds: isXhs ? 24 : 12);
     for (var attempt = 0; attempt < attempts; attempt++) {
-      final client = HttpClient()
-        ..connectionTimeout = const Duration(seconds: 10);
+      final client = HttpClient()..connectionTimeout = connectTimeout;
       try {
         final request = await client.getUrl(Uri.parse(endpointFor(platform)));
         _headers.forEach(request.headers.set);
-        final response = await request.close().timeout(
-          const Duration(seconds: 12),
-        );
+        final response = await request.close().timeout(responseTimeout);
         final body = await utf8.decoder.bind(response).join();
         if (response.statusCode != 200) {
           return (<ReadingItem>[], 'HTTP ${response.statusCode}', platform);
