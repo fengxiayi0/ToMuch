@@ -4,7 +4,6 @@ import 'design_tokens.dart';
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:archipelago/src/rust/api/simple.dart';
 import 'package:flutter/material.dart';
@@ -1479,7 +1478,7 @@ class _FeedPageState extends State<FeedPage> {
 
   void _notifyImmersive() {
     widget.onImmersiveChanged?.call(
-      _immersive || _cleanMode || _feedFullscreen,
+      _immersive || _commentsOpen || _cleanMode || _feedFullscreen,
     );
   }
 
@@ -1562,6 +1561,7 @@ class _FeedPageState extends State<FeedPage> {
     if (!mounted || _commentsOpen == open) return;
     setState(() => _commentsOpen = open);
     if (open && _feedFullscreen) unawaited(_exitFeedFullscreen());
+    _notifyImmersive();
   }
 
   void _switchSource(FeedSource source) {
@@ -3703,14 +3703,12 @@ class _ReelViewState extends State<ReelView>
     }
     setState(() => _commentsOpen = true);
     widget.onCommentsOpenChanged?.call(true);
-    widget.onImmersiveChanged?.call(true);
   }
 
   void _closeComments() {
     if (!_commentsOpen) return;
     setState(() => _commentsOpen = false);
     widget.onCommentsOpenChanged?.call(false);
-    widget.onImmersiveChanged?.call(false);
   }
 
   void _handleCommentsCloseSignal() {
@@ -3740,7 +3738,6 @@ class _ReelViewState extends State<ReelView>
     final showVideo =
         controller != null && initialized && (widget.active || !widget.preload);
     final landscape = videoSize.width > videoSize.height;
-    final letterbox = landscape || _commentsOpen;
     final title = entry.title.isEmpty ? '无标题' : entry.title;
 
     final badgeText = _startedLocked
@@ -3806,43 +3803,8 @@ class _ReelViewState extends State<ReelView>
                           const ColoredBox(color: AppColors.black),
                     )
                   : const ColoredBox(color: AppColors.black),
-            if (initialized && _commentsOpen)
-              Positioned.fill(
-                child: ClipRect(
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      Builder(
-                        builder: (context) {
-                          final cover = entry.cover.isEmpty
-                              ? const ColoredBox(color: AppColors.black)
-                              : Image.network(
-                                  entry.cover,
-                                  fit: BoxFit.cover,
-                                  cacheWidth: 540,
-                                  headers: _imageHeaders(entry.platform),
-                                  errorBuilder: (_, _, _) =>
-                                      const ColoredBox(color: AppColors.black),
-                                );
-                          if (!kUseGlassBlur) return cover;
-                          return ImageFiltered(
-                            imageFilter: ui.ImageFilter.blur(
-                              sigmaX: 24,
-                              sigmaY: 24,
-                            ),
-                            child: cover,
-                          );
-                        },
-                      ),
-                      ColoredBox(
-                        color: AppColors.black.withValues(alpha: 0.46),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
             if (controller != null && controller.value.isInitialized)
-              _buildVideoLayer(controller!, letterbox, videoSize),
+              _buildVideoLayer(controller!, landscape, videoSize),
             // On HarmonyOS the native XComponent above owns the hit-test path
             // for the video area; ancestor taps are not delivered reliably.
             // Put a normal Flutter gesture layer above the platform view (but
@@ -4045,19 +4007,21 @@ class _ReelViewState extends State<ReelView>
             right: 0,
             bottom: 0,
             height: commentsHeight,
-            child: Padding(
-              padding: EdgeInsets.only(bottom: keyboardInset),
-              child: GlassPanel(
-                borderRadius: const BorderRadius.vertical(
-                  top: Radius.circular(AppRadius.sheetLarge),
-                ),
-                blur: 30,
-                child: Padding(
-                  padding: EdgeInsets.only(top: topInset),
-                  child: CommentsSheet(
-                    item: widget.entry,
-                    onClose: _closeComments,
-                    onOpenLogin: widget.onOpenLogin,
+            child: RepaintBoundary(
+              child: Padding(
+                padding: EdgeInsets.only(bottom: keyboardInset),
+                child: GlassPanel(
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(AppRadius.sheetLarge),
+                  ),
+                  blur: 30,
+                  child: Padding(
+                    padding: EdgeInsets.only(top: topInset),
+                    child: CommentsSheet(
+                      item: widget.entry,
+                      onClose: _closeComments,
+                      onOpenLogin: widget.onOpenLogin,
+                    ),
                   ),
                 ),
               ),
@@ -5706,9 +5670,9 @@ class _ReelPagerPageState extends State<ReelPagerPage> {
                 top: 8,
                 child: SafeArea(
                   child: IgnorePointer(
-                    ignoring: _immersive,
+                    ignoring: _immersive || _commentsOpen,
                     child: AnimatedOpacity(
-                      opacity: _immersive ? 0 : 1,
+                      opacity: (_immersive || _commentsOpen) ? 0 : 1,
                       duration: const Duration(milliseconds: 120),
                       child: GestureDetector(
                         behavior: HitTestBehavior.opaque,
