@@ -21,6 +21,7 @@ class AppSettings {
   static const defaultLastTab = 0;
   static const maxTabIndex = 4;
   static const defaultHomeFollowing = false;
+  static const defaultFollowingMutualOnly = false;
   static const sourceValues = {'mix', 'douyin', 'bilibili'};
   static const qualityValues = {'auto', '480p', '720p', '1080p'};
   static const speedValues = [0.75, 1.0, 1.25, 1.5, 2.0];
@@ -45,6 +46,9 @@ class AppSettings {
   static final ValueNotifier<int> lastTab = ValueNotifier(defaultLastTab);
   static final ValueNotifier<bool> homeFollowing = ValueNotifier(
     defaultHomeFollowing,
+  );
+  static final ValueNotifier<bool> followingMutualOnly = ValueNotifier(
+    defaultFollowingMutualOnly,
   );
   static final ValueNotifier<List<String>> searchHistory = ValueNotifier(
     const <String>[],
@@ -97,6 +101,10 @@ class AppSettings {
       }
       final savedHomeFollowing = decoded['homeFollowing'];
       if (savedHomeFollowing is bool) homeFollowing.value = savedHomeFollowing;
+      final savedFollowingMutualOnly = decoded['followingMutualOnly'];
+      if (savedFollowingMutualOnly is bool) {
+        followingMutualOnly.value = savedFollowingMutualOnly;
+      }
       final savedSearches = decoded['searchHistory'];
       if (savedSearches is List) {
         searchHistory.value = savedSearches
@@ -138,6 +146,7 @@ class AppSettings {
           'guestMode': guestMode.value,
           'lastTab': lastTab.value,
           'homeFollowing': homeFollowing.value,
+          'followingMutualOnly': followingMutualOnly.value,
           'searchHistory': searchHistory.value,
         }),
       );
@@ -155,6 +164,12 @@ class AppSettings {
   static void setHomeFollowing(bool value) {
     if (homeFollowing.value == value) return;
     homeFollowing.value = value;
+    unawaited(_save());
+  }
+
+  static void setFollowingMutualOnly(bool value) {
+    if (followingMutualOnly.value == value) return;
+    followingMutualOnly.value = value;
     unawaited(_save());
   }
 

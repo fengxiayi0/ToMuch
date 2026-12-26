@@ -662,6 +662,9 @@ fn normalize_feed_item(item: &Value, quality: u32) -> Option<Value> {
         "author_id": author["sec_uid"].as_str().unwrap_or_default(),
         "author_uid": value_text(&author["uid"]),
         "follow_status": author["follow_status"].as_i64().unwrap_or(0),
+        "follower_status": author["follower_status"].as_i64().unwrap_or(0),
+        "mutual": author["follow_status"].as_i64().unwrap_or(0) == 1
+            && author["follower_status"].as_i64().unwrap_or(0) == 1,
         "cover": normalize_url(&cover),
         "video_url": normalize_url(&video_url),
         "selected_quality": selected_quality,
@@ -675,6 +678,7 @@ fn normalize_feed_item(item: &Value, quality: u32) -> Option<Value> {
         "comment_count": details["comment_count"].as_i64().unwrap_or(0),
         "share_count": details["share_count"].as_i64().unwrap_or(0),
         "liked": item["user_digged"].as_i64().unwrap_or(0) == 1,
+        "create_time": item["create_time"].as_i64().unwrap_or(0),
     }))
 }
 
@@ -733,6 +737,70 @@ pub async fn feed_items_json(
     let out = serde_json::json!({
         "items": items,
         "has_more": value["has_more"].as_i64().unwrap_or(0) != 0,
+    });
+    serde_json::to_string(&out).map_err(|e| e.to_string())
+}
+
+/// One page of the logged-in Douyin web following feed.
+///
+/// The web client calls `aweme/v1/web/follow/feed/` with `level=1`,
+/// `pull_type=0` on the first page and `pull_type=2` when paging. Items are
+/// normalized exactly like the recommendation feed so they can be merged with
+/// the Bilibili following feed.
+pub async fn following_feed_items_json(
+    cookie: String,
+    cursor: String,
+    quality: u32,
+) -> Result<String, String> {
+    let cookie = cookie.trim().to_string();
+    if cookie.is_empty() {
+        return Err("需要先登录抖音".to_string());
+    }
+    let cursor = cursor.trim().to_string();
+    if !cursor.is_empty() && !cursor.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("无效的抖音关注流游标".to_string());
+    }
+    let cursor_value = if cursor.is_empty() { "0" } else { cursor.as_str() };
+    let params = vec![
+        ("cursor".to_string(), cursor_value.to_string()),
+        ("level".to_string(), "1".to_string()),
+        ("count".to_string(), "20".to_string()),
+        (
+            "pull_type".to_string(),
+            if cursor_value == "0" { "0" } else { "2" }.to_string(),
+        ),
+    ];
+    let signed = signed_request(
+        "/aweme/v1/web/follow/feed/",
+        &params,
+        None,
+        &cookie,
+        true,
+        "https://www.douyin.com/",
+    )
+    .await?;
+    let value = send(reqwest::Method::GET, signed, &cookie, None).await?;
+    check_status(&value)?;
+    let nodes = value["data"].as_array().cloned().unwrap_or_default();
+    let mut items = Vec::new();
+    for node in &nodes {
+        let aweme = node
+            .get("aweme")
+            .or_else(|| node.get("aweme_info"))
+            .unwrap_or(node);
+        if let Some(item) = normalize_feed_item(aweme, quality) {
+            items.push(item);
+        }
+    }
+    let has_more = value["has_more"]
+        .as_i64()
+        .map(|v| v != 0)
+        .or_else(|| value["has_more"].as_bool())
+        .unwrap_or(false);
+    let out = serde_json::json!({
+        "items": items,
+        "has_more": has_more,
+        "next": value_text(&value["cursor"]),
     });
     serde_json::to_string(&out).map_err(|e| e.to_string())
 }

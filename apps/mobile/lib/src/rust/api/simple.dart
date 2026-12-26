@@ -447,6 +447,16 @@ Future<String> douyinCommentDeleteJson({
   commentId: commentId,
 );
 
+Future<String> douyinFollowingFeedItemsJson({
+  required String cookie,
+  required String cursor,
+  required int quality,
+}) => RustLib.instance.api.crateApiSimpleDouyinFollowingFeedItemsJson(
+  cookie: cookie,
+  cursor: cursor,
+  quality: quality,
+);
+
 Future<String> douyinCommentDiggJson({
   required String awemeId,
   required String commentId,

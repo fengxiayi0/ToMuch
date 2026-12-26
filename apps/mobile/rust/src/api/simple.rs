@@ -418,6 +418,15 @@ pub async fn douyin_comment_delete_json(
 }
 
 #[flutter_rust_bridge::frb]
+pub async fn douyin_following_feed_items_json(
+    cookie: String,
+    cursor: String,
+    quality: u32,
+) -> Result<String, String> {
+    archipelago_core::douyin::following_feed_items_json(cookie, cursor, quality).await
+}
+
+#[flutter_rust_bridge::frb]
 pub async fn douyin_comment_digg_json(
     aweme_id: String,
     comment_id: String,

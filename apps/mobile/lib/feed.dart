@@ -899,6 +899,8 @@ class ReelEntry {
     this.durationMs = 0,
     this.selectedQualityQn = 0,
     this.selectedQualityGear = '',
+    this.publishedAt = 0,
+    this.mutualFollow = false,
   });
 
   final String platform;
@@ -925,6 +927,8 @@ class ReelEntry {
   int durationMs;
   int selectedQualityQn;
   String selectedQualityGear;
+  int publishedAt;
+  bool mutualFollow;
 
   bool get isDouyin => platform == 'douyin';
 
@@ -965,6 +969,8 @@ class ReelEntry {
     'duration_ms': durationMs,
     'selected_quality_qn': selectedQualityQn,
     'selected_quality': selectedQualityGear,
+    'published_at': publishedAt,
+    'mutual_follow': mutualFollow,
   };
 
   factory ReelEntry.fromBilibili(Map<String, dynamic> item) {
@@ -1026,6 +1032,8 @@ class ReelEntry {
       ),
       durationMs: _asInt(item['duration_ms']),
       selectedQualityGear: _text(item['selected_quality']),
+      publishedAt: _asInt(item['create_time']),
+      mutualFollow: item['mutual'] == true,
     );
   }
 
@@ -1065,6 +1073,8 @@ class ReelEntry {
       durationMs: _asInt(item['duration_ms']),
       selectedQualityQn: _asInt(item['selected_quality_qn']),
       selectedQualityGear: _text(item['selected_quality']),
+      publishedAt: _asInt(item['published_at'] ?? item['create_time']),
+      mutualFollow: item['mutual_follow'] == true || item['mutual'] == true,
     );
   }
 }
@@ -1130,12 +1140,35 @@ class _FeedBatchResult {
   final String? error;
 }
 
+class _FollowingPage {
+  const _FollowingPage({
+    required this.items,
+    required this.hasMore,
+    required this.next,
+    this.error,
+  });
+
+  final List<ReelEntry> items;
+  final bool hasMore;
+  final String next;
+  final String? error;
+}
+
+class _FollowingBatch {
+  const _FollowingBatch({required this.items, this.error});
+
+  final List<ReelEntry> items;
+  final String? error;
+}
+
 class _FeedChannelBar extends StatelessWidget {
   const _FeedChannelBar({
     this.onMenu,
     this.onRecommend,
     this.onOpenFollowing,
     this.followingSelected = false,
+    this.mutualOnly = false,
+    this.onToggleMutualOnly,
     this.onOpenReading,
   });
 
@@ -1143,6 +1176,8 @@ class _FeedChannelBar extends StatelessWidget {
   final VoidCallback? onRecommend;
   final VoidCallback? onOpenFollowing;
   final bool followingSelected;
+  final bool mutualOnly;
+  final VoidCallback? onToggleMutualOnly;
   final VoidCallback? onOpenReading;
 
   @override
@@ -1169,6 +1204,14 @@ class _FeedChannelBar extends StatelessWidget {
             label: '关注',
             selected: followingSelected,
             onTap: onOpenFollowing,
+          ),
+        ],
+        if (followingSelected && onToggleMutualOnly != null) ...[
+          const SizedBox(width: AppSpacing.xxs),
+          _FeedChannelChip(
+            label: '仅互关',
+            selected: mutualOnly,
+            onTap: onToggleMutualOnly,
           ),
         ],
         if (onOpenReading != null) ...[
@@ -1294,8 +1337,16 @@ class _FeedPageState extends State<FeedPage> {
   bool _feedChromeVisible = true;
   bool _followingChannel = AppSettings.homeFollowing.value;
   bool _followingLoading = false;
+  bool _followingLoadingMore = false;
   bool _followingLoaded = false;
   bool _followingCommentsOpen = false;
+  bool _followingMutualOnly = AppSettings.followingMutualOnly.value;
+  bool _followingHasMoreBili = true;
+  bool _followingHasMoreDouyin = true;
+  String _followingBiliOffset = '';
+  String _followingDouyinCursor = '0';
+  final Set<String> _followingSeen = <String>{};
+  final Map<String, bool> _followingMutualCache = <String, bool>{};
   String? _followingError;
   List<ReelEntry> _followingEntries = [];
   int _followingGeneration = 0;
@@ -2213,6 +2264,7 @@ class _FeedPageState extends State<FeedPage> {
                     active: widget.active && _followingChannel,
                     speedController: _speedController,
                     commentsCloseSignal: _followingCloseCommentsSignal,
+                    onLoadMore: _loadMoreFollowing,
                     onImmersiveChanged: _handleImmersiveChanged,
                     onCommentsOpenChanged: (open) {
                       if (mounted && _followingCommentsOpen != open) {
@@ -2263,6 +2315,8 @@ class _FeedPageState extends State<FeedPage> {
                     onRecommend: _selectRecommendChannel,
                     onOpenFollowing: _selectFollowingChannel,
                     followingSelected: _followingChannel,
+                    mutualOnly: _followingMutualOnly,
+                    onToggleMutualOnly: _toggleFollowingMutualOnly,
                     onOpenReading: widget.onOpenReading,
                   ),
                 ),
@@ -2314,15 +2368,23 @@ class _FeedPageState extends State<FeedPage> {
     );
   }
 
-  Future<List<ReelEntry>> _fetchBilibiliFollowingEntries() async {
+  Future<_FollowingPage> _fetchBilibiliFollowingPage({
+    required String offset,
+    required bool mutualOnly,
+  }) async {
     final cookie = BilibiliSession.cookie ?? '';
-    if (cookie.isEmpty) return const [];
+    if (cookie.isEmpty) {
+      return const _FollowingPage(items: [], hasMore: false, next: '');
+    }
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
     try {
+      final suffix = offset.isEmpty
+          ? ''
+          : '&offset=${Uri.encodeQueryComponent(offset)}';
       final request = await client.getUrl(
         Uri.parse(
           'https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/all'
-          '?type=video&timezone_offset=-480&features=itemOpusStyle',
+          '?type=video&timezone_offset=-480&features=itemOpusStyle$suffix',
         ),
       );
       request.headers.set(HttpHeaders.userAgentHeader, _bilibiliVideoUA);
@@ -2366,6 +2428,7 @@ class _FeedPageState extends State<FeedPage> {
         final stat = archive['stat'];
         final statMap = stat is Map ? stat : const <String, dynamic>{};
         final title = _text(archive['title']);
+        final mid = _text(authorMap['mid']);
         result.add(
           ReelEntry(
             platform: 'bilibili',
@@ -2374,7 +2437,7 @@ class _FeedPageState extends State<FeedPage> {
             title: title,
             authorName: _text(authorMap['name']),
             authorAvatar: _normalizeUrl(_text(authorMap['face'])),
-            authorId: _text(authorMap['mid']),
+            authorId: mid,
             authorFollowed: true,
             cover: _normalizeUrl(_text(archive['cover'])),
             directVideoUrl: null,
@@ -2389,13 +2452,178 @@ class _FeedPageState extends State<FeedPage> {
             description: _text(archive['desc']),
             durationMs:
                 _durationFromText(_text(archive['duration_text'])) * 1000,
+            publishedAt: _asInt(authorMap['pub_ts']),
           ),
         );
       }
-      return result;
+      if (mutualOnly && result.isNotEmpty) {
+        final mids = result.map((entry) => entry.authorId).toSet();
+        final mutual = await _fetchBilibiliMutualMids(mids);
+        for (final entry in result) {
+          entry.mutualFollow = mutual.contains(entry.authorId);
+        }
+        result.removeWhere((entry) => !entry.mutualFollow);
+      }
+      final hasMore = data is Map && data['has_more'] == true;
+      final next = data is Map ? _text(data['offset']) : '';
+      return _FollowingPage(
+        items: result,
+        hasMore: hasMore && next.isNotEmpty,
+        next: next,
+      );
     } finally {
       client.close(force: true);
     }
+  }
+
+  Future<Set<String>> _fetchBilibiliMutualMids(Set<String> mids) async {
+    final missing = mids
+        .where((mid) => mid.isNotEmpty && !_followingMutualCache.containsKey(mid))
+        .toList();
+    if (missing.isNotEmpty) {
+      final cookie = BilibiliSession.cookie ?? '';
+      if (cookie.isEmpty) return const <String>{};
+      final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
+      try {
+        final request = await client.getUrl(
+          Uri.parse(
+            'https://api.bilibili.com/x/relation/relations'
+            '?fids=${Uri.encodeQueryComponent(missing.join(','))}',
+          ),
+        );
+        request.headers.set(HttpHeaders.userAgentHeader, _bilibiliVideoUA);
+        request.headers.set(HttpHeaders.cookieHeader, cookie);
+        request.headers.set(
+          HttpHeaders.refererHeader,
+          'https://www.bilibili.com/',
+        );
+        request.headers.set(
+          HttpHeaders.acceptHeader,
+          'application/json,text/plain,*/*',
+        );
+        final response = await request.close().timeout(
+          const Duration(seconds: 8),
+        );
+        if (response.statusCode != 200) {
+          throw HttpException('HTTP ${response.statusCode}');
+        }
+        final decoded = jsonDecode(await utf8.decoder.bind(response).join());
+        if (decoded is! Map || decoded['code'] != 0) {
+          throw StateError(
+            decoded is Map
+                ? '${decoded['message'] ?? decoded['code']}'
+                : '互关关系返回格式异常',
+          );
+        }
+        final data = decoded['data'];
+        if (data is! Map) throw StateError('互关关系返回格式异常');
+        for (final mid in missing) {
+          final relation = data[mid];
+          _followingMutualCache[mid] =
+              relation is Map && _asInt(relation['attribute']) == 6;
+        }
+      } finally {
+        client.close(force: true);
+      }
+    }
+    return mids
+        .where((mid) => _followingMutualCache[mid] == true)
+        .toSet();
+  }
+
+  Future<_FollowingPage> _fetchDouyinFollowingPage({
+    required String cursor,
+    required bool mutualOnly,
+  }) async {
+    final cookie = DouyinSession.cookie;
+    if (!DouyinSession.isLoggedIn || cookie == null || cookie.isEmpty) {
+      return const _FollowingPage(items: [], hasMore: false, next: '');
+    }
+    final raw = await douyinFollowingFeedItemsJson(
+      cookie: cookie,
+      cursor: cursor,
+      quality: _qualityQn,
+    );
+    final decoded = jsonDecode(raw) as Map<String, dynamic>;
+    final result = <ReelEntry>[];
+    final items = decoded['items'];
+    if (items is List) {
+      for (final rawItem in items) {
+        if (rawItem is! Map) continue;
+        final item = rawItem.cast<String, dynamic>();
+        final entry = ReelEntry.fromDouyin(item);
+        if (entry.id.isEmpty) continue;
+        if (mutualOnly && !entry.mutualFollow) continue;
+        result.add(entry);
+      }
+    }
+    return _FollowingPage(
+      items: result,
+      hasMore: decoded['has_more'] == true && _text(decoded['next']).isNotEmpty,
+      next: _text(decoded['next']),
+    );
+  }
+
+  Future<_FollowingBatch> _fetchFollowingBatch() async {
+    final merged = <ReelEntry>[];
+    String? errors;
+    if (BilibiliSession.isLoggedIn && _followingHasMoreBili) {
+      try {
+        final page = await _fetchBilibiliFollowingPage(
+          offset: _followingBiliOffset,
+          mutualOnly: _followingMutualOnly,
+        );
+        _followingBiliOffset = page.next;
+        _followingHasMoreBili = page.hasMore;
+        merged.addAll(page.items);
+      } catch (e) {
+        _followingHasMoreBili = false;
+        errors = _shortError(e);
+      }
+    }
+    if (DouyinSession.isLoggedIn && _followingHasMoreDouyin) {
+      try {
+        final page = await _fetchDouyinFollowingPage(
+          cursor: _followingDouyinCursor,
+          mutualOnly: _followingMutualOnly,
+        );
+        _followingDouyinCursor = page.next;
+        _followingHasMoreDouyin = page.hasMore;
+        merged.addAll(page.items);
+      } catch (e) {
+        _followingHasMoreDouyin = false;
+        errors ??= _shortError(e);
+      }
+    }
+    final fresh = <ReelEntry>[];
+    for (final entry in merged) {
+      if (_followingSeen.add('${entry.platform}:${entry.id}')) {
+        fresh.add(entry);
+      }
+    }
+    // Keep both platforms visible in the merged feed. Sorting strictly by
+    // time lets one very active platform bury the other (Douyin's follow feed
+    // can return six older cards while Bilibili returns nineteen fresher ones).
+    // Preserve each platform's own recency order, then alternate platforms.
+    final bili = fresh.where((entry) => !entry.isDouyin).toList()
+      ..sort((a, b) => b.publishedAt.compareTo(a.publishedAt));
+    final douyin = fresh.where((entry) => entry.isDouyin).toList()
+      ..sort((a, b) => b.publishedAt.compareTo(a.publishedAt));
+    final out = <ReelEntry>[];
+    var biliIndex = 0;
+    var douyinIndex = 0;
+    final biliFirst = bili.isNotEmpty &&
+        (douyin.isEmpty || bili.first.publishedAt >= douyin.first.publishedAt);
+    while (biliIndex < bili.length || douyinIndex < douyin.length) {
+      if (biliFirst) {
+        if (biliIndex < bili.length) out.add(bili[biliIndex++]);
+        if (douyinIndex < douyin.length) out.add(douyin[douyinIndex++]);
+      } else {
+        if (douyinIndex < douyin.length) out.add(douyin[douyinIndex++]);
+        if (biliIndex < bili.length) out.add(bili[biliIndex++]);
+      }
+    }
+    return _FollowingBatch(items: out, error: errors);
   }
 
   int _durationFromText(String value) {
@@ -2430,42 +2658,55 @@ class _FeedPageState extends State<FeedPage> {
   Future<void> _loadFollowingChannel({bool refresh = false}) async {
     if (_followingLoading) return;
     final generation = ++_followingGeneration;
+    final mutualOnly = _followingMutualOnly;
+    _followingSeen.clear();
+    _followingMutualCache.clear();
+    _followingBiliOffset = '';
+    _followingDouyinCursor = '0';
+    _followingHasMoreBili = BilibiliSession.isLoggedIn;
+    _followingHasMoreDouyin = DouyinSession.isLoggedIn;
     if (mounted) {
       setState(() {
         _followingLoading = true;
+        _followingLoadingMore = false;
         if (!refresh) _followingError = null;
       });
     }
     String? fetchError;
     final followed = <ReelEntry>[];
-    final seen = <String>{};
-    try {
-      final localFollowed = _items
-          .where((entry) => entry.authorFollowed)
-          .toList();
-      var biliFollowed = const <ReelEntry>[];
-      if (BilibiliSession.isLoggedIn) {
-        try {
-          biliFollowed = await _fetchBilibiliFollowingEntries();
-        } catch (e) {
-          fetchError = _shortError(e);
-        }
+    // The two platform follow feeds are merged page by page. Two Bilibili
+    // pages contain many more cards than Douyin's follow feed, so fetch a
+    // couple of pages per platform up front instead of letting the first
+    // screen end after one small page.
+    final maxAttempts = mutualOnly ? 5 : 2;
+    for (var attempt = 0; attempt < maxAttempts; attempt++) {
+      final batch = await _fetchFollowingBatch();
+      if (!mounted || generation != _followingGeneration) return;
+      followed.addAll(batch.items);
+      if (batch.error != null) {
+        fetchError = batch.error;
+        break;
       }
-      for (final entry in [...biliFollowed, ...localFollowed]) {
-        if (seen.add('${entry.platform}:${entry.id}')) followed.add(entry);
+      final hasMore = _followingHasMoreBili || _followingHasMoreDouyin;
+      if (!hasMore) break;
+      if (mutualOnly) {
+        if (followed.isNotEmpty) break;
       }
-    } catch (e) {
-      fetchError = _shortError(e);
     }
     if (!mounted || generation != _followingGeneration) return;
+    final noLogin =
+        !BilibiliSession.isLoggedIn && !DouyinSession.isLoggedIn;
     if (followed.isEmpty) {
       final message = fetchError != null
           ? '关注流加载失败：$fetchError'
-          : BilibiliSession.isLoggedIn
-          ? '关注的主播暂未开播，或还没有关注主播'
-          : '登录 B站后可查看关注流；也可以在推荐流关注作者';
+          : mutualOnly
+          ? '互相关注的账号暂时没有新视频'
+          : noLogin
+          ? '登录抖音或 B站后可查看关注流'
+          : '关注流暂时没有新内容';
       setState(() {
         _followingLoading = false;
+        _followingLoadingMore = false;
         _followingLoaded = true;
         _followingEntries = const [];
         _followingError = message;
@@ -2475,11 +2716,59 @@ class _FeedPageState extends State<FeedPage> {
     }
     setState(() {
       _followingLoading = false;
+      _followingLoadingMore = false;
       _followingLoaded = true;
       _followingEntries = followed;
       _followingError = null;
       _followingVersion++;
     });
+  }
+
+  Future<void> _loadMoreFollowing() async {
+    if (_followingLoading || _followingLoadingMore) return;
+    if (!_followingHasMoreBili && !_followingHasMoreDouyin) return;
+    final generation = _followingGeneration;
+    if (mounted) {
+      setState(() => _followingLoadingMore = true);
+    }
+    final added = <ReelEntry>[];
+    String? fetchError;
+    final maxAttempts = _followingMutualOnly ? 4 : 1;
+    for (var attempt = 0; attempt < maxAttempts; attempt++) {
+      final batch = await _fetchFollowingBatch();
+      if (!mounted || generation != _followingGeneration) return;
+      added.addAll(batch.items);
+      if (batch.error != null) {
+        fetchError = batch.error;
+        break;
+      }
+      final hasMore = _followingHasMoreBili || _followingHasMoreDouyin;
+      if (!hasMore) break;
+      if (!_followingMutualOnly) break;
+      if (added.isNotEmpty) break;
+    }
+    if (!mounted || generation != _followingGeneration) return;
+    setState(() {
+      _followingLoadingMore = false;
+      if (added.isNotEmpty) {
+        _followingEntries = [..._followingEntries, ...added];
+        _followingError = null;
+      }
+    });
+    if (fetchError != null && added.isEmpty && _followingEntries.isNotEmpty) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text('关注流加载更多失败：$fetchError')),
+        );
+    }
+  }
+
+  void _toggleFollowingMutualOnly() {
+    final next = !_followingMutualOnly;
+    setState(() => _followingMutualOnly = next);
+    AppSettings.setFollowingMutualOnly(next);
+    unawaited(_loadFollowingChannel(refresh: true));
   }
 
   Widget _buildFollowingState(ThemeData theme) {
@@ -2496,7 +2785,8 @@ class _FeedPageState extends State<FeedPage> {
       );
     }
     if (_followingError != null && _followingEntries.isEmpty) {
-      final needLogin = !BilibiliSession.isLoggedIn;
+      final needLogin =
+          !BilibiliSession.isLoggedIn && !DouyinSession.isLoggedIn;
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(28),
@@ -2526,6 +2816,11 @@ class _FeedPageState extends State<FeedPage> {
                         : () => _loadFollowingChannel(refresh: true),
                     child: const Text('刷新'),
                   ),
+                  if (_followingMutualOnly)
+                    OutlinedButton(
+                      onPressed: _toggleFollowingMutualOnly,
+                      child: const Text('关闭仅互关'),
+                    ),
                   if (needLogin && widget.onOpenLogin != null)
                     FilledButton(
                       onPressed: widget.onOpenLogin,
@@ -5843,6 +6138,7 @@ class _FollowingFeedView extends StatefulWidget {
     required this.active,
     required this.speedController,
     required this.commentsCloseSignal,
+    this.onLoadMore,
     this.onImmersiveChanged,
     this.onCommentsOpenChanged,
     this.onSearch,
@@ -5853,6 +6149,7 @@ class _FollowingFeedView extends StatefulWidget {
   final bool active;
   final PlaybackSpeedController speedController;
   final ValueNotifier<int> commentsCloseSignal;
+  final VoidCallback? onLoadMore;
   final ValueChanged<bool>? onImmersiveChanged;
   final ValueChanged<bool>? onCommentsOpenChanged;
   final Future<void> Function()? onSearch;
@@ -5931,6 +6228,10 @@ class _FollowingFeedViewState extends State<_FollowingFeedView> {
         _activeIndex.value = index;
         setState(() => _current = index);
         widget.onCommentsOpenChanged?.call(false);
+        if (widget.onLoadMore != null &&
+            index >= widget.items.length - 3) {
+          widget.onLoadMore!();
+        }
       },
       itemBuilder: (context, index) {
         final entry = widget.items[index];
