@@ -11,11 +11,16 @@ class AndroidVideoSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return AndroidView(
-      key: ValueKey<int>(playerId),
-      viewType: 'tomuch/video_surface',
-      creationParams: <String, Object?>{'playerId': playerId},
-      creationParamsCodec: const StandardMessageCodec(),
+    // PlayerView has no native controls and must not compete with the feed's
+    // PageView: ignoring pointers lets Flutter own vertical drags so the page
+    // follows the finger instead of waiting for a raw-swipe threshold.
+    return IgnorePointer(
+      child: AndroidView(
+        key: ValueKey<int>(playerId),
+        viewType: 'tomuch/video_surface',
+        creationParams: <String, Object?>{'playerId': playerId},
+        creationParamsCodec: const StandardMessageCodec(),
+      ),
     );
   }
 }

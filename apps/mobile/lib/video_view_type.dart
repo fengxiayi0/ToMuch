@@ -33,13 +33,15 @@ class VideoRenderPolicy {
   /// Android attaches the existing ExoPlayer to a native PlayerView.
   final bool useNativeSurface;
 
-  /// A native surface can take the PageView drag; use raw pointers + animate.
+  /// Legacy escape hatch for native surfaces that consume PageView drags.
+  /// AndroidVideoSurface now wraps PlayerView in IgnorePointer, so the normal
+  /// PageView gesture owns vertical drags and follows the finger.
   final bool needsRawPageSwipes;
 }
 
 final VideoRenderPolicy videoRenderPolicy = VideoRenderPolicy(
   useNativeSurface: _androidNativeSurface,
-  needsRawPageSwipes: _androidNativeSurface,
+  needsRawPageSwipes: false,
 );
 
 /// Live controller view type. Android attaches the texture controller to
