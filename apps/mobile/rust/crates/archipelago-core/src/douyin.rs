@@ -685,6 +685,15 @@ pub(crate) fn normalize_comment_item(item: &Value) -> Value {
         .or_else(|| item["ip_location"].as_str())
         .unwrap_or_default()
         .trim();
+    // Douyin stores the thread root in reply_id and the actual nested target in
+    // reply_to_reply_id. Expose the immediate parent, matching Bilibili's
+    // `parent` semantics, so the UI can render "author ▸ target" accurately.
+    let reply_to = value_text(&item["reply_to_reply_id"]);
+    let parent = if reply_to.is_empty() || reply_to == "0" {
+        value_text(&item["reply_id"])
+    } else {
+        reply_to
+    };
     serde_json::json!({
         "id": value_text(&item["cid"]),
         "text": item["text"].as_str().unwrap_or_default(),
@@ -698,7 +707,8 @@ pub(crate) fn normalize_comment_item(item: &Value) -> Value {
         "region": region,
         "liked": item["user_digged"].as_i64().unwrap_or(0) == 1,
         "root": value_text(&item["root_comment_id"]),
-        "parent": value_text(&item["reply_id"]),
+        "parent": parent,
+        "reply_to_name": item["reply_to_username"].as_str().unwrap_or_default(),
     })
 }
 

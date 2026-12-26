@@ -5889,6 +5889,9 @@ class CommentData {
     this.userId = '',
     this.userSecUid = '',
     this.region = '',
+    this.parentId = '',
+    this.rootId = '',
+    this.replyToName = '',
     this.emotes = const [],
     this.pictures = const [],
   });
@@ -5905,6 +5908,9 @@ class CommentData {
   final String userId;
   final String userSecUid;
   final String region;
+  final String parentId;
+  final String rootId;
+  final String replyToName;
   final List<CommentEmote> emotes;
   final List<String> pictures;
 
@@ -5930,6 +5936,9 @@ class CommentData {
       userId: _text(json['user_id']),
       userSecUid: _text(json['user_sec_uid']),
       region: _text(json['region']),
+      parentId: _text(json['parent']),
+      rootId: _text(json['root']),
+      replyToName: _text(json['reply_to_name']),
       emotes: emotes,
       pictures: (json['pictures'] as List? ?? const [])
           .whereType<Map>()
@@ -6752,7 +6761,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
       mainAxisSize: MainAxisSize.min,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 6, 8, 0),
+          padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
           child: Row(
             children: [
               Expanded(
@@ -6815,12 +6824,13 @@ class _CommentsSheetState extends State<CommentsSheet> {
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
           child: Center(
             child: Text(
               '${_formatCount(_total)}条评论',
-              style: theme.textTheme.titleMedium?.copyWith(
+              style: theme.textTheme.titleSmall?.copyWith(
                 fontWeight: FontWeight.w700,
+                height: 1.2,
               ),
             ),
           ),
@@ -6856,7 +6866,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
     }
     return ListView.builder(
       controller: _scrollController,
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.symmetric(vertical: 4),
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       cacheExtent: 5 * 110,
       itemCount: _items.length + 1,
@@ -6872,7 +6882,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
               comment: comment,
               platform: widget.item.platform,
               isAuthor: _isVideoAuthor(widget.item, comment),
-              onViewReplies: comment.replyCount > 0
+              onViewReplies: comment.replyCount > 0 && !expanded
                   ? () => _toggleReplies(comment)
                   : null,
               repliesExpanded: expanded,
@@ -6890,7 +6900,17 @@ class _CommentsSheetState extends State<CommentsSheet> {
                 comment,
               ),
             ),
-            if (expanded && state != null) _buildInlineReplies(comment, state),
+            if (expanded && state != null) ...[
+              _buildInlineReplies(comment, state),
+              Padding(
+                padding: const EdgeInsets.only(left: 64),
+                child: _CommentRepliesExpander(
+                  label: '收起',
+                  expanded: true,
+                  onTap: () => _toggleReplies(comment),
+                ),
+              ),
+            ],
           ],
         );
       },
@@ -6899,7 +6919,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
 
   Widget _buildInlineReplies(CommentData root, _CommentRepliesState state) {
     return Padding(
-      padding: const EdgeInsets.only(left: 42, bottom: 4),
+      padding: const EdgeInsets.only(left: 44, bottom: 2),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -6931,6 +6951,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
               platform: widget.item.platform,
               isAuthor: _isVideoAuthor(widget.item, reply),
               compact: true,
+              replyToName: commentReplyTargetName(root, reply, state.items),
               onReply: () => _startReply(root, reply),
               onLike: _canReactComment ? () => _toggleCommentLike(reply) : null,
               onDislike: _canReactComment
@@ -6955,6 +6976,12 @@ class _CommentsSheetState extends State<CommentsSheet> {
           if (state.hasMore && !state.loading)
             TextButton(
               onPressed: () => _loadReplies(root, state, more: true),
+              style: TextButton.styleFrom(
+                minimumSize: const Size(0, 32),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                visualDensity: VisualDensity.compact,
+              ),
               child: const Text('加载更多回复'),
             ),
           if (state.error != null && state.items.isNotEmpty)
@@ -7511,6 +7538,26 @@ void _showCommentImage(BuildContext context, String url, String platform) {
   );
 }
 
+/// Resolves the name shown after "author ▸" for a reply. Douyin exposes the
+/// nested target as reply_to_username; Bilibili exposes only ids, so look the
+/// target up among the replies currently loaded for the thread.
+String commentReplyTargetName(
+  CommentData root,
+  CommentData reply,
+  Iterable<CommentData> siblings,
+) {
+  final parent = reply.parentId;
+  if (parent.isNotEmpty && parent == root.id) return '';
+  final explicit = reply.replyToName.trim();
+  if (explicit.isNotEmpty && explicit != root.userName) return explicit;
+  if (parent.isNotEmpty) {
+    for (final other in siblings) {
+      if (other.id == parent) return other.userName;
+    }
+  }
+  return '';
+}
+
 class _CommentTile extends StatelessWidget {
   const _CommentTile({
     required this.comment,
@@ -7524,6 +7571,7 @@ class _CommentTile extends StatelessWidget {
     this.repliesExpanded = false,
     this.compact = false,
     this.isAuthor = false,
+    this.replyToName = '',
   });
 
   final CommentData comment;
@@ -7537,18 +7585,21 @@ class _CommentTile extends StatelessWidget {
   final bool actionBusy;
   final bool repliesExpanded;
   final bool compact;
+  final String replyToName;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final meta = _commentMetaText(comment);
     final likeLabel = _formatCount(comment.likeCount);
+    final hasLikeLabel = comment.likeCount > 0;
     final textStyle = theme.textTheme.bodyLarge?.copyWith(
+      fontSize: AppTextSize.bodyLarge,
       color: theme.colorScheme.onSurface,
-      height: 1.35,
+      height: 1.3,
     );
     return Padding(
-      padding: EdgeInsets.fromLTRB(16, compact ? 6 : 10, 16, compact ? 6 : 10),
+      padding: EdgeInsets.fromLTRB(16, compact ? 3 : 7, 16, compact ? 3 : 7),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -7558,10 +7609,10 @@ class _CommentTile extends StatelessWidget {
             child: _Avatar(
               url: comment.userAvatar,
               platform: platform,
-              size: compact ? 28 : 38,
+              size: compact ? 20 : 36,
             ),
           ),
-          const SizedBox(width: 10),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -7576,8 +7627,10 @@ class _CommentTile extends StatelessWidget {
                           comment.userName,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodyMedium?.copyWith(
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            fontSize: AppTextSize.bodySmall,
                             fontWeight: FontWeight.w600,
+                            height: 1.2,
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
                         ),
@@ -7606,9 +7659,29 @@ class _CommentTile extends StatelessWidget {
                         ),
                       ),
                     ],
+                    if (replyToName.isNotEmpty) ...[
+                      const SizedBox(width: 4),
+                      Icon(
+                        Icons.play_arrow_rounded,
+                        size: AppIconSize.micro,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 2),
+                      Flexible(
+                        child: Text(
+                          replyToName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                            height: 1.2,
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 2),
                 InkWell(
                   onTap: onReply,
                   borderRadius: BorderRadius.circular(AppRadius.xs),
@@ -7621,10 +7694,10 @@ class _CommentTile extends StatelessWidget {
                         ),
                 ),
                 if (comment.pictures.isNotEmpty) ...[
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 6),
                   Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
+                    spacing: 4,
+                    runSpacing: 4,
                     children: [
                       for (final url in comment.pictures.take(9))
                         GestureDetector(
@@ -7634,13 +7707,13 @@ class _CommentTile extends StatelessWidget {
                             borderRadius: BorderRadius.circular(AppRadius.sm),
                             child: Image.network(
                               url,
-                              width: 112,
-                              height: 112,
+                              width: 72,
+                              height: 72,
                               fit: BoxFit.cover,
                               headers: _imageHeaders(platform),
                               errorBuilder: (_, _, _) => Container(
-                                width: 112,
-                                height: 112,
+                                width: 72,
+                                height: 72,
                                 color: AppColors.white12,
                                 child: const Icon(
                                   Icons.image_not_supported_outlined,
@@ -7653,7 +7726,7 @@ class _CommentTile extends StatelessWidget {
                     ],
                   ),
                 ],
-                const SizedBox(height: 4),
+                const SizedBox(height: 3),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
@@ -7667,6 +7740,8 @@ class _CommentTile extends StatelessWidget {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.labelSmall?.copyWith(
+                                  fontSize: AppTextSize.label,
+                                  height: 1.2,
                                   color: theme.colorScheme.onSurfaceVariant,
                                 ),
                               ),
@@ -7681,17 +7756,19 @@ class _CommentTile extends StatelessWidget {
                               icon: comment.liked
                                   ? Icons.favorite
                                   : Icons.favorite_border,
-                              label: likeLabel,
+                              label: hasLikeLabel ? likeLabel : null,
                               color: comment.liked
                                   ? AppColors.like
                                   : theme.colorScheme.onSurfaceVariant,
                               onTap: actionBusy ? null : onLike,
                               semanticsLabel:
-                                  '${comment.liked ? '取消点赞' : '点赞'}，$likeLabel',
+                                  '${comment.liked ? '取消点赞' : '点赞'}${hasLikeLabel ? '，$likeLabel' : ''}',
                               toggled: comment.liked,
                             )
                           else
-                            _CommentStaticLike(label: likeLabel),
+                            _CommentStaticLike(
+                              label: hasLikeLabel ? likeLabel : null,
+                            ),
                         ],
                       ),
                     ),
@@ -7712,7 +7789,7 @@ class _CommentTile extends StatelessWidget {
                 if (onViewReplies != null && comment.replyCount > 0)
                   _CommentRepliesExpander(
                     label: repliesExpanded
-                        ? '收起回复'
+                        ? '收起'
                         : '展开 ${_formatCount(comment.replyCount)} 条回复',
                     expanded: repliesExpanded,
                     onTap: onViewReplies!,
@@ -7739,10 +7816,7 @@ class _CommentMetaAction extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(AppRadius.xs),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(
-          minWidth: AppLayout.touchTarget,
-          minHeight: AppLayout.touchTarget,
-        ),
+        constraints: const BoxConstraints(minWidth: 40, minHeight: 28),
         child: Align(
           widthFactor: 1,
           heightFactor: 1,
@@ -7751,6 +7825,8 @@ class _CommentMetaAction extends StatelessWidget {
             child: Text(
               label,
               style: theme.textTheme.labelSmall?.copyWith(
+                fontSize: AppTextSize.label,
+                height: 1.2,
                 color: theme.colorScheme.onSurfaceVariant,
                 fontWeight: FontWeight.w600,
               ),
@@ -7763,9 +7839,9 @@ class _CommentMetaAction extends StatelessWidget {
 }
 
 class _CommentStaticLike extends StatelessWidget {
-  const _CommentStaticLike({required this.label});
+  const _CommentStaticLike({this.label});
 
-  final String label;
+  final String? label;
 
   @override
   Widget build(BuildContext context) {
@@ -7778,13 +7854,17 @@ class _CommentStaticLike extends StatelessWidget {
           size: AppIconSize.sm,
           color: theme.colorScheme.onSurfaceVariant,
         ),
-        const SizedBox(width: 3),
-        Text(
-          label,
-          style: theme.textTheme.labelSmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
+        if (label != null) ...[
+          const SizedBox(width: 3),
+          Text(
+            label!,
+            style: theme.textTheme.labelSmall?.copyWith(
+              fontSize: AppTextSize.label,
+              height: 1.2,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
           ),
-        ),
+        ],
       ],
     );
   }
@@ -7810,18 +7890,20 @@ class _CommentRepliesExpander extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(AppRadius.xs),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: AppLayout.touchTarget),
+          constraints: const BoxConstraints(minHeight: 28),
           child: Row(
             children: [
               Container(
-                width: 28,
+                width: 20,
                 height: 1,
                 color: AppColors.white.withValues(alpha: 0.16),
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 8),
               Text(
                 label,
                 style: theme.textTheme.labelSmall?.copyWith(
+                  fontSize: AppTextSize.label,
+                  height: 1.2,
                   color: theme.colorScheme.onSurfaceVariant,
                   fontWeight: FontWeight.w500,
                 ),
@@ -7866,15 +7948,12 @@ class _CommentReactionButton extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(AppRadius.xs),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(
-          minWidth: AppLayout.touchTarget,
-          minHeight: AppLayout.touchTarget,
-        ),
+        constraints: const BoxConstraints(minWidth: 40, minHeight: 28),
         child: Align(
           widthFactor: 1,
           heightFactor: 1,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -7883,7 +7962,11 @@ class _CommentReactionButton extends StatelessWidget {
                   const SizedBox(width: 3),
                   Text(
                     label!,
-                    style: theme.textTheme.labelSmall?.copyWith(color: color),
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      fontSize: AppTextSize.label,
+                      height: 1.2,
+                      color: color,
+                    ),
                   ),
                 ],
               ],
