@@ -3523,6 +3523,112 @@ pub async fn like_json(aweme_id: String, like: bool) -> Result<String, String> {
     .to_string())
 }
 
+/// Like or unlike a Douyin comment with the current web-cookie session.
+/// The comment digg endpoint (unlike comment publishing) does not need the
+/// TicketGuard client-data proof for a normal web session.
+pub async fn comment_digg_json(
+    aweme_id: String,
+    comment_id: String,
+    like: bool,
+) -> Result<String, String> {
+    let aweme_id = aweme_id.trim().to_string();
+    let comment_id = comment_id.trim().to_string();
+    if aweme_id.is_empty() || !aweme_id.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("无效的抖音作品 ID".to_string());
+    }
+    if comment_id.is_empty() || !comment_id.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("无效的抖音评论 ID".to_string());
+    }
+    let mut session = session_snapshot().ok_or_else(|| "需要先登录抖音".to_string())?;
+    if !session.has_session_cookie() {
+        return Err("需要先登录抖音".to_string());
+    }
+    fetch_user_bootstrap(&mut session).await?;
+    let webid = session
+        .webid
+        .clone()
+        .ok_or_else(|| "未取得抖音 webid".to_string())?;
+    let user_uid = session
+        .user_uid
+        .clone()
+        .ok_or_else(|| "未取得抖音 uid".to_string())?;
+    let csrf = fetch_web_csrf(&mut session).await?;
+    let fp = cookie_value(&session.cookie, "s_v_web_id")
+        .ok_or_else(|| "抖音会话缺少 s_v_web_id".to_string())?;
+    let ms_token = session
+        .ms_token
+        .clone()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(ms_token);
+    let mut pairs = BROWSER_PARAMS
+        .iter()
+        .map(|(key, value)| (key.to_string(), value.to_string()))
+        .collect::<Vec<_>>();
+    push(&mut pairs, "webid", webid);
+    if let Some(uifid) = session_uifid(&session) {
+        push(&mut pairs, "uifid", uifid);
+    }
+    push(&mut pairs, "verifyFp", fp.clone());
+    push(&mut pairs, "fp", fp);
+    push(&mut pairs, "msToken", ms_token);
+    let body = vec![
+        ("cid".to_string(), comment_id.clone()),
+        ("aweme_id".to_string(), aweme_id.clone()),
+        ("digg_type".to_string(), if like { "1" } else { "0" }.to_string()),
+        ("channel_id".to_string(), "0".to_string()),
+        ("app_name".to_string(), "aweme".to_string()),
+        ("item_type".to_string(), "0".to_string()),
+    ];
+    let body_text = encode_form_pairs(&body);
+    let query = encode_form_pairs(&pairs);
+    let ab = douyin_sign::a_bogus_main(&query, &body_text, UA);
+    push(&mut pairs, "a_bogus", ab);
+    push(&mut pairs, "uid", md5_hex(&user_uid));
+    let path = "/aweme/v1/web/comment/digg";
+    let url = form_url(&format!("{HOME_URL}{path}"), &pairs);
+    let headers = web_write_headers(
+        &session,
+        path,
+        &format!("{HOME_URL}/video/{aweme_id}"),
+        &csrf,
+        false,
+    )?;
+    let reply = session_send(Method::POST, &url, headers, Some(body_text)).await?;
+    apply_reply_to_session(&mut session, &reply);
+    let logged_in = session.has_session_cookie();
+    store_session(session);
+    if let Some(error) = risk_header_error(&reply.headers) {
+        return Err(format!("评论点赞失败：{error}"));
+    }
+    if reply.status >= 400 {
+        return Err(format!("评论点赞失败：HTTP {}", reply.status));
+    }
+    if reply.body.trim().is_empty() {
+        return Err("评论点赞失败：抖音返回空响应（可能触发风控）".to_string());
+    }
+    let value = json_body(&reply);
+    let code = value
+        .get("status_code")
+        .and_then(Value::as_i64)
+        .unwrap_or(-1);
+    if code != 0 {
+        let (detail, suffix) = match code {
+            8 => ("抖音登录态已失效，请点“重新登录”后再试".to_string(), String::new()),
+            20003 => ("抖音风控拦截，请稍后重试".to_string(), String::new()),
+            _ => (
+                value
+                    .get("status_msg")
+                    .and_then(Value::as_str)
+                    .unwrap_or("抖音拒绝请求")
+                    .to_string(),
+                if logged_in { String::new() } else { "，登录态已失效".to_string() },
+            ),
+        };
+        return Err(format!("评论点赞失败：{detail} ({code}){suffix}"));
+    }
+    Ok(json!({"ok": true, "liked": like, "statusCode": code}).to_string())
+}
+
 pub async fn follow_json(
     sec_user_id: String,
     user_id: String,

@@ -1303,7 +1303,7 @@ class _FeedPageState extends State<FeedPage> {
   @override
   void initState() {
     super.initState();
-    _activeIndex.value = widget.active ? 0 : -1;
+    _activeIndex.value = 0;
     AppSettings.source.addListener(_handleSourceSettingChanged);
     AppSettings.quality.addListener(_handleQualitySettingChanged);
     AppSettings.preloadCount.addListener(_handlePreloadSettingChanged);
@@ -1417,7 +1417,7 @@ class _FeedPageState extends State<FeedPage> {
     if (!mounted || index < 0 || index >= _items.length || index == _current) {
       return;
     }
-    _activeIndex.value = widget.active ? index : -1;
+    _activeIndex.value = index;
     setState(() => _current = index);
     _saveQueue();
     if (loadMore && index >= _items.length - 6) _loadMore();
@@ -1643,7 +1643,7 @@ class _FeedPageState extends State<FeedPage> {
     final oldController = _pageController;
     _generation++;
     _pageController = PageController();
-    _activeIndex.value = widget.active ? 0 : -1;
+    _activeIndex.value = 0;
     setState(() {
       _source = source;
       _items.clear();
@@ -1677,7 +1677,11 @@ class _FeedPageState extends State<FeedPage> {
       unawaited(_exitFeedFullscreen());
     }
     if (widget.active != oldWidget.active) {
-      _activeIndex.value = widget.active ? _current : -1;
+      // Keep the current page index while the tab is hidden so its ReelView
+      // stays in the preload window; ReelView pauses but keeps the prepared
+      // controller. Returning to Home resumes immediately instead of showing
+      // a reload spinner.
+      _activeIndex.value = _current;
       if (widget.active) {
         WidgetsBinding.instance.addPostFrameCallback(
           (_) => _showMixFallbackIfNeeded(),
@@ -1693,7 +1697,7 @@ class _FeedPageState extends State<FeedPage> {
     final oldController = _pageController;
     _generation++;
     _pageController = PageController();
-    _activeIndex.value = widget.active ? 0 : -1;
+    _activeIndex.value = 0;
     setState(() {
       _items.clear();
       _seen.clear();
@@ -2093,7 +2097,7 @@ class _FeedPageState extends State<FeedPage> {
                       ),
                       itemCount: _items.length,
                       onPageChanged: (index) {
-                        _activeIndex.value = widget.active ? index : -1;
+                        _activeIndex.value = index;
                         setState(() => _current = index);
                         _saveQueue();
                         if (index >= _items.length - 6) {
@@ -2117,7 +2121,6 @@ class _FeedPageState extends State<FeedPage> {
                               // outside this bounded window are released.
                               preload:
                                   activeIndex >= 0 &&
-                                  index != activeIndex &&
                                   index >= activeIndex - _preloadAhead &&
                                   index <= activeIndex + _preloadAhead,
                               speedController: _speedController,
@@ -6217,8 +6220,63 @@ class _CommentsSheetState extends State<CommentsSheet> {
       BilibiliSession.isLoggedIn &&
       BilibiliSession.canWrite;
 
+  bool get _canLikeComment =>
+      widget.item.isDouyin ? DouyinSession.isLoggedIn : _canReactComment;
+
+  bool get _canDislikeComment => !widget.item.isDouyin && _canReactComment;
+
+  Future<void> _toggleDouyinCommentLike(CommentData comment) async {
+    if (_commentActionBusy.contains(comment.id)) return;
+    if (!DouyinSession.isLoggedIn) {
+      setState(() => _notice = '请先在「我的」登录抖音');
+      return;
+    }
+    final target = !comment.liked;
+    setState(() => _commentActionBusy.add(comment.id));
+    try {
+      final raw = await douyinCommentDiggJson(
+        awemeId: widget.item.id,
+        commentId: comment.id,
+        like: target,
+      );
+      if (!mounted) return;
+      final result = jsonDecode(raw) as Map<String, dynamic>;
+      if (result['ok'] != true) {
+        setState(
+          () => _notice = '点赞失败：${result['message'] ?? result['code'] ?? ''}',
+        );
+        return;
+      }
+      setState(() {
+        comment.liked = target;
+        if (target) {
+          comment.likeCount += 1;
+        } else if (comment.likeCount > 0) {
+          comment.likeCount -= 1;
+        }
+        _notice = null;
+      });
+      CommentPrefetch.instance.invalidate(
+        platform: widget.item.platform,
+        id: widget.item.id,
+      );
+    } catch (e) {
+      if (mounted) setState(() => _notice = _shortError(e));
+    } finally {
+      if (mounted) {
+        setState(() => _commentActionBusy.remove(comment.id));
+      } else {
+        _commentActionBusy.remove(comment.id);
+      }
+    }
+  }
+
   Future<void> _toggleCommentLike(CommentData comment) async {
     if (_commentActionBusy.contains(comment.id)) return;
+    if (widget.item.isDouyin) {
+      await _toggleDouyinCommentLike(comment);
+      return;
+    }
     final cookie = BilibiliSession.cookie;
     final csrf = BilibiliSession.csrf;
     if (cookie == null || csrf == null) {
@@ -6887,10 +6945,10 @@ class _CommentsSheetState extends State<CommentsSheet> {
                   : null,
               repliesExpanded: expanded,
               onReply: () => _startReply(comment, comment),
-              onLike: _canReactComment
+              onLike: _canLikeComment
                   ? () => _toggleCommentLike(comment)
                   : null,
-              onDislike: _canReactComment
+              onDislike: _canDislikeComment
                   ? () => _toggleCommentHate(comment)
                   : null,
               actionBusy: _commentActionBusy.contains(comment.id),
@@ -6953,8 +7011,8 @@ class _CommentsSheetState extends State<CommentsSheet> {
               compact: true,
               replyToName: commentReplyTargetName(root, reply, state.items),
               onReply: () => _startReply(root, reply),
-              onLike: _canReactComment ? () => _toggleCommentLike(reply) : null,
-              onDislike: _canReactComment
+              onLike: _canLikeComment ? () => _toggleCommentLike(reply) : null,
+              onDislike: _canDislikeComment
                   ? () => _toggleCommentHate(reply)
                   : null,
               actionBusy: _commentActionBusy.contains(reply.id),

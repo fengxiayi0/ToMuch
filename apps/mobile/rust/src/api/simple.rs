@@ -384,6 +384,15 @@ pub async fn douyin_like_json(aweme_id: String, like: bool) -> Result<String, St
 }
 
 #[flutter_rust_bridge::frb]
+pub async fn douyin_comment_digg_json(
+    aweme_id: String,
+    comment_id: String,
+    like: bool,
+) -> Result<String, String> {
+    archipelago_core::douyin_login::comment_digg_json(aweme_id, comment_id, like).await
+}
+
+#[flutter_rust_bridge::frb]
 pub async fn douyin_follow_json(
     sec_user_id: String,
     user_id: String,
