@@ -1397,7 +1397,7 @@ class _FeedPageState extends State<FeedPage> {
     // Revision suffix drops queues produced before platform ad markers were
     // filtered; old cached items do not carry enough metadata to remove them.
     final base =
-        '${_source.name}${AppSettings.guestMode.value ? '_guest' : ''}_noads1';
+        '${_source.name}${AppSettings.guestMode.value ? '_guest' : ''}_noads2';
     if (_source == FeedSource.bilibili) return base;
     return '${base}_${AppSettings.douyinOrientation.value}';
   }
@@ -1883,6 +1883,16 @@ class _FeedPageState extends State<FeedPage> {
         }
 
         if (mode == 'portrait') {
+          // The module feed is the vertical source, but live-room cards come
+          // from the tab feed. Merge both and keep only portrait videos plus
+          // live cards.
+          await addSource(
+            () => douyinFeedItemsJson(
+              cookie: cookie,
+              refreshIndex: batch,
+              quality: _qualityQn,
+            ),
+          );
           await addSource(
             () => douyinModuleFeedItemsJson(
               cookie: cookie,
@@ -1965,6 +1975,9 @@ class _FeedPageState extends State<FeedPage> {
   }
 
   bool _douyinOrientationMatches(ReelEntry entry, String mode) {
+    // A live card has no video width/height; it is not an on-demand video and
+    // must remain visible in every orientation mode.
+    if (entry.isLive) return true;
     if (mode == 'portrait') return entry.orientation == 'portrait';
     if (mode == 'landscape') return entry.orientation == 'landscape';
     return true;
@@ -4841,158 +4854,10 @@ class _ReelViewState extends State<ReelView>
   }
 
   Widget _buildLiveFeedCard(BuildContext context) {
-    final entry = widget.entry;
-    final live = entry.liveData ?? const <String, dynamic>{};
-    final title = entry.title.isNotEmpty ? entry.title : _text(live['title']);
-    final anchor = entry.authorName.isNotEmpty
-        ? entry.authorName
-        : _text(live['anchor']);
-    final cover = entry.cover.isNotEmpty ? entry.cover : _text(live['cover']);
-    final online = _asInt(live['online']);
-    final onlineText = online >= 10000
-        ? '${(online / 10000).toStringAsFixed(1)}万'
-        : '$online';
-    final data = Map<String, dynamic>.from(live);
-    data['platform'] = 'douyin';
-    if (_text(data['room_id']).isEmpty) data['room_id'] = entry.id;
-    if (_text(data['title']).isEmpty) data['title'] = title;
-    if (_text(data['anchor']).isEmpty) data['anchor'] = anchor;
-    if (_text(data['cover']).isEmpty) data['cover'] = cover;
-    if (_text(data['avatar']).isEmpty) {
-      data['avatar'] = entry.authorAvatar;
-    }
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () => widget.onOpenLive?.call(data),
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          if (cover.isNotEmpty)
-            Image.network(
-              cover,
-              fit: BoxFit.cover,
-              cacheWidth: 1080,
-              headers: _imageHeaders('douyin'),
-              errorBuilder: (_, _, _) =>
-                  const ColoredBox(color: AppColors.black),
-            )
-          else
-            const ColoredBox(color: AppColors.black),
-          const DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  Color(0x66000000),
-                  Color(0x22000000),
-                  Color(0xCC000000),
-                ],
-              ),
-            ),
-          ),
-          SafeArea(
-            child: Center(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 28),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppColors.like,
-                        borderRadius: BorderRadius.circular(AppRadius.pill),
-                      ),
-                      child: const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.live_tv_rounded,
-                            color: AppColors.white,
-                            size: 16,
-                          ),
-                          SizedBox(width: 5),
-                          Text(
-                            '直播中',
-                            style: TextStyle(
-                              color: AppColors.white,
-                              fontSize: AppTextSize.label,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    if (title.isNotEmpty)
-                      Text(
-                        title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          color: AppColors.white,
-                          fontSize: AppTextSize.title,
-                          fontWeight: FontWeight.w800,
-                          height: 1.3,
-                          shadows: [
-                            Shadow(blurRadius: 8, color: AppColors.black),
-                          ],
-                        ),
-                      ),
-                    const SizedBox(height: 8),
-                    Text(
-                      '${anchor.isEmpty ? '抖音主播' : '@$anchor'} · $onlineText 人在看',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        color: AppColors.white70,
-                        fontSize: AppTextSize.bodySmall,
-                      ),
-                    ),
-                    const SizedBox(height: 22),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 10,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppColors.black.withValues(alpha: 0.55),
-                        borderRadius: BorderRadius.circular(AppRadius.pill),
-                        border: Border.all(
-                          color: AppColors.white.withValues(alpha: 0.25),
-                        ),
-                      ),
-                      child: const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.play_circle_fill_rounded,
-                            color: AppColors.white,
-                            size: 22,
-                          ),
-                          SizedBox(width: 7),
-                          Text(
-                            '点击进入直播间',
-                            style: TextStyle(
-                              color: AppColors.white,
-                              fontSize: AppTextSize.body,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
+    return _LiveFeedCard(
+      entry: widget.entry,
+      active: widget.active,
+      onOpen: widget.onOpenLive,
     );
   }
 
@@ -7039,6 +6904,397 @@ class _CommentRepliesState {
   String? error;
   final items = <CommentData>[];
   final seen = <String>{};
+}
+
+/// Douyin live cards in the video feed play the live stream in place instead of
+/// showing a static cover that needs another tap. The whole card remains
+/// tappable to enter the full room for chat and interaction.
+class _LiveFeedCard extends StatefulWidget {
+  const _LiveFeedCard({required this.entry, required this.active, this.onOpen});
+
+  final ReelEntry entry;
+  final bool active;
+  final ValueChanged<Map<String, dynamic>>? onOpen;
+
+  @override
+  State<_LiveFeedCard> createState() => _LiveFeedCardState();
+}
+
+class _LiveFeedCardState extends State<_LiveFeedCard>
+    with WidgetsBindingObserver {
+  VideoPlayerController? _controller;
+  bool _starting = false;
+  bool _appActive = true;
+  bool _pageCovered = false;
+  PageRoute<dynamic>? _route;
+  int _generation = 0;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    _appActive = lifecycle == null || lifecycle == AppLifecycleState.resumed;
+    appPageRouteTracker.top.addListener(_handleRouteChanged);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route is PageRoute<dynamic>) _route = route;
+    _handleRouteChanged();
+    _syncPlayback();
+  }
+
+  @override
+  void didUpdateWidget(covariant _LiveFeedCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.active != widget.active ||
+        oldWidget.entry.id != widget.entry.id) {
+      _syncPlayback();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appActive = state == AppLifecycleState.resumed;
+    _syncPlayback();
+  }
+
+  @override
+  void dispose() {
+    _generation++;
+    appPageRouteTracker.top.removeListener(_handleRouteChanged);
+    WidgetsBinding.instance.removeObserver(this);
+    final controller = _controller;
+    _controller = null;
+    if (controller != null) unawaited(_disposeController(controller));
+    super.dispose();
+  }
+
+  bool get _shouldPlay => widget.active && _appActive && !_pageCovered;
+
+  void _handleRouteChanged() {
+    final top = appPageRouteTracker.top.value;
+    final covered = _route != null && top != null && !identical(top, _route);
+    if (covered == _pageCovered) return;
+    _pageCovered = covered;
+    _syncPlayback();
+  }
+
+  Map<String, dynamic> _liveData() {
+    final entry = widget.entry;
+    final live = entry.liveData ?? const <String, dynamic>{};
+    final data = Map<String, dynamic>.from(live);
+    data['platform'] = 'douyin';
+    if (_text(data['room_id']).isEmpty) data['room_id'] = entry.id;
+    if (_text(data['title']).isEmpty) {
+      data['title'] = entry.title.isNotEmpty ? entry.title : '抖音直播';
+    }
+    if (_text(data['anchor']).isEmpty) data['anchor'] = entry.authorName;
+    if (_text(data['cover']).isEmpty) data['cover'] = entry.cover;
+    if (_text(data['avatar']).isEmpty) data['avatar'] = entry.authorAvatar;
+    return data;
+  }
+
+  String _liveUrl() {
+    final urls = _liveData()['video_urls'];
+    if (urls is Map) {
+      for (final key in const ['HD1', 'FULL_HD1', 'SD1', 'SD2', 'LD1']) {
+        final value = _text(urls[key]);
+        if (value.isNotEmpty) return _normalizeUrl(value);
+      }
+    }
+    return _normalizeUrl(_text(_liveData()['video_url']));
+  }
+
+  void _syncPlayback() {
+    if (!mounted) return;
+    if (_shouldPlay) {
+      unawaited(_startOrResume());
+    } else {
+      unawaited(_stop());
+    }
+  }
+
+  Future<void> _startOrResume() async {
+    final controller = _controller;
+    if (controller != null && controller.value.isInitialized) {
+      if (!controller.value.isPlaying) {
+        try {
+          await controller.play();
+        } catch (_) {}
+      }
+      return;
+    }
+    if (_starting) return;
+    await _start();
+  }
+
+  Future<void> _start() async {
+    if (!mounted || !_shouldPlay || _starting) return;
+    _starting = true;
+    final generation = ++_generation;
+    final previous = _controller;
+    _controller = null;
+    if (previous != null) await _disposeController(previous);
+    if (!mounted || generation != _generation || !_shouldPlay) {
+      _starting = false;
+      return;
+    }
+    final url = _liveUrl();
+    if (url.isEmpty) {
+      _starting = false;
+      if (mounted) setState(() => _error = '直播间没有可用播放地址');
+      return;
+    }
+    final controller = VideoPlayerController.networkUrl(
+      Uri.parse(url),
+      viewType: liveVideoViewType,
+      httpHeaders: const {
+        'Referer': 'https://live.douyin.com/',
+        'User-Agent': _douyinVideoUA,
+      },
+    );
+    _controller = controller;
+    if (mounted) setState(() => _error = null);
+    try {
+      await controller.initialize();
+      if (!mounted ||
+          generation != _generation ||
+          !_shouldPlay ||
+          !identical(_controller, controller)) {
+        if (identical(_controller, controller)) _controller = null;
+        await _disposeController(controller);
+        _starting = false;
+        return;
+      }
+      await controller.play();
+      if (!mounted ||
+          generation != _generation ||
+          !_shouldPlay ||
+          !identical(_controller, controller)) {
+        if (identical(_controller, controller)) _controller = null;
+        await _disposeController(controller);
+        _starting = false;
+        return;
+      }
+      _starting = false;
+      if (mounted) setState(() {});
+    } catch (_) {
+      if (identical(_controller, controller)) _controller = null;
+      await _disposeController(controller);
+      _starting = false;
+      if (mounted && generation == _generation) {
+        setState(() => _error = '直播加载失败，可点击进入直播间');
+      }
+    }
+  }
+
+  Future<void> _stop() async {
+    _generation++;
+    _starting = false;
+    final controller = _controller;
+    _controller = null;
+    if (controller != null) await _disposeController(controller);
+    if (mounted && _error != null) setState(() => _error = null);
+  }
+
+  Future<void> _disposeController(VideoPlayerController controller) async {
+    try {
+      await controller.pause();
+    } catch (_) {}
+    try {
+      await controller.dispose();
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final data = _liveData();
+    final title = _text(data['title']);
+    final anchor = _text(data['anchor']);
+    final cover = _text(data['cover']);
+    final online = _asInt(data['online']);
+    final onlineText = online >= 10000
+        ? '${(online / 10000).toStringAsFixed(1)}万'
+        : '$online';
+    final controller = _controller;
+    final ready = controller != null && controller.value.isInitialized;
+    final aspect = ready && controller.value.aspectRatio > 0
+        ? controller.value.aspectRatio
+        : 9 / 16;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => widget.onOpen?.call(data),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (cover.isNotEmpty)
+            Image.network(
+              cover,
+              fit: BoxFit.cover,
+              cacheWidth: 1080,
+              headers: _imageHeaders('douyin'),
+              errorBuilder: (_, _, _) =>
+                  const ColoredBox(color: AppColors.black),
+            )
+          else
+            const ColoredBox(color: AppColors.black),
+          if (ready)
+            Center(
+              child: AspectRatio(
+                aspectRatio: aspect,
+                child: VideoPlayer(controller),
+              ),
+            ),
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Color(0x44000000),
+                  Color(0x00000000),
+                  Color(0xCC000000),
+                ],
+              ),
+            ),
+          ),
+          if (!ready)
+            Center(
+              child: _error != null
+                  ? Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 28),
+                      child: Text(
+                        _error!,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: AppColors.white70,
+                          fontSize: AppTextSize.bodySmall,
+                        ),
+                      ),
+                    )
+                  : const SizedBox(
+                      width: 26,
+                      height: 26,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.4,
+                        color: AppColors.white,
+                      ),
+                    ),
+            ),
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.like,
+                      borderRadius: BorderRadius.circular(AppRadius.pill),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.live_tv_rounded,
+                          color: AppColors.white,
+                          size: 15,
+                        ),
+                        SizedBox(width: 4),
+                        Text(
+                          '直播中',
+                          style: TextStyle(
+                            color: AppColors.white,
+                            fontSize: AppTextSize.label,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Spacer(),
+                  Padding(
+                    padding: const EdgeInsets.only(right: 100),
+                    child: Text(
+                      title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: AppColors.white,
+                        fontSize: AppTextSize.title,
+                        fontWeight: FontWeight.w800,
+                        height: 1.3,
+                        shadows: [
+                          Shadow(blurRadius: 8, color: AppColors.black),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    '${anchor.isEmpty ? '抖音主播' : '@$anchor'} · $onlineText 人在看',
+                    style: const TextStyle(
+                      color: AppColors.white70,
+                      fontSize: AppTextSize.bodySmall,
+                      shadows: [Shadow(blurRadius: 4, color: AppColors.black)],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Positioned(
+            right: 16,
+            bottom: 30,
+            child: SafeArea(
+              top: false,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 13,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.black.withValues(alpha: 0.55),
+                  borderRadius: BorderRadius.circular(AppRadius.pill),
+                  border: Border.all(
+                    color: AppColors.white.withValues(alpha: 0.25),
+                  ),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      '进入直播间',
+                      style: TextStyle(
+                        color: AppColors.white,
+                        fontSize: AppTextSize.label,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    SizedBox(width: 3),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      color: AppColors.white,
+                      size: 18,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class CommentsSheet extends StatefulWidget {

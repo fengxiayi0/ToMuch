@@ -1,10 +1,91 @@
+import 'dart:async';
+
 import 'package:archipelago/feed.dart';
 import 'package:archipelago/live.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:video_player_platform_interface/video_player_platform_interface.dart';
+
+class _FakeVideoPlayerPlatform extends VideoPlayerPlatform {
+  final List<String> calls = <String>[];
+  final Map<int, StreamController<VideoEvent>> _streams = {};
+  int _nextId = 0;
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<int?> createWithOptions(VideoCreationOptions options) async {
+    calls.add('createWithOptions');
+    final id = _nextId++;
+    final stream = StreamController<VideoEvent>();
+    _streams[id] = stream;
+    stream.add(
+      VideoEvent(
+        eventType: VideoEventType.initialized,
+        size: const Size(100, 100),
+        duration: const Duration(seconds: 1),
+      ),
+    );
+    return id;
+  }
+
+  @override
+  Stream<VideoEvent> videoEventsFor(int playerId) => _streams[playerId]!.stream;
+
+  @override
+  Future<void> dispose(int playerId) async {
+    calls.add('dispose');
+    await _streams.remove(playerId)?.close();
+  }
+
+  @override
+  Future<void> setLooping(int playerId, bool looping) async {}
+
+  @override
+  Future<void> play(int playerId) async {
+    calls.add('play');
+  }
+
+  @override
+  Future<void> pause(int playerId) async {
+    calls.add('pause');
+  }
+
+  @override
+  Future<void> setVolume(int playerId, double volume) async {}
+
+  @override
+  Future<void> seekTo(int playerId, Duration position) async {}
+
+  @override
+  Future<void> setPlaybackSpeed(int playerId, double speed) async {}
+
+  @override
+  Future<Duration> getPosition(int playerId) async => Duration.zero;
+
+  @override
+  Future<void> setMixWithOthers(bool mixWithOthers) async {}
+
+  @override
+  Future<void> setAllowBackgroundPlayback(bool allowBackgroundPlayback) async {}
+
+  @override
+  Future<void> setPreventsDisplaySleepDuringVideoPlayback(
+    int playerId,
+    bool preventsDisplaySleepDuringVideoPlayback,
+  ) async {}
+
+  @override
+  Widget buildViewWithOptions(VideoViewOptions options) {
+    return const ColoredBox(color: Colors.black);
+  }
+}
 
 void main() {
   testWidgets('feed live card opens the live room callback', (tester) async {
+    final fakeVideo = _FakeVideoPlayerPlatform();
+    VideoPlayerPlatform.instance = fakeVideo;
     final speed = PlaybackSpeedController();
     addTearDown(speed.dispose);
     final commentsSignal = ValueNotifier<int>(0);
@@ -54,10 +135,13 @@ void main() {
       ),
     );
     await tester.pump();
+    await tester.pump();
+    expect(fakeVideo.calls, contains('createWithOptions'));
+    expect(fakeVideo.calls, contains('play'));
     expect(find.text('直播中'), findsOneWidget);
-    expect(find.textContaining('点击进入直播间'), findsOneWidget);
+    expect(find.textContaining('进入直播间'), findsOneWidget);
     expect(find.textContaining('Keanu'), findsOneWidget);
-    await tester.tap(find.textContaining('点击进入直播间'));
+    await tester.tap(find.textContaining('进入直播间'));
     await tester.pump();
     expect(opened?['room_id'], '7723831390829234984');
     expect(opened?['web_rid'], '365651615797');
