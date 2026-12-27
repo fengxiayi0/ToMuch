@@ -219,6 +219,16 @@ Future<String> douyinFeedItemsJson({
   quality: quality,
 );
 
+Future<String> douyinModuleFeedItemsJson({
+  required String cookie,
+  required int refreshIndex,
+  required int quality,
+}) => RustLib.instance.api.crateApiSimpleDouyinModuleFeedItemsJson(
+  cookie: cookie,
+  refreshIndex: refreshIndex,
+  quality: quality,
+);
+
 Future<String> douyinAuthorJson({
   required String secUid,
   required String cookie,

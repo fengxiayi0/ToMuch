@@ -47,6 +47,34 @@ class SettingsPage extends StatelessWidget {
           ),
           const SizedBox(height: 22),
           Text(
+            '抖音视频方向',
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 8),
+          ValueListenableBuilder<String>(
+            valueListenable: AppSettings.douyinOrientation,
+            builder: (context, value, _) => _OptionPanel(
+              options: const [
+                ('portrait', '竖屏', '默认，只刷竖版视频'),
+                ('all', '全部', '横竖混合'),
+                ('landscape', '横屏', '只刷横版视频'),
+              ],
+              selected: value,
+              onSelected: AppSettings.setDouyinOrientation,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            '抖音网页版推荐流横屏中长视频较多；默认使用竖屏推荐并过滤横版。只影响抖音视频（推荐/关注），B站视频不受影响。',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+              height: 1.5,
+            ),
+          ),
+          const SizedBox(height: 22),
+          Text(
             '默认画质',
             style: theme.textTheme.titleMedium?.copyWith(
               fontWeight: FontWeight.w800,

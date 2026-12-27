@@ -5,6 +5,17 @@ async fn main() {
     let mode = std::env::args().nth(1).unwrap_or_else(|| "feed".to_string());
     let cookie = std::env::args().nth(2).unwrap_or_default();
     let result = match mode.as_str() {
+        "modulefeed" => {
+            let index = std::env::args()
+                .nth(3)
+                .and_then(|v| v.parse::<u32>().ok())
+                .unwrap_or(1);
+            let raw = archipelago_core::douyin::module_feed_json(cookie, index)
+                .await
+                .expect("module feed");
+            println!("{raw}");
+            return;
+        }
         "rawfeed" => {
             let raw = archipelago_core::douyin::feed_json(cookie, 1)
                 .await

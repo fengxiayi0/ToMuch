@@ -1393,8 +1393,13 @@ class _FeedPageState extends State<FeedPage> {
     return requested.clamp(0, AppSettings.maxPreloadCount).toInt();
   }
 
-  String get _cacheSource =>
-      '${_source.name}${AppSettings.guestMode.value ? '_guest' : ''}';
+  String get _cacheSource {
+    final base =
+        '${_source.name}${AppSettings.guestMode.value ? '_guest' : ''}';
+    if (_source == FeedSource.bilibili) return base;
+    return '${base}_${AppSettings.douyinOrientation.value}';
+  }
+
   String? _mixFallbackMessage;
   bool _mixFallbackNoticeShown = false;
 
@@ -1407,6 +1412,7 @@ class _FeedPageState extends State<FeedPage> {
     AppSettings.preloadCount.addListener(_handlePreloadSettingChanged);
     AppSettings.mixBiliRatio.addListener(_handleMixRatioSettingChanged);
     AppSettings.guestMode.addListener(_handleGuestModeChanged);
+    AppSettings.douyinOrientation.addListener(_handleDouyinOrientationChanged);
     unawaited(_bootstrapFeed());
     if (_followingChannel && widget.active) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1486,6 +1492,9 @@ class _FeedPageState extends State<FeedPage> {
     AppSettings.preloadCount.removeListener(_handlePreloadSettingChanged);
     AppSettings.mixBiliRatio.removeListener(_handleMixRatioSettingChanged);
     AppSettings.guestMode.removeListener(_handleGuestModeChanged);
+    AppSettings.douyinOrientation.removeListener(
+      _handleDouyinOrientationChanged,
+    );
     if (_feedFullscreen) {
       unawaited(
         SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]),
@@ -1501,6 +1510,14 @@ class _FeedPageState extends State<FeedPage> {
     _closeCommentsSignal.dispose();
     _followingCloseCommentsSignal.dispose();
     super.dispose();
+  }
+
+  void _handleDouyinOrientationChanged() {
+    if (!mounted) return;
+    if (_source != FeedSource.bilibili) _refreshFeed();
+    if (_followingChannel) {
+      unawaited(_loadFollowingChannel(refresh: true));
+    }
   }
 
   void _handleSourceSettingChanged() {
@@ -1849,20 +1866,75 @@ class _FeedPageState extends State<FeedPage> {
     try {
       if (source == FeedSource.douyin) {
         final guest = AppSettings.guestMode.value;
-        final raw = await douyinFeedItemsJson(
-          cookie: guest
-              ? ''
-              : (DouyinSession.isLoggedIn ? DouyinSession.cookie : ''),
-          refreshIndex: batch,
-          quality: _qualityQn,
-        );
-        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        final cookie = guest
+            ? ''
+            : (DouyinSession.isLoggedIn ? DouyinSession.cookie : '');
+        final mode = AppSettings.douyinOrientation.value;
+        final raws = <String>[];
+        String? error;
+        Future<void> addSource(Future<String> Function() call) async {
+          try {
+            raws.add(await call());
+          } catch (e) {
+            error ??= _shortError(e);
+          }
+        }
+
+        if (mode == 'portrait') {
+          await addSource(
+            () => douyinModuleFeedItemsJson(
+              cookie: cookie,
+              refreshIndex: batch,
+              quality: _qualityQn,
+            ),
+          );
+        } else if (mode == 'landscape') {
+          await addSource(
+            () => douyinFeedItemsJson(
+              cookie: cookie,
+              refreshIndex: batch,
+              quality: _qualityQn,
+            ),
+          );
+        } else {
+          await addSource(
+            () => douyinFeedItemsJson(
+              cookie: cookie,
+              refreshIndex: batch,
+              quality: _qualityQn,
+            ),
+          );
+          await addSource(
+            () => douyinModuleFeedItemsJson(
+              cookie: cookie,
+              refreshIndex: batch,
+              quality: _qualityQn,
+            ),
+          );
+        }
+        if (raws.isEmpty) {
+          return _FeedBatchResult(
+            items: const [],
+            hasMore: true,
+            error: error ?? '抖音推荐流加载失败',
+          );
+        }
+        final items = <ReelEntry>[];
+        var hasMore = false;
+        for (final raw in raws) {
+          final decoded = jsonDecode(raw) as Map<String, dynamic>;
+          hasMore = hasMore || decoded['has_more'] == true;
+          items.addAll(
+            (decoded['items'] as List? ?? const [])
+                .whereType<Map<String, dynamic>>()
+                .map(ReelEntry.fromDouyin),
+          );
+        }
         return _FeedBatchResult(
-          items: (decoded['items'] as List? ?? const [])
-              .whereType<Map<String, dynamic>>()
-              .map(ReelEntry.fromDouyin)
+          items: items
+              .where((entry) => _douyinOrientationMatches(entry, mode))
               .toList(),
-          hasMore: decoded['has_more'] == true,
+          hasMore: hasMore,
         );
       }
       final raw = await bilibiliRecommendJson(
@@ -1888,6 +1960,12 @@ class _FeedPageState extends State<FeedPage> {
         error: _shortError(e),
       );
     }
+  }
+
+  bool _douyinOrientationMatches(ReelEntry entry, String mode) {
+    if (mode == 'portrait') return entry.orientation == 'portrait';
+    if (mode == 'landscape') return entry.orientation == 'landscape';
+    return true;
   }
 
   List<ReelEntry> _freshEntries(List<ReelEntry> entries) {
@@ -2505,12 +2583,15 @@ class _FeedPageState extends State<FeedPage> {
 
   Future<Set<String>> _fetchBilibiliMutualMids(Set<String> mids) async {
     final missing = mids
-        .where((mid) => mid.isNotEmpty && !_followingMutualCache.containsKey(mid))
+        .where(
+          (mid) => mid.isNotEmpty && !_followingMutualCache.containsKey(mid),
+        )
         .toList();
     if (missing.isNotEmpty) {
       final cookie = BilibiliSession.cookie ?? '';
       if (cookie.isEmpty) return const <String>{};
-      final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
+      final client = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 6);
       try {
         final request = await client.getUrl(
           Uri.parse(
@@ -2553,9 +2634,7 @@ class _FeedPageState extends State<FeedPage> {
         client.close(force: true);
       }
     }
-    return mids
-        .where((mid) => _followingMutualCache[mid] == true)
-        .toSet();
+    return mids.where((mid) => _followingMutualCache[mid] == true).toSet();
   }
 
   Future<_FollowingPage> _fetchDouyinFollowingPage({
@@ -2581,6 +2660,12 @@ class _FeedPageState extends State<FeedPage> {
         final entry = ReelEntry.fromDouyin(item);
         if (entry.id.isEmpty) continue;
         if (mutualOnly && !entry.mutualFollow) continue;
+        if (!_douyinOrientationMatches(
+          entry,
+          AppSettings.douyinOrientation.value,
+        )) {
+          continue;
+        }
         result.add(entry);
       }
     }
@@ -2639,7 +2724,8 @@ class _FeedPageState extends State<FeedPage> {
     final out = <ReelEntry>[];
     var biliIndex = 0;
     var douyinIndex = 0;
-    final biliFirst = bili.isNotEmpty &&
+    final biliFirst =
+        bili.isNotEmpty &&
         (douyin.isEmpty || bili.first.publishedAt >= douyin.first.publishedAt);
     while (biliIndex < bili.length || douyinIndex < douyin.length) {
       if (biliFirst) {
@@ -2721,8 +2807,7 @@ class _FeedPageState extends State<FeedPage> {
       }
     }
     if (!mounted || generation != _followingGeneration) return;
-    final noLogin =
-        !BilibiliSession.isLoggedIn && !DouyinSession.isLoggedIn;
+    final noLogin = !BilibiliSession.isLoggedIn && !DouyinSession.isLoggedIn;
     if (followed.isEmpty) {
       final message = fetchError != null
           ? '关注流加载失败：$fetchError'
@@ -2785,9 +2870,7 @@ class _FeedPageState extends State<FeedPage> {
     if (fetchError != null && added.isEmpty && _followingEntries.isNotEmpty) {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(content: Text('关注流加载更多失败：$fetchError')),
-        );
+        ..showSnackBar(SnackBar(content: Text('关注流加载更多失败：$fetchError')));
     }
   }
 
@@ -4757,8 +4840,9 @@ class _ReelViewState extends State<ReelView>
     final entry = widget.entry;
     final live = entry.liveData ?? const <String, dynamic>{};
     final title = entry.title.isNotEmpty ? entry.title : _text(live['title']);
-    final anchor =
-        entry.authorName.isNotEmpty ? entry.authorName : _text(live['anchor']);
+    final anchor = entry.authorName.isNotEmpty
+        ? entry.authorName
+        : _text(live['anchor']);
     final cover = entry.cover.isNotEmpty ? entry.cover : _text(live['cover']);
     final online = _asInt(live['online']);
     final onlineText = online >= 10000
@@ -4925,10 +5009,7 @@ class _ReelViewState extends State<ReelView>
       // full-screen XComponent/PlayerView stretches or center-crops portrait
       // videos; sizing the platform view itself keeps the whole frame visible.
       return Center(
-        child: AspectRatio(
-          aspectRatio: size.width / size.height,
-          child: video,
-        ),
+        child: AspectRatio(aspectRatio: size.width / size.height, child: video),
       );
     }
     return SizedBox.expand(
@@ -5575,6 +5656,38 @@ class PlayerSettingsSheet extends StatelessWidget {
                         icon: const Icon(Icons.add_rounded),
                       ),
                     ],
+                  ),
+                ),
+                _SettingsSectionLabel(label: '抖音推荐方向'),
+                ValueListenableBuilder<String>(
+                  valueListenable: AppSettings.douyinOrientation,
+                  builder: (context, value, _) => Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      for (final option in const [
+                        ('portrait', '竖屏'),
+                        ('all', '全部'),
+                        ('landscape', '横屏'),
+                      ])
+                        ChoiceChip(
+                          label: Text(option.$2),
+                          selected: value == option.$1,
+                          onSelected: (selected) {
+                            if (selected) {
+                              AppSettings.setDouyinOrientation(option.$1);
+                            }
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    '默认竖屏，只刷竖版抖音视频；切换后推荐/关注流会重新加载。',
+                    style: Theme.of(context).textTheme.labelSmall
+                        ?.copyWith(color: AppColors.white60),
                   ),
                 ),
                 _SettingsSectionLabel(label: '视频分辨率'),
@@ -6503,8 +6616,7 @@ class _FollowingFeedViewState extends State<_FollowingFeedView> {
         _activeIndex.value = index;
         setState(() => _current = index);
         widget.onCommentsOpenChanged?.call(false);
-        if (widget.onLoadMore != null &&
-            index >= widget.items.length - 3) {
+        if (widget.onLoadMore != null && index >= widget.items.length - 3) {
           widget.onLoadMore!();
         }
       },

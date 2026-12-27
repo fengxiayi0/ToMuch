@@ -22,8 +22,10 @@ class AppSettings {
   static const maxTabIndex = 4;
   static const defaultHomeFollowing = false;
   static const defaultFollowingMutualOnly = false;
+  static const defaultDouyinOrientation = 'portrait';
   static const sourceValues = {'mix', 'douyin', 'bilibili'};
   static const qualityValues = {'auto', '480p', '720p', '1080p'};
+  static const douyinOrientationValues = {'portrait', 'all', 'landscape'};
   static const speedValues = [0.75, 1.0, 1.25, 1.5, 2.0];
   static const danmakuFpsValues = [20, 30, 60];
 
@@ -49,6 +51,9 @@ class AppSettings {
   );
   static final ValueNotifier<bool> followingMutualOnly = ValueNotifier(
     defaultFollowingMutualOnly,
+  );
+  static final ValueNotifier<String> douyinOrientation = ValueNotifier(
+    defaultDouyinOrientation,
   );
   static final ValueNotifier<List<String>> searchHistory = ValueNotifier(
     const <String>[],
@@ -105,6 +110,11 @@ class AppSettings {
       if (savedFollowingMutualOnly is bool) {
         followingMutualOnly.value = savedFollowingMutualOnly;
       }
+      final savedDouyinOrientation =
+          decoded['douyinOrientation']?.toString() ?? '';
+      if (douyinOrientationValues.contains(savedDouyinOrientation)) {
+        douyinOrientation.value = savedDouyinOrientation;
+      }
       final savedSearches = decoded['searchHistory'];
       if (savedSearches is List) {
         searchHistory.value = savedSearches
@@ -147,6 +157,7 @@ class AppSettings {
           'lastTab': lastTab.value,
           'homeFollowing': homeFollowing.value,
           'followingMutualOnly': followingMutualOnly.value,
+          'douyinOrientation': douyinOrientation.value,
           'searchHistory': searchHistory.value,
         }),
       );
@@ -170,6 +181,15 @@ class AppSettings {
   static void setFollowingMutualOnly(bool value) {
     if (followingMutualOnly.value == value) return;
     followingMutualOnly.value = value;
+    unawaited(_save());
+  }
+
+  static void setDouyinOrientation(String value) {
+    if (!douyinOrientationValues.contains(value) ||
+        douyinOrientation.value == value) {
+      return;
+    }
+    douyinOrientation.value = value;
     unawaited(_save());
   }
 

@@ -384,6 +384,40 @@ async fn send(
     Ok(value)
 }
 
+/// The "精选" web module feed (POST), whose recommendation set is mostly
+/// portrait videos, unlike the PC tab feed that skews to landscape mid/long
+/// videos.
+pub async fn module_feed_json(cookie: String, refresh_index: u32) -> Result<String, String> {
+    let cookie = if cookie.trim().is_empty() {
+        ensure_guest_cookie().await?
+    } else {
+        cookie
+    };
+    let params = vec![
+        ("device_platform".to_string(), "webapp".to_string()),
+        ("aid".to_string(), "6383".to_string()),
+        ("channel".to_string(), "channel_pc_web".to_string()),
+        ("module_id".to_string(), "3003101".to_string()),
+        ("count".to_string(), "20".to_string()),
+        ("refresh_index".to_string(), refresh_index.max(1).to_string()),
+        ("refer_type".to_string(), "10".to_string()),
+        ("pull_type".to_string(), "0".to_string()),
+        ("use_lite_type".to_string(), "2".to_string()),
+        ("pre_item_ids".to_string(), String::new()),
+    ];
+    let signed = signed_request(
+        "/aweme/v2/web/module/feed/",
+        &params,
+        Some(&[]),
+        &cookie,
+        true,
+        "https://www.douyin.com/",
+    )
+    .await?;
+    let value = send(reqwest::Method::POST, signed, &cookie, Some(String::new())).await?;
+    serde_json::to_string(&value).map_err(|e| e.to_string())
+}
+
 pub async fn feed_json(cookie: String, refresh_index: u32) -> Result<String, String> {
     let cookie = if cookie.trim().is_empty() {
         ensure_guest_cookie().await?
@@ -812,6 +846,30 @@ pub(crate) fn normalize_comment_item(item: &Value) -> Value {
 
 /// Normalized recommendation items (skips non-video cards and duplicates are
 /// left for the caller to de-duplicate by `id`).
+/// Normalized items from the mostly-portrait web "精选" module feed.
+pub async fn module_feed_items_json(
+    cookie: String,
+    refresh_index: u32,
+    quality: u32,
+) -> Result<String, String> {
+    let raw = module_feed_json(cookie, refresh_index).await?;
+    let value: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let items: Vec<Value> = value["aweme_list"]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter(|item| item["is_ads"].as_i64() != Some(1))
+                .filter_map(|item| normalize_feed_item(item, quality))
+                .collect()
+        })
+        .unwrap_or_default();
+    let out = serde_json::json!({
+        "items": items,
+        "has_more": value["has_more"].as_i64().unwrap_or(0) != 0,
+    });
+    serde_json::to_string(&out).map_err(|e| e.to_string())
+}
+
 pub async fn feed_items_json(
     cookie: String,
     refresh_index: u32,

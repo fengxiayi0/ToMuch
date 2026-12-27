@@ -180,6 +180,15 @@ pub async fn douyin_feed_items_json(
 }
 
 #[flutter_rust_bridge::frb]
+pub async fn douyin_module_feed_items_json(
+    cookie: String,
+    refresh_index: u32,
+    quality: u32,
+) -> Result<String, String> {
+    archipelago_core::douyin::module_feed_items_json(cookie, refresh_index, quality).await
+}
+
+#[flutter_rust_bridge::frb]
 pub async fn douyin_author_json(
     sec_uid: String,
     cookie: String,
