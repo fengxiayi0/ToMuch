@@ -1,4 +1,5 @@
 import 'package:archipelago/feed.dart';
+import 'package:archipelago/live.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -60,5 +61,11 @@ void main() {
     await tester.pump();
     expect(opened?['room_id'], '7723831390829234984');
     expect(opened?['web_rid'], '365651615797');
+    final room = LiveRoom.fromMap(opened!);
+    expect(room.platform, 'douyin');
+    expect(room.roomId, '7723831390829234984');
+    expect(room.webRid, '365651615797');
+    expect(room.videoUrl, 'https://pull.example/live.m3u8');
+    expect(room.qualityUrls['HD1'], 'https://pull.example/live.m3u8');
   });
 }
