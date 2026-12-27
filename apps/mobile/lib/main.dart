@@ -6,6 +6,8 @@ import 'package:archipelago/src/rust/frb_generated.dart';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
+
+import 'app_page_route_tracker.dart';
 import 'package:flutter/services.dart';
 
 import 'bilibili_pgc.dart';
@@ -66,7 +68,11 @@ class ArchipelagoApp extends StatelessWidget {
       theme: buildArchipelagoTheme(),
       darkTheme: buildArchipelagoTheme(),
       themeMode: ThemeMode.dark,
-      navigatorObservers: [appRouteObserver, pageRouteObserver],
+      navigatorObservers: [
+        appRouteObserver,
+        pageRouteObserver,
+        appPageRouteTracker,
+      ],
       onGenerateRoute: (settings) {
         if (settings.name == '/search') {
           final query = settings.arguments is String

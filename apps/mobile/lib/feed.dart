@@ -14,6 +14,7 @@ import 'package:video_player/video_player.dart';
 
 import 'dm_cache.dart';
 import 'android_video_surface.dart';
+import 'app_page_route_tracker.dart';
 import 'bilibili_comment_emote.dart';
 import 'bilibili_comment_actions.dart';
 import 'comment_prefetch.dart';
@@ -2981,6 +2982,8 @@ class _ReelViewState extends State<ReelView>
   bool _routeActive = true;
   bool _routePaused = false;
   PageRoute<dynamic>? _reelRoute;
+  bool _pageRouteCovered = false;
+  bool _pageRoutePaused = false;
   bool _tagsFetched = false;
   bool _douyinUrlStale = false;
   bool _qualityReloading = false;
@@ -2999,6 +3002,7 @@ class _ReelViewState extends State<ReelView>
     super.initState();
     if (widget.entry.isLive) return;
     WidgetsBinding.instance.addObserver(this);
+    appPageRouteTracker.top.addListener(_handleTopPageRouteChanged);
     widget.commentsCloseSignal?.addListener(_handleCommentsCloseSignal);
     widget.speedController.speed.addListener(_onSpeedChanged);
     widget.speedController.locked.addListener(_onLockChanged);
@@ -3024,6 +3028,7 @@ class _ReelViewState extends State<ReelView>
     _reelRoute = pageRoute;
     _routeActive = pageRoute?.isCurrent ?? true;
     if (pageRoute != null) pageRouteObserver.subscribe(this, pageRoute);
+    _handleTopPageRouteChanged();
     if (_routeActive) {
       _scheduleCommentPrefetch();
     } else {
@@ -3037,9 +3042,37 @@ class _ReelViewState extends State<ReelView>
     _cancelCommentPrefetch();
     _stopDwell();
     final controller = _controller;
-    if (controller != null && controller.value.isPlaying) {
-      _routePaused = true;
+    if (controller != null && controller.value.isInitialized) {
+      if (controller.value.isPlaying) _routePaused = true;
       unawaited(controller.pause());
+    }
+  }
+
+  /// The root navigator may push a page while a modal (for example the quick
+  /// panel) is on top; [pageRouteObserver] then cannot see the feed page.
+  /// Track full-screen page routes globally so the feed always pauses.
+  void _handleTopPageRouteChanged() {
+    if (!mounted) return;
+    final route = _reelRoute;
+    final top = appPageRouteTracker.top.value;
+    final covered = route != null && top != null && !identical(route, top);
+    if (covered) {
+      _pageRouteCovered = true;
+      _cancelCommentPrefetch();
+      _stopDwell();
+      final controller = _controller;
+      if (widget.active) {
+        if (controller == null || !controller.value.isInitialized) {
+          _pageRoutePaused = true;
+        } else {
+          if (controller.value.isPlaying) _pageRoutePaused = true;
+          unawaited(controller.pause());
+        }
+      }
+    } else if (_pageRouteCovered) {
+      _pageRouteCovered = false;
+      _resumeIfVisible();
+      _scheduleCommentPrefetch();
     }
   }
 
@@ -3051,12 +3084,19 @@ class _ReelViewState extends State<ReelView>
   }
 
   void _resumeIfVisible() {
-    if (!mounted || !widget.active || !_appActive || !_routeActive) return;
+    if (!mounted ||
+        !widget.active ||
+        !_appActive ||
+        !_routeActive ||
+        _pageRouteCovered) {
+      return;
+    }
     final controller = _controller;
     if (controller == null || !controller.value.isInitialized) return;
-    if (_backgroundPaused || _routePaused) {
+    if (_backgroundPaused || _routePaused || _pageRoutePaused) {
       _backgroundPaused = false;
       _routePaused = false;
+      _pageRoutePaused = false;
       unawaited(controller.play());
       _startDwell();
     }
@@ -3322,7 +3362,11 @@ class _ReelViewState extends State<ReelView>
       if (_controller == null && !_loading) {
         unawaited(_activate());
       } else {
-        _controller?.play();
+        if (_appActive && _routeActive && !_pageRouteCovered) {
+          _routePaused = false;
+          _pageRoutePaused = false;
+          _controller?.play();
+        }
         final cacheKey = _loadedCacheKey;
         if (cacheKey != null) _pinCacheKey(cacheKey);
         _startLikeStateFetch();
@@ -3330,8 +3374,8 @@ class _ReelViewState extends State<ReelView>
       }
     } else {
       final controller = _controller;
-      if (controller != null && controller.value.isPlaying) {
-        controller.pause();
+      if (controller != null && controller.value.isInitialized) {
+        unawaited(controller.pause());
       }
       _unpinCacheKey();
       if (widget.preload) {
@@ -3695,11 +3739,14 @@ class _ReelViewState extends State<ReelView>
         return true;
       }());
       if (widget.active && !resumePaused) {
-        if (_appActive && _routeActive) {
+        if (_appActive && _routeActive && !_pageRouteCovered) {
+          _routePaused = false;
+          _pageRoutePaused = false;
           await controller.play();
         } else {
           if (!_appActive) _backgroundPaused = true;
           if (!_routeActive) _routePaused = true;
+          if (_pageRouteCovered) _pageRoutePaused = true;
         }
       }
       if (_qualityReloadPending) {
@@ -3742,6 +3789,7 @@ class _ReelViewState extends State<ReelView>
   void dispose() {
     _stopDwell();
     WidgetsBinding.instance.removeObserver(this);
+    appPageRouteTracker.top.removeListener(_handleTopPageRouteChanged);
     final route = _reelRoute;
     if (route != null) {
       pageRouteObserver.unsubscribe(this);
@@ -3782,8 +3830,8 @@ class _ReelViewState extends State<ReelView>
       _cancelCommentPrefetch();
       _stopDwell();
       final controller = _controller;
-      if (controller != null && controller.value.isPlaying) {
-        _backgroundPaused = true;
+      if (controller != null && controller.value.isInitialized) {
+        if (controller.value.isPlaying) _backgroundPaused = true;
         unawaited(controller.pause());
       }
     }
@@ -4130,7 +4178,7 @@ class _ReelViewState extends State<ReelView>
       return;
     }
     final controller = _controller;
-    if (controller != null && controller.value.isPlaying) {
+    if (controller != null && controller.value.isInitialized) {
       await controller.pause();
     }
     if (!mounted || !widget.active) return;
@@ -4153,7 +4201,7 @@ class _ReelViewState extends State<ReelView>
     final action = widget.onSearch;
     if (action == null) return;
     final controller = _controller;
-    if (controller != null && controller.value.isPlaying) {
+    if (controller != null && controller.value.isInitialized) {
       await controller.pause();
     }
     if (!mounted || !widget.active) return;
