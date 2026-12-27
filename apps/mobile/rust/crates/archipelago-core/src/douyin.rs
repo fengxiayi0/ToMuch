@@ -628,7 +628,101 @@ fn douyin_tags(item: &Value) -> Vec<String> {
     tags
 }
 
+fn normalize_live_feed_item(item: &Value) -> Option<Value> {
+    let raw = item
+        .pointer("/cell_room/rawdata")
+        .and_then(Value::as_str)?;
+    let room: Value = serde_json::from_str(raw).ok()?;
+    let room_id = room["id_str"]
+        .as_str()
+        .map(str::to_string)
+        .or_else(|| room["id"].as_i64().map(|value| value.to_string()))
+        .unwrap_or_default();
+    if room_id.is_empty() {
+        return None;
+    }
+    let owner = &room["owner"];
+    let title = room["title"].as_str().unwrap_or_default();
+    let anchor = owner["nickname"].as_str().unwrap_or_default();
+    let avatar = owner
+        .pointer("/avatar_thumb/url_list/0")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let cover = room
+        .pointer("/cover/url_list/0")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let online = room
+        .pointer("/stats/user_count_str")
+        .and_then(Value::as_str)
+        .and_then(|value| value.parse::<i64>().ok())
+        .or_else(|| room["user_count"].as_i64())
+        .unwrap_or(0);
+    let hls = crate::douyin_login::douyin_live_hls(&room);
+    let urls = crate::douyin_login::douyin_live_urls(&room);
+    let orientation = room
+        .pointer("/stream_url/stream_orientation")
+        .and_then(Value::as_i64)
+        .unwrap_or(1);
+    let host_uid = owner["id_str"]
+        .as_str()
+        .map(str::to_string)
+        .or_else(|| owner["id"].as_i64().map(|value| value.to_string()))
+        .unwrap_or_default();
+    let web_rid = owner["web_rid"].as_str().unwrap_or_default();
+    let started_at = room["create_time"].as_i64().unwrap_or(0);
+    let live = serde_json::json!({
+        "platform": "douyin",
+        "room_id": room_id,
+        "web_rid": web_rid,
+        "title": title,
+        "anchor": anchor,
+        "avatar": normalize_url(avatar),
+        "cover": normalize_url(cover),
+        "online": online,
+        "video_url": normalize_url(&hls),
+        "video_urls": urls,
+        "orientation": orientation,
+        "started_at": started_at,
+        "host_uid": host_uid,
+    });
+    Some(serde_json::json!({
+        "platform": "douyin",
+        "id": room_id,
+        "aweme_id": room_id,
+        "aweme_type": 101,
+        "content_type": "live",
+        "title": title,
+        "author_name": anchor,
+        "author_avatar": normalize_url(avatar),
+        "author_id": owner["sec_uid"].as_str().unwrap_or_default(),
+        "author_uid": host_uid,
+        "follow_status": owner["follow_status"].as_i64().unwrap_or(0),
+        "cover": normalize_url(cover),
+        "video_url": normalize_url(&hls),
+        "selected_quality": "HD1",
+        "duration_ms": 0,
+        "width": 0,
+        "height": 0,
+        "tags": [],
+        "like_count": 0,
+        "comment_count": 0,
+        "share_count": 0,
+        "liked": false,
+        "create_time": started_at,
+        "live": live,
+    }))
+}
+
 fn normalize_feed_item(item: &Value, quality: u32) -> Option<Value> {
+    if item["aweme_type"].as_i64() == Some(101)
+        || item
+            .pointer("/cell_room/rawdata")
+            .and_then(Value::as_str)
+            .is_some()
+    {
+        return normalize_live_feed_item(item);
+    }
     let id = value_text(&item["aweme_id"]);
     if id.is_empty() {
         return None;
@@ -1280,4 +1374,50 @@ pub async fn search_live_json(
         count,
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn normalize_live_feed_item_keeps_room_and_stream_data() {
+        let raw = r#"{
+            "id_str":"7723831390829234984",
+            "title":"测试直播间",
+            "owner":{
+                "nickname":"测试主播",
+                "web_rid":"365651615797",
+                "id_str":"1556505439001556",
+                "sec_uid":"sec-test",
+                "avatar_thumb":{"url_list":["https://example.com/avatar.jpg"]}
+            },
+            "cover":{"url_list":["https://example.com/cover.jpg"]},
+            "stats":{"user_count_str":"1234"},
+            "stream_url":{
+                "stream_orientation":2,
+                "hls_pull_url":"http://pull.example/live.m3u8",
+                "hls_pull_url_map":{"HD1":"http://pull.example/live_hd.m3u8"}
+            }
+        }"#;
+        let item = json!({
+            "aweme_id": "7723831390829234984",
+            "aweme_type": 101,
+            "cell_room": {"rawdata": raw}
+        });
+        let normalized = normalize_feed_item(&item, 64).expect("live card");
+        assert_eq!(normalized["content_type"], "live");
+        assert_eq!(normalized["id"], "7723831390829234984");
+        assert_eq!(normalized["title"], "测试直播间");
+        assert_eq!(normalized["author_name"], "测试主播");
+        assert_eq!(normalized["live"]["room_id"], "7723831390829234984");
+        assert_eq!(normalized["live"]["online"], 1234);
+        assert_eq!(normalized["live"]["web_rid"], "365651615797");
+        assert_eq!(
+            normalized["live"]["video_url"],
+            "https://pull.example/live_hd.m3u8"
+        );
+        assert!(normalized["live"]["video_urls"]["HD1"].is_string());
+    }
 }

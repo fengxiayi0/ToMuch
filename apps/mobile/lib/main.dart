@@ -175,6 +175,15 @@ class _HomeShellState extends State<HomeShell> {
     _selectTab(4);
   }
 
+  void _openLiveFromFeed(Map<String, dynamic> data) {
+    final room = LiveRoom.fromMap(data);
+    if (room.roomId.isEmpty) return;
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => LiveRoomPage(room: room)),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final sessionVersion = sessionRevision.value;
@@ -186,6 +195,7 @@ class _HomeShellState extends State<HomeShell> {
         onSearch: _openSearch,
         onMenu: () => unawaited(_openQuickPanel()),
         onOpenLogin: _openLoginFromComments,
+        onOpenLive: _openLiveFromFeed,
       ),
       SafeArea(
         bottom: false,

@@ -2465,7 +2465,7 @@ pub(crate) async fn im_identity() -> Result<(String, String), String> {
 /// picked `hls_pull_url` (usually FULL_HD1/原画) for every room. On a phone
 /// that is a large decode/battery cost for a background-style live view, so
 /// prefer HD1 (720p) and fall back to the generic URL when unavailable.
-fn douyin_live_hls(room: &Value) -> String {
+pub(crate) fn douyin_live_hls(room: &Value) -> String {
     room.pointer("/stream_url/hls_pull_url_map/HD1")
         .and_then(Value::as_str)
         .or_else(|| room.pointer("/stream_url/hls_pull_url").and_then(Value::as_str))
@@ -2476,7 +2476,7 @@ fn douyin_live_hls(room: &Value) -> String {
 /// Expose the available HLS renditions so the live room can switch quality
 /// without re-entering the room. Keys follow Douyin's own names
 /// (FULL_HD1/HD1/SD1/SD2/LD1); the Dart layer maps them to user-facing labels.
-fn douyin_live_urls(room: &Value) -> Value {
+pub(crate) fn douyin_live_urls(room: &Value) -> Value {
     let mut urls = serde_json::Map::new();
     if let Some(entries) = room
         .pointer("/stream_url/hls_pull_url_map")

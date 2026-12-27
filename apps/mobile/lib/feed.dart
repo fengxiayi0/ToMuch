@@ -901,6 +901,7 @@ class ReelEntry {
     this.selectedQualityGear = '',
     this.publishedAt = 0,
     this.mutualFollow = false,
+    this.liveData,
   });
 
   final String platform;
@@ -929,6 +930,9 @@ class ReelEntry {
   String selectedQualityGear;
   int publishedAt;
   bool mutualFollow;
+  Map<String, dynamic>? liveData;
+
+  bool get isLive => contentType == 'live' || liveData != null;
 
   bool get isDouyin => platform == 'douyin';
 
@@ -971,6 +975,7 @@ class ReelEntry {
     'selected_quality': selectedQualityGear,
     'published_at': publishedAt,
     'mutual_follow': mutualFollow,
+    'live': liveData,
   };
 
   factory ReelEntry.fromBilibili(Map<String, dynamic> item) {
@@ -1034,6 +1039,7 @@ class ReelEntry {
       selectedQualityGear: _text(item['selected_quality']),
       publishedAt: _asInt(item['create_time']),
       mutualFollow: item['mutual'] == true,
+      liveData: (item['live'] as Map?)?.cast<String, dynamic>(),
     );
   }
 
@@ -1075,6 +1081,7 @@ class ReelEntry {
       selectedQualityGear: _text(item['selected_quality']),
       publishedAt: _asInt(item['published_at'] ?? item['create_time']),
       mutualFollow: item['mutual_follow'] == true || item['mutual'] == true,
+      liveData: (item['live'] as Map?)?.cast<String, dynamic>(),
     );
   }
 }
@@ -1290,6 +1297,7 @@ class FeedPage extends StatefulWidget {
     this.onMenu,
     this.onOpenReading,
     this.onOpenLogin,
+    this.onOpenLive,
     this.refreshToken = 0,
   });
 
@@ -1300,6 +1308,7 @@ class FeedPage extends StatefulWidget {
   final VoidCallback? onMenu;
   final VoidCallback? onOpenReading;
   final VoidCallback? onOpenLogin;
+  final ValueChanged<Map<String, dynamic>>? onOpenLive;
 
   @override
   State<FeedPage> createState() => _FeedPageState();
@@ -2227,6 +2236,7 @@ class _FeedPageState extends State<FeedPage> {
                                 onImmersiveChanged: _handleImmersiveChanged,
                                 onSearch: widget.onSearch,
                                 onOpenLogin: widget.onOpenLogin,
+                                onOpenLive: widget.onOpenLive,
                                 onCommentsOpenChanged:
                                     _handleCommentsOpenChanged,
                                 cleanMode: _cleanMode,
@@ -2869,6 +2879,7 @@ class ReelView extends StatefulWidget {
     this.onImmersiveChanged,
     this.onSearch,
     this.onOpenLogin,
+    this.onOpenLive,
     this.onCommentsOpenChanged,
     this.cleanMode = false,
     this.feedFullscreen = false,
@@ -2890,6 +2901,7 @@ class ReelView extends StatefulWidget {
   final ValueChanged<bool>? onImmersiveChanged;
   final Future<void> Function()? onSearch;
   final VoidCallback? onOpenLogin;
+  final ValueChanged<Map<String, dynamic>>? onOpenLive;
   final ValueChanged<bool>? onCommentsOpenChanged;
   final bool cleanMode;
   final bool feedFullscreen;
@@ -2969,6 +2981,7 @@ class _ReelViewState extends State<ReelView>
   @override
   void initState() {
     super.initState();
+    if (widget.entry.isLive) return;
     WidgetsBinding.instance.addObserver(this);
     widget.commentsCloseSignal?.addListener(_handleCommentsCloseSignal);
     widget.speedController.speed.addListener(_onSpeedChanged);
@@ -2987,6 +3000,7 @@ class _ReelViewState extends State<ReelView>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (widget.entry.isLive) return;
     final route = ModalRoute.of(context);
     final pageRoute = route is PageRoute<dynamic> ? route : null;
     if (identical(pageRoute, _reelRoute)) return;
@@ -3319,6 +3333,7 @@ class _ReelViewState extends State<ReelView>
   }
 
   Future<void> _activate() async {
+    if (widget.entry.isLive) return;
     _startLikeStateFetch();
     if (_controller == null && !_loading) {
       await _loadVideo();
@@ -3482,6 +3497,7 @@ class _ReelViewState extends State<ReelView>
   }
 
   Future<void> _loadVideo() async {
+    if (widget.entry.isLive) return;
     final entry = widget.entry;
     if (_loading) return;
     _qualityPromptShown = false;
@@ -4320,6 +4336,7 @@ class _ReelViewState extends State<ReelView>
 
   @override
   Widget build(BuildContext context) {
+    if (widget.entry.isLive) return _buildLiveFeedCard(context);
     final entry = widget.entry;
     final controller = _controller;
     final rawVideoSize = controller != null && controller.value.isInitialized
@@ -4642,6 +4659,161 @@ class _ReelViewState extends State<ReelView>
             ),
           ),
       ],
+    );
+  }
+
+  Widget _buildLiveFeedCard(BuildContext context) {
+    final entry = widget.entry;
+    final live = entry.liveData ?? const <String, dynamic>{};
+    final title = entry.title.isNotEmpty ? entry.title : _text(live['title']);
+    final anchor =
+        entry.authorName.isNotEmpty ? entry.authorName : _text(live['anchor']);
+    final cover = entry.cover.isNotEmpty ? entry.cover : _text(live['cover']);
+    final online = _asInt(live['online']);
+    final onlineText = online >= 10000
+        ? '${(online / 10000).toStringAsFixed(1)}万'
+        : '$online';
+    final data = Map<String, dynamic>.from(live);
+    data['platform'] = 'douyin';
+    if (_text(data['room_id']).isEmpty) data['room_id'] = entry.id;
+    if (_text(data['title']).isEmpty) data['title'] = title;
+    if (_text(data['anchor']).isEmpty) data['anchor'] = anchor;
+    if (_text(data['cover']).isEmpty) data['cover'] = cover;
+    if (_text(data['avatar']).isEmpty) {
+      data['avatar'] = entry.authorAvatar;
+    }
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => widget.onOpenLive?.call(data),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (cover.isNotEmpty)
+            Image.network(
+              cover,
+              fit: BoxFit.cover,
+              cacheWidth: 1080,
+              headers: _imageHeaders('douyin'),
+              errorBuilder: (_, _, _) =>
+                  const ColoredBox(color: AppColors.black),
+            )
+          else
+            const ColoredBox(color: AppColors.black),
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Color(0x66000000),
+                  Color(0x22000000),
+                  Color(0xCC000000),
+                ],
+              ),
+            ),
+          ),
+          SafeArea(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 28),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.like,
+                        borderRadius: BorderRadius.circular(AppRadius.pill),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.live_tv_rounded,
+                            color: AppColors.white,
+                            size: 16,
+                          ),
+                          SizedBox(width: 5),
+                          Text(
+                            '直播中',
+                            style: TextStyle(
+                              color: AppColors.white,
+                              fontSize: AppTextSize.label,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    if (title.isNotEmpty)
+                      Text(
+                        title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: AppColors.white,
+                          fontSize: AppTextSize.title,
+                          fontWeight: FontWeight.w800,
+                          height: 1.3,
+                          shadows: [
+                            Shadow(blurRadius: 8, color: AppColors.black),
+                          ],
+                        ),
+                      ),
+                    const SizedBox(height: 8),
+                    Text(
+                      '${anchor.isEmpty ? '抖音主播' : '@$anchor'} · $onlineText 人在看',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: AppColors.white70,
+                        fontSize: AppTextSize.bodySmall,
+                      ),
+                    ),
+                    const SizedBox(height: 22),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.black.withValues(alpha: 0.55),
+                        borderRadius: BorderRadius.circular(AppRadius.pill),
+                        border: Border.all(
+                          color: AppColors.white.withValues(alpha: 0.25),
+                        ),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.play_circle_fill_rounded,
+                            color: AppColors.white,
+                            size: 22,
+                          ),
+                          SizedBox(width: 7),
+                          Text(
+                            '点击进入直播间',
+                            style: TextStyle(
+                              color: AppColors.white,
+                              fontSize: AppTextSize.body,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -6153,6 +6325,7 @@ class _FollowingFeedView extends StatefulWidget {
     this.onCommentsOpenChanged,
     this.onSearch,
     this.onOpenLogin,
+    this.onOpenLive,
   });
 
   final List<ReelEntry> items;
@@ -6164,6 +6337,7 @@ class _FollowingFeedView extends StatefulWidget {
   final ValueChanged<bool>? onCommentsOpenChanged;
   final Future<void> Function()? onSearch;
   final VoidCallback? onOpenLogin;
+  final ValueChanged<Map<String, dynamic>>? onOpenLive;
 
   @override
   State<_FollowingFeedView> createState() => _FollowingFeedViewState();
@@ -6260,6 +6434,7 @@ class _FollowingFeedViewState extends State<_FollowingFeedView> {
               onImmersiveChanged: widget.onImmersiveChanged,
               onSearch: widget.onSearch,
               onOpenLogin: widget.onOpenLogin,
+              onOpenLive: widget.onOpenLive,
               onCommentsOpenChanged: (open) {
                 if (mounted && _commentsOpen != open) {
                   setState(() => _commentsOpen = open);

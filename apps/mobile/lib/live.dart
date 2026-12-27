@@ -188,6 +188,7 @@ class LiveRoom {
       orientation: _asInt(json['orientation']),
       startedAt: _asInt(json['started_at']),
       webRid: _text(json['web_rid']),
+      hostUid: _text(json['host_uid'] ?? json['uid']),
     );
   }
 }
