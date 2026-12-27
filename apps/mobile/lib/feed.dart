@@ -4065,7 +4065,9 @@ class _ReelViewState extends State<ReelView>
       _longPressAction = null;
       _preLongSpeed = widget.speedController.speed.value;
     });
-    unawaited(HapticFeedback.lightImpact());
+    // A held 2x boost is a continuous gesture; use the lighter selection tick
+    // instead of a full impact so it does not feel like a notification buzz.
+    unawaited(HapticFeedback.selectionClick());
     widget.onImmersiveChanged?.call(true);
     unawaited(_applyBoostSpeed(controller));
     if (!controller.value.isPlaying) {
