@@ -637,6 +637,100 @@ List<UnifiedSearchItem> parseDouyuVideos(String raw, String keyword) {
   return out;
 }
 
+List<UnifiedSearchItem> parseHuyaSearch(String raw, String keyword) {
+  final decoded = asMap(jsonDecode(raw));
+  final out = <UnifiedSearchItem>[];
+  for (final item in asMapList(decoded['lives'])) {
+    final id = searchText(item['room_id'] ?? item['id']);
+    if (id.isEmpty) continue;
+    final title = searchTitle(searchText(item['title']));
+    final name = searchTitle(searchText(item['anchor'] ?? item['game_nick']));
+    final category = searchTitle(
+      searchText(item['category'] ?? item['gameName']),
+    );
+    out.add(
+      UnifiedSearchItem(
+        kind: 'live',
+        platform: 'huya',
+        id: id,
+        title: title.isEmpty ? name : title,
+        cover: searchUrl(item['cover']),
+        authorName: name,
+        authorAvatar: searchUrl(item['avatar']),
+        authorId: id,
+        authorUid: searchText(item['host_uid']),
+        live: true,
+        roomId: id,
+        online: searchInt(item['online']),
+        subtitle: category,
+        relevance: searchRelevance(keyword, [title, name, category]),
+      ),
+    );
+  }
+  for (final item in asMapList(decoded['users'])) {
+    final id = searchText(item['room_id'] ?? item['id']);
+    if (id.isEmpty) continue;
+    final name = searchTitle(searchText(item['title'] ?? item['anchor']));
+    final category = searchTitle(searchText(item['category']));
+    out.add(
+      UnifiedSearchItem(
+        kind: 'user',
+        platform: 'huya',
+        id: id,
+        title: name,
+        cover: searchUrl(item['cover']),
+        authorName: name,
+        authorAvatar: searchUrl(item['avatar']),
+        authorId: id,
+        authorUid: searchText(item['author_uid']),
+        live: item['live'] == true,
+        roomId: id,
+        online: searchInt(item['online']),
+        subtitle: searchText(item['subtitle']).isEmpty
+            ? category
+            : searchTitle(searchText(item['subtitle'])),
+        relevance: searchRelevance(keyword, [
+          name,
+          category,
+          searchText(item['subtitle']),
+        ]),
+      ),
+    );
+  }
+  return out;
+}
+
+List<UnifiedSearchItem> parseHuyaLiveList(String raw, String keyword) {
+  final decoded = asMap(jsonDecode(raw));
+  final out = <UnifiedSearchItem>[];
+  for (final item in asMapList(decoded['items'])) {
+    final id = searchText(item['room_id']);
+    if (id.isEmpty) continue;
+    final title = searchTitle(searchText(item['title']));
+    final name = searchTitle(searchText(item['anchor']));
+    final relevance = searchRelevance(keyword, [title, name]);
+    if (relevance == 0) continue;
+    out.add(
+      UnifiedSearchItem(
+        kind: 'live',
+        platform: 'huya',
+        id: id,
+        title: title.isEmpty ? name : title,
+        cover: searchUrl(item['cover']),
+        authorName: name,
+        authorAvatar: searchUrl(item['avatar']),
+        authorId: id,
+        authorUid: searchText(item['host_uid']),
+        live: true,
+        roomId: id,
+        online: searchInt(item['online']),
+        relevance: relevance,
+      ),
+    );
+  }
+  return out;
+}
+
 void sortUnifiedPeople(List<UnifiedSearchItem> items) {
   items.sort((a, b) {
     final byRelevance = b.relevance.compareTo(a.relevance);

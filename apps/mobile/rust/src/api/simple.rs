@@ -545,6 +545,11 @@ pub async fn huya_live_list_json(page: u32) -> Result<String, String> {
 }
 
 #[flutter_rust_bridge::frb]
+pub async fn huya_search_json(keyword: String) -> Result<String, String> {
+    archipelago_core::huya::search_json(keyword).await
+}
+
+#[flutter_rust_bridge::frb]
 pub async fn huya_live_room_json(room_id: String) -> Result<String, String> {
     archipelago_core::huya::live_room_json(room_id).await
 }

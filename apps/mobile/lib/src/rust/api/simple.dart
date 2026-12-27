@@ -568,6 +568,9 @@ Future<String> douyuLiveListJson({required int page}) =>
 Future<String> huyaLiveListJson({required int page}) =>
     RustLib.instance.api.crateApiSimpleHuyaLiveListJson(page: page);
 
+Future<String> huyaSearchJson({required String keyword}) =>
+    RustLib.instance.api.crateApiSimpleHuyaSearchJson(keyword: keyword);
+
 Future<String> huyaLiveRoomJson({required String roomId}) =>
     RustLib.instance.api.crateApiSimpleHuyaLiveRoomJson(roomId: roomId);
 

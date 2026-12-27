@@ -91,6 +91,33 @@ void main() {
     expect(items.first.roomId, '1');
   });
 
+  test('parses Huya search lives and hosts', () {
+    final items = parseHuyaSearch(
+      '{"lives":[{"platform":"huya","kind":"live","id":"333003","room_id":"333003","host_uid":"2367547387","title":"大战开始咯","anchor":"Zz1tai姿态","avatar":"https://a","cover":"https://c","online":3816777,"category":"英雄联盟","live":true}],"users":[{"platform":"huya","kind":"user","id":"660000","room_id":"660000","author_uid":"1346609715","title":"虎牙英雄联盟赛事","anchor":"虎牙英雄联盟赛事","avatar":"https://b","cover":"https://b","live":true,"online":17942310,"category":"英雄联盟","subtitle":"英雄联盟官方赛事直播"}]}',
+      '英雄联盟',
+    );
+    expect(items, hasLength(2));
+    final live = items.firstWhere((item) => item.kind == 'live');
+    expect(live.platform, 'huya');
+    expect(live.roomId, '333003');
+    expect(live.online, 3816777);
+    expect(live.authorName, 'Zz1tai姿态');
+    final user = items.firstWhere((item) => item.kind == 'user');
+    expect(user.roomId, '660000');
+    expect(user.live, isTrue);
+    expect(user.authorAvatar, 'https://b');
+  });
+
+  test('Huya live list fallback filters by keyword', () {
+    final items = parseHuyaLiveList(
+      '{"items":[{"platform":"huya","room_id":"1","title":"LOL room","anchor":"a","online":10},{"platform":"huya","room_id":"2","title":"other","anchor":"b"}]}',
+      'lol',
+    );
+    expect(items, hasLength(1));
+    expect(items.first.platform, 'huya');
+    expect(items.first.roomId, '1');
+  });
+
   test('ranking prefers exact match and live on ties', () {
     final items = [
       const UnifiedSearchItem(

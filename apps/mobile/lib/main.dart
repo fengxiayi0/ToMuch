@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/material.dart';
 
 import 'app_page_route_tracker.dart';
+
 import 'package:flutter/services.dart';
 
 import 'bilibili_pgc.dart';
@@ -185,9 +186,9 @@ class _HomeShellState extends State<HomeShell> {
     final room = LiveRoom.fromMap(data);
     if (room.roomId.isEmpty) return;
     if (ModalRoute.of(context)?.isCurrent != true) return;
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => LiveRoomPage(room: room)),
-    );
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => LiveRoomPage(room: room)));
   }
 
   @override
@@ -1054,6 +1055,7 @@ class _SearchPageState extends State<SearchPage> {
     'bilibili': SearchSectionState(),
     'douyin': SearchSectionState(),
     'douyu': SearchSectionState(),
+    'huya': SearchSectionState(),
   };
 
   @override
@@ -1126,6 +1128,7 @@ class _SearchPageState extends State<SearchPage> {
     unawaited(_loadBilibili(id, keyword));
     unawaited(_loadDouyin(id, keyword));
     unawaited(_loadDouyu(id, keyword));
+    unawaited(_loadHuya(id, keyword));
   }
 
   void _retryPlatform(String platform) {
@@ -1149,6 +1152,8 @@ class _SearchPageState extends State<SearchPage> {
         unawaited(_loadDouyin(_requestId, _keyword));
       case 'douyu':
         unawaited(_loadDouyu(_requestId, _keyword));
+      case 'huya':
+        unawaited(_loadHuya(_requestId, _keyword));
     }
   }
 
@@ -1359,6 +1364,65 @@ class _SearchPageState extends State<SearchPage> {
     });
   }
 
+  Future<void> _loadHuya(int id, String keyword) async {
+    final section = _sections['huya']!;
+    final errors = <String>[];
+    final users = <UnifiedSearchItem>[];
+    final lives = <UnifiedSearchItem>[];
+    try {
+      final parsed = parseHuyaSearch(
+        await huyaSearchJson(keyword: keyword),
+        keyword,
+      );
+      users.addAll(parsed.where((item) => item.kind == 'user'));
+      lives.addAll(parsed.where((item) => item.kind == 'live'));
+    } catch (_) {
+      errors.add('搜索');
+    }
+    if (lives.isEmpty && users.isEmpty) {
+      // The search index occasionally rate-limits; the public live list still
+      // lets a matching Huya room show up in search.
+      try {
+        for (var page = 1; page <= 3; page++) {
+          final parsed = parseHuyaLiveList(
+            await huyaLiveListJson(page: page),
+            keyword,
+          );
+          lives.addAll(parsed);
+        }
+        for (final live in lives) {
+          users.add(
+            UnifiedSearchItem(
+              kind: 'user',
+              platform: 'huya',
+              id: live.authorId,
+              title: live.authorName,
+              cover: live.authorAvatar,
+              authorName: live.authorName,
+              authorAvatar: live.authorAvatar,
+              authorId: live.authorId,
+              authorUid: live.authorUid,
+              live: true,
+              roomId: live.roomId,
+              online: live.online,
+              relevance: live.relevance,
+            ),
+          );
+        }
+        if (lives.isNotEmpty) errors.clear();
+      } catch (_) {}
+    }
+    if (!mounted || id != _requestId) return;
+    setState(() {
+      section
+        ..users.addAll(_uniqueSearchItems(users))
+        ..lives.addAll(_uniqueSearchItems(lives))
+        ..error = errors.isEmpty ? null : '${errors.join('、')}请求失败'
+        ..loading = false
+        ..completed = true;
+    });
+  }
+
   String _sortLabel(_SearchSort sort) {
     switch (sort) {
       case _SearchSort.relevance:
@@ -1412,6 +1476,14 @@ class _SearchPageState extends State<SearchPage> {
     if (item.live && item.roomId.isNotEmpty) {
       final matched = _findLiveForUser(item);
       await _openLive(matched ?? item);
+      return;
+    }
+    if (item.platform == 'huya') {
+      if (item.roomId.isNotEmpty) {
+        await _openLive(item);
+      } else {
+        _searchNotice('虎牙主播暂不支持主页');
+      }
       return;
     }
     if (item.platform == 'bilibili' || item.platform == 'douyin') {
@@ -1574,7 +1646,7 @@ class _SearchPageState extends State<SearchPage> {
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
           child: Text(
-            '聚合搜索 · B站 / 抖音 / 斗鱼',
+            '聚合搜索 · B站 / 抖音 / 斗鱼 / 虎牙',
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
@@ -1715,7 +1787,7 @@ class _SearchPageState extends State<SearchPage> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
             child: Text(
-              '输入关键词后同时搜索三个平台；B站支持视频、番剧、影视与直播，各平台独立加载，单个平台失败不影响其他结果。',
+              '输入关键词后同时搜索 B站 / 抖音 / 斗鱼 / 虎牙；B站支持视频、番剧、影视与直播，虎牙支持直播与主播，各平台独立加载，单个平台失败不影响其他结果。',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
                 height: 1.5,
@@ -1751,7 +1823,7 @@ class _SearchPageState extends State<SearchPage> {
           ),
         ],
         if (_kindFilter != _SearchKindFilter.user)
-          for (final platform in const ['bilibili', 'douyin', 'douyu'])
+          for (final platform in const ['bilibili', 'douyin', 'douyu', 'huya'])
             _buildPlatformSection(platform),
         if (_started && allDone && !anyContent)
           Padding(
@@ -1759,7 +1831,7 @@ class _SearchPageState extends State<SearchPage> {
             child: Center(
               child: Text(
                 _kindFilter == _SearchKindFilter.all
-                    ? '三个平台暂时都没有找到相关内容，换个关键词试试。'
+                    ? '四个平台暂时都没有找到相关内容，换个关键词试试。'
                     : '当前筛选下没有结果，换个分类或关键词试试。',
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodyMedium?.copyWith(
@@ -1956,9 +2028,13 @@ class _SearchPageState extends State<SearchPage> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  platform == 'bilibili'
-                      ? 'B站结果'
-                      : (platform == 'douyin' ? '抖音结果' : '斗鱼结果'),
+                  switch (platform) {
+                    'bilibili' => 'B站结果',
+                    'douyin' => '抖音结果',
+                    'douyu' => '斗鱼结果',
+                    'huya' => '虎牙结果',
+                    _ => '搜索结果',
+                  },
                   style: theme.textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.w800,
                   ),

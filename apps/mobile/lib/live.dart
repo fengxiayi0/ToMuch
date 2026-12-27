@@ -41,6 +41,7 @@ String _text(Object? value) => value == null ? '' : value.toString();
 String _liveFilterFromSetting(String value) {
   if (value == 'bilibili') return 'bilibili';
   if (value == 'douyin') return 'douyin';
+  if (value == 'douyu') return 'douyu';
   if (value == 'huya') return 'huya';
   return 'all';
 }
@@ -580,9 +581,9 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
     final seen = <String>{};
     final lists = [
       _biliRooms.where((room) => seen.add('bilibili:${room.roomId}')).toList(),
+      _huyaRooms.where((room) => seen.add('huya:${room.roomId}')).toList(),
       _douyinRooms.where((room) => seen.add('douyin:${room.roomId}')).toList(),
       _douyuRooms.where((room) => seen.add('douyu:${room.roomId}')).toList(),
-      _huyaRooms.where((room) => seen.add('huya:${room.roomId}')).toList(),
     ];
     final out = <LiveRoom>[];
     var index = 0;
@@ -652,23 +653,17 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
             AppSpacing.lg,
             AppSpacing.sm,
           ),
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                _filterChip('跟随设置', 'settings'),
-                const SizedBox(width: AppSpacing.xs),
-                _filterChip('全部', 'all'),
-                const SizedBox(width: AppSpacing.xs),
-                _filterChip('B站', 'bilibili'),
-                const SizedBox(width: AppSpacing.xs),
-                _filterChip('抖音', 'douyin'),
-                const SizedBox(width: AppSpacing.xs),
-                _filterChip('斗鱼', 'douyu'),
-                const SizedBox(width: AppSpacing.xs),
-                _filterChip('虎牙', 'huya'),
-              ],
-            ),
+          child: Wrap(
+            spacing: AppSpacing.xs,
+            runSpacing: AppSpacing.xs,
+            children: [
+              _filterChip('跟随设置', 'settings'),
+              _filterChip('全部', 'all'),
+              _filterChip('B站', 'bilibili'),
+              _filterChip('抖音', 'douyin'),
+              _filterChip('斗鱼', 'douyu'),
+              _filterChip('虎牙', 'huya'),
+            ],
           ),
         ),
         if (_loading) const LinearProgressIndicator(minHeight: 2),
@@ -1036,6 +1031,7 @@ class _LiveRoomPageState extends State<LiveRoomPage>
   String _douyinCursor = '';
   String _douyinInternalExt = '';
   int _liveGeneration = 0;
+  int _huyaAutoRetries = 0;
   ModalRoute<void>? _liveRoute;
   bool _routeActive = true;
   bool _appActive = true;
@@ -1241,6 +1237,7 @@ class _LiveRoomPageState extends State<LiveRoomPage>
         return;
       }
       await controller.play();
+      if (widget.room.platform == 'huya') _huyaAutoRetries = 0;
       if (!mounted ||
           generation != _liveGeneration ||
           !identical(_controller, controller)) {
@@ -1277,6 +1274,15 @@ class _LiveRoomPageState extends State<LiveRoomPage>
       }
     } catch (e) {
       if (!mounted || generation != _liveGeneration) return;
+      if (widget.room.platform == 'huya' && _huyaAutoRetries < 1) {
+        // Huya's CDN is occasionally slow to warm a freshly signed HLS line;
+        // one silent re-resolve avoids showing a spurious 404 on first open.
+        _huyaAutoRetries++;
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+        if (!mounted || generation != _liveGeneration) return;
+        unawaited(_start());
+        return;
+      }
       setState(() {
         _loading = false;
         _error = _short(e);

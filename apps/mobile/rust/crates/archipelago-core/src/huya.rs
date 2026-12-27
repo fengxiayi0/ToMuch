@@ -6,6 +6,8 @@
 
 use std::time::Duration;
 
+use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
+
 use serde_json::{json, Value};
 
 const UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -151,6 +153,93 @@ pub async fn live_list_json(page: u32) -> Result<String, String> {
         "next": if has_more { (page + 1).to_string() } else { String::new() },
     })
     .to_string())
+}
+
+/// Search Huya's public search endpoint. Returns live rooms (`lives`) and host
+/// results (`users`) normalized for the app's unified search UI.
+pub async fn search_json(keyword: String) -> Result<String, String> {
+    let keyword = keyword.trim();
+    if keyword.is_empty() {
+        return Err("搜索关键词不能为空".to_string());
+    }
+    let query = utf8_percent_encode(keyword, NON_ALPHANUMERIC).to_string();
+    let url = format!(
+        "https://search.cdn.huya.com/?m=Search&do=getSearchContent&q={query}&uid=0&v=4&typ=-5&livestate=0&rows=40"
+    );
+    let value = get_json(&url).await?;
+    if value["responseHeader"]["status"].as_i64() != Some(0) {
+        return Err(format!(
+            "huya search: status={}",
+            value["responseHeader"]["status"]
+        ));
+    }
+    let response = &value["response"];
+
+    let mut lives = Vec::new();
+    if let Some(rows) = response["3"]["docs"].as_array() {
+        for row in rows {
+            let room_id = text(&row["room_id"]);
+            if room_id.is_empty() {
+                continue;
+            }
+            let game = text(&row["gameName"]);
+            let name = text(&row["game_nick"]);
+            let mut title = text(&row["game_roomName"]);
+            if title.is_empty() {
+                title = text(&row["game_introduction"]);
+            }
+            if title.is_empty() {
+                title = game.clone();
+            }
+            if title.is_empty() {
+                title = name.clone();
+            }
+            lives.push(json!({
+                "platform": "huya",
+                "kind": "live",
+                "id": room_id,
+                "room_id": room_id,
+                "host_uid": text(&row["uid"]),
+                "title": title,
+                "anchor": name,
+                "avatar": normalize_image_url(&text(&row["game_imgUrl"])),
+                "cover": normalize_image_url(&text(&row["game_screenshot"])),
+                "online": parse_count(&row["game_total_count"]),
+                "category": game,
+                "live": true,
+            }));
+        }
+    }
+
+    let mut users = Vec::new();
+    if let Some(rows) = response["1"]["docs"].as_array() {
+        for row in rows {
+            let room_id = text(&row["room_id"]);
+            if room_id.is_empty() {
+                continue;
+            }
+            let name = text(&row["game_nick"]);
+            let live_intro = text(&row["live_intro"]);
+            let avatar = normalize_image_url(&text(&row["game_avatarUrl180"]));
+            users.push(json!({
+                "platform": "huya",
+                "kind": "user",
+                "id": room_id,
+                "room_id": room_id,
+                "author_uid": text(&row["uid"]),
+                "title": name,
+                "anchor": name,
+                "avatar": avatar.clone(),
+                "cover": avatar,
+                "live": row["gameLiveOn"].as_bool().unwrap_or(false),
+                "online": parse_count(&row["game_activityCount"]),
+                "category": text(&row["game_name"]),
+                "subtitle": live_intro,
+            }));
+        }
+    }
+
+    Ok(json!({"lives": lives, "users": users}).to_string())
 }
 
 /// Resolve one Huya room to an anonymous HLS play URL.
