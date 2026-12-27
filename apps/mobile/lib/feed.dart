@@ -2934,6 +2934,7 @@ class _ReelViewState extends State<ReelView>
   Offset? _primaryDownPosition;
   bool _commentsOpen = false;
   bool _commentsExpanded = false;
+  bool _commentsSheetMounted = false;
   Timer? _commentPrefetchTimer;
   bool _titleExpanded = false;
   bool _startedLocked = false;
@@ -4294,12 +4295,14 @@ class _ReelViewState extends State<ReelView>
     setState(() {
       _commentsOpen = true;
       _commentsExpanded = false;
+      _commentsSheetMounted = true;
     });
     widget.onCommentsOpenChanged?.call(true);
   }
 
   void _closeComments() {
     if (!_commentsOpen) return;
+    FocusScope.of(context).unfocus();
     setState(() {
       _commentsOpen = false;
       _commentsExpanded = false;
@@ -4606,28 +4609,35 @@ class _ReelViewState extends State<ReelView>
           padding: EdgeInsets.only(bottom: _commentsOpen ? commentsHeight : 0),
           child: video,
         ),
-        if (_commentsOpen)
-          AnimatedPositioned(
-            duration: const Duration(milliseconds: 260),
-            curve: Curves.easeOutCubic,
+        // Keep the sheet mounted after its first open so expanded reply
+        // threads, loaded pages, draft text and scroll position survive
+        // closing comments to watch the video and opening them again.
+        if (_commentsSheetMounted)
+          Positioned(
             left: 0,
             right: 0,
             bottom: 0,
             height: commentsHeight,
-            child: RepaintBoundary(
-              child: Padding(
-                padding: EdgeInsets.only(bottom: keyboardInset),
-                child: GlassPanel(
-                  borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(AppRadius.sheetLarge),
-                  ),
-                  blur: 30,
-                  child: CommentsSheet(
-                    item: widget.entry,
-                    onClose: _closeComments,
-                    onOpenLogin: widget.onOpenLogin,
-                    onToggleExpand: _toggleCommentsExpanded,
-                    expanded: _commentsExpanded,
+            child: Offstage(
+              offstage: !_commentsOpen,
+              child: IgnorePointer(
+                ignoring: !_commentsOpen,
+                child: RepaintBoundary(
+                  child: Padding(
+                    padding: EdgeInsets.only(bottom: keyboardInset),
+                    child: GlassPanel(
+                      borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(AppRadius.sheetLarge),
+                      ),
+                      blur: 30,
+                      child: CommentsSheet(
+                        item: widget.entry,
+                        onClose: _closeComments,
+                        onOpenLogin: widget.onOpenLogin,
+                        onToggleExpand: _toggleCommentsExpanded,
+                        expanded: _commentsExpanded,
+                      ),
+                    ),
                   ),
                 ),
               ),
