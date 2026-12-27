@@ -4294,7 +4294,6 @@ class _ReelViewState extends State<ReelView>
     _cancelCommentPrefetch();
     setState(() {
       _commentsOpen = true;
-      _commentsExpanded = false;
       _commentsSheetMounted = true;
     });
     widget.onCommentsOpenChanged?.call(true);
@@ -4305,7 +4304,6 @@ class _ReelViewState extends State<ReelView>
     FocusScope.of(context).unfocus();
     setState(() {
       _commentsOpen = false;
-      _commentsExpanded = false;
     });
     widget.onCommentsOpenChanged?.call(false);
     _scheduleCommentPrefetch();
