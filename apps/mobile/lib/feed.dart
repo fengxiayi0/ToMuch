@@ -7,6 +7,7 @@ import 'dart:io';
 
 import 'package:archipelago/src/rust/api/simple.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -54,9 +55,11 @@ Future<void> _notifyVideoSpeedBoost(bool begin, [double base = 1.0]) async {
 /// when no ReelView long press already took ownership, and it routes the boost
 /// to the currently active video rather than the page under the finger.
 class _FeedHoldFallback extends StatefulWidget {
-  const _FeedHoldFallback({required this.child});
+  const _FeedHoldFallback({required this.child, this.physics, this.controller});
 
   final Widget child;
+  final _DouyinPageScrollPhysics? physics;
+  final PageController? controller;
 
   @override
   State<_FeedHoldFallback> createState() => _FeedHoldFallbackState();
@@ -69,6 +72,9 @@ class _FeedHoldFallbackState extends State<_FeedHoldFallback> {
   Offset? _start;
   Timer? _timer;
   _ReelViewState? _target;
+  int? _dragPointer;
+  Offset? _dragStart;
+  double _dragViewport = 0;
 
   @override
   void dispose() {
@@ -77,6 +83,20 @@ class _FeedHoldFallbackState extends State<_FeedHoldFallback> {
   }
 
   void _pointerDown(PointerDownEvent event) {
+    // Always start a fresh drag snapshot. A missed pointer-up must never leave
+    // the previous swipe's direction/start page driving the next snap.
+    _dragPointer = event.pointer;
+    _dragStart = event.position;
+    _dragViewport = MediaQuery.sizeOf(context).height;
+    final controller = widget.controller;
+    final physics = widget.physics;
+    if (physics != null) {
+      physics.dragState.pointerProgress = 0;
+      if (controller != null && controller.hasClients) {
+        physics.dragState.startPage =
+            controller.page ?? controller.initialPage.toDouble();
+      }
+    }
     if (_pointer != null) return;
     final width = MediaQuery.sizeOf(context).width;
     final x = event.position.dx;
@@ -87,6 +107,14 @@ class _FeedHoldFallbackState extends State<_FeedHoldFallback> {
   }
 
   void _pointerMove(PointerMoveEvent event) {
+    if (event.pointer == _dragPointer &&
+        _dragStart != null &&
+        _dragViewport > 0) {
+      final offset = event.position - _dragStart!;
+      if (offset.dy.abs() > offset.dx.abs()) {
+        widget.physics?.dragState.pointerProgress = -offset.dy / _dragViewport;
+      }
+    }
     if (event.pointer != _pointer || _start == null) return;
     if (_target != null) {
       _target!._updateSpeedBoostDragFromExternal(
@@ -109,10 +137,18 @@ class _FeedHoldFallbackState extends State<_FeedHoldFallback> {
   }
 
   void _pointerUp(PointerUpEvent event) {
+    if (event.pointer == _dragPointer) {
+      _dragPointer = null;
+      _dragStart = null;
+    }
     if (event.pointer == _pointer) _finish();
   }
 
   void _pointerCancel(PointerCancelEvent event) {
+    if (event.pointer == _dragPointer) {
+      _dragPointer = null;
+      _dragStart = null;
+    }
     if (event.pointer == _pointer) _finish();
   }
 
@@ -139,6 +175,83 @@ class _FeedHoldFallbackState extends State<_FeedHoldFallback> {
       onPointerUp: _pointerUp,
       onPointerCancel: _pointerCancel,
       child: widget.child,
+    );
+  }
+}
+
+/// Short-video paging tuned to match Douyin: a drag of 9% of the viewport
+/// commits to the next page, a fast flick needs only 4%, and the release snaps
+/// with a short critically-damped spring instead of waiting for 50%.
+/// The drag start page is shared across physics clones so a small downward drag
+/// resolves to the previous page rather than to the nearest page.
+class _DouyinPageDragState {
+  double? startPage;
+  double pointerProgress = 0;
+}
+
+class _DouyinPageScrollPhysics extends PageScrollPhysics {
+  const _DouyinPageScrollPhysics({super.parent, required this.dragState});
+
+  final _DouyinPageDragState dragState;
+
+  static const double distanceThreshold = 0.09;
+  static const double fastDistanceThreshold = 0.04;
+  static const double flingVelocity = 420;
+  static final SpringDescription _snapSpring =
+      SpringDescription.withDampingRatio(
+        mass: 1.0,
+        stiffness: 520.0,
+        ratio: 1.0,
+      );
+
+  @override
+  _DouyinPageScrollPhysics applyTo(ScrollPhysics? ancestor) {
+    return _DouyinPageScrollPhysics(
+      parent: buildParent(ancestor),
+      dragState: dragState,
+    );
+  }
+
+  @override
+  Simulation? createBallisticSimulation(
+    ScrollMetrics position,
+    double velocity,
+  ) {
+    if (position.outOfRange) {
+      return super.createBallisticSimulation(position, velocity);
+    }
+    final viewport = position.viewportDimension;
+    if (viewport <= 0) {
+      return super.createBallisticSimulation(position, velocity);
+    }
+    final page = position.pixels / viewport;
+    final pointerDelta = dragState.pointerProgress;
+    final delta = page - (dragState.startPage ?? page.roundToDouble());
+    final dragDelta = pointerDelta == 0 ? delta : pointerDelta;
+    var target = page.roundToDouble();
+    final distanceTrigger = dragDelta.abs() >= distanceThreshold;
+    final flickTrigger =
+        dragDelta.abs() >= fastDistanceThreshold &&
+        velocity.abs() >= flingVelocity;
+    if (distanceTrigger || flickTrigger) {
+      // page is the visual page position at release; direction comes from the
+      // finger, so a small downward drag from page N lands on N-1 even when
+      // the PageView position is already closer to N.
+      target = dragDelta > 0
+          ? page.floorToDouble() + 1
+          : page.ceilToDouble() - 1;
+    }
+    final targetPixels = (target * viewport).clamp(
+      position.minScrollExtent,
+      position.maxScrollExtent,
+    );
+    if ((targetPixels - position.pixels).abs() < 0.5) return null;
+    return ScrollSpringSimulation(
+      _snapSpring,
+      position.pixels,
+      targetPixels,
+      velocity,
+      tolerance: toleranceFor(position),
     );
   }
 }
@@ -1444,6 +1557,10 @@ class FeedPage extends StatefulWidget {
 
 class _FeedPageState extends State<FeedPage> {
   PageController _pageController = PageController();
+  final _DouyinPageDragState _pageDragState = _DouyinPageDragState();
+  late final _DouyinPageScrollPhysics _pagePhysics = _DouyinPageScrollPhysics(
+    dragState: _pageDragState,
+  );
   final _speedController = PlaybackSpeedController();
   final ValueNotifier<int> _activeIndex = ValueNotifier<int>(0);
   final ValueNotifier<int> _closeCommentsSignal = ValueNotifier<int>(0);
@@ -2410,6 +2527,8 @@ class _FeedPageState extends State<FeedPage> {
                     : _nativeVideoPager
                     ? _buildNativeVideoPager()
                     : _FeedHoldFallback(
+                        physics: _pagePhysics,
+                        controller: _pageController,
                         child: PageView.builder(
                           key: ValueKey(_generation),
                           controller: _pageController,
@@ -2420,7 +2539,7 @@ class _FeedPageState extends State<FeedPage> {
                               _commentsOpen ||
                                   videoRenderPolicy.needsRawPageSwipes
                               ? const NeverScrollableScrollPhysics()
-                              : null,
+                              : _pagePhysics,
                           // Build N pages on both sides so previous/next ReelViews
                           // can prepare their players before the user swipes.
                           scrollCacheExtent: ScrollCacheExtent.viewport(
@@ -6568,6 +6687,10 @@ class _FollowingFeedView extends StatefulWidget {
 
 class _FollowingFeedViewState extends State<_FollowingFeedView> {
   late final PageController _controller;
+  final _DouyinPageDragState _pageDragState = _DouyinPageDragState();
+  late final _DouyinPageScrollPhysics _pagePhysics = _DouyinPageScrollPhysics(
+    dragState: _pageDragState,
+  );
   final ValueNotifier<int> _activeIndex = ValueNotifier<int>(0);
   bool _commentsOpen = false;
   int _current = 0;
@@ -6622,6 +6745,8 @@ class _FollowingFeedViewState extends State<_FollowingFeedView> {
   @override
   Widget build(BuildContext context) {
     return _FeedHoldFallback(
+      physics: _pagePhysics,
+      controller: _controller,
       child: PageView.builder(
         controller: _controller,
         clipBehavior: Clip.none,
@@ -6629,7 +6754,7 @@ class _FollowingFeedViewState extends State<_FollowingFeedView> {
         allowImplicitScrolling: true,
         physics: _commentsOpen || videoRenderPolicy.needsRawPageSwipes
             ? const NeverScrollableScrollPhysics()
-            : null,
+            : _pagePhysics,
         scrollCacheExtent: ScrollCacheExtent.viewport(_preloadAhead.toDouble()),
         itemCount: widget.items.length,
         onPageChanged: (index) {
@@ -6697,6 +6822,10 @@ class ReelPagerPage extends StatefulWidget {
 
 class _ReelPagerPageState extends State<ReelPagerPage> {
   late final PageController _controller;
+  final _DouyinPageDragState _pageDragState = _DouyinPageDragState();
+  late final _DouyinPageScrollPhysics _pagePhysics = _DouyinPageScrollPhysics(
+    dragState: _pageDragState,
+  );
   final _speedController = PlaybackSpeedController();
   final ValueNotifier<int> _activeIndex = ValueNotifier<int>(0);
   final ValueNotifier<int> _closeCommentsSignal = ValueNotifier<int>(0);
@@ -6768,6 +6897,8 @@ class _ReelPagerPageState extends State<ReelPagerPage> {
           body: Stack(
             children: [
               _FeedHoldFallback(
+                physics: _pagePhysics,
+                controller: _controller,
                 child: PageView.builder(
                   controller: _controller,
                   clipBehavior: Clip.none,
@@ -6775,7 +6906,7 @@ class _ReelPagerPageState extends State<ReelPagerPage> {
                   allowImplicitScrolling: true,
                   physics: _commentsOpen || videoRenderPolicy.needsRawPageSwipes
                       ? const NeverScrollableScrollPhysics()
-                      : null,
+                      : _pagePhysics,
                   scrollCacheExtent: ScrollCacheExtent.viewport(
                     _preloadAhead.toDouble(),
                   ),
