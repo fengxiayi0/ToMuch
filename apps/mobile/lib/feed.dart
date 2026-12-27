@@ -3373,6 +3373,7 @@ class _ReelViewState extends State<ReelView>
         _maybeShowQualityFallback();
       }
     } else {
+      _resetCommentsForVideoSwitch();
       final controller = _controller;
       if (controller != null && controller.value.isInitialized) {
         unawaited(controller.pause());
@@ -4395,6 +4396,24 @@ class _ReelViewState extends State<ReelView>
     });
     widget.onCommentsOpenChanged?.call(false);
     _scheduleCommentPrefetch();
+  }
+
+  /// Comments keep their loaded pages, expanded replies, scroll position and
+  /// draft only while the same video stays mounted. Leaving the video (swipe,
+  /// channel switch, auto-next, tab switch) invalidates that memory; returning
+  /// to the same entry must start from a fresh first page.
+  void _resetCommentsForVideoSwitch() {
+    if (!_commentsOpen && !_commentsSheetMounted && !_commentsExpanded) return;
+    final wasOpen = _commentsOpen;
+    _commentsOpen = false;
+    _commentsSheetMounted = false;
+    _commentsExpanded = false;
+    if (wasOpen) {
+      if (mounted) FocusScope.of(context).unfocus();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.onCommentsOpenChanged?.call(false);
+      });
+    }
   }
 
   void _toggleCommentsExpanded() {
