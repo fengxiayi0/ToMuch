@@ -47,6 +47,117 @@ Future<void> _notifyVideoSpeedBoost(bool begin, [double base = 1.0]) async {
   }
 }
 
+/// Raw-pointer fallback for a long press that starts while the PageView is
+/// still snapping after a swipe. The long-press gesture recognizer loses to
+/// the PageView drag recognizer in that window, so no ReelView receives
+/// onLongPressStart; a listener still gets the raw pointers. This only fires
+/// when no ReelView long press already took ownership, and it routes the boost
+/// to the currently active video rather than the page under the finger.
+class _FeedHoldFallback extends StatefulWidget {
+  const _FeedHoldFallback({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_FeedHoldFallback> createState() => _FeedHoldFallbackState();
+}
+
+class _FeedHoldFallbackState extends State<_FeedHoldFallback> {
+  static const _holdDelay = Duration(milliseconds: 620);
+
+  int? _pointer;
+  Offset? _start;
+  Timer? _timer;
+  _ReelViewState? _target;
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  void _pointerDown(PointerDownEvent event) {
+    if (_pointer != null) return;
+    final width = MediaQuery.sizeOf(context).width;
+    final x = event.position.dx;
+    if (x > width * 0.2 && x < width * 0.8) return;
+    _pointer = event.pointer;
+    _start = event.position;
+    _timer = Timer(_holdDelay, _fire);
+  }
+
+  void _pointerMove(PointerMoveEvent event) {
+    if (event.pointer != _pointer || _start == null) return;
+    if (_target != null) {
+      _target!._updateSpeedBoostDragFromExternal(
+        event.position.dy - _start!.dy,
+      );
+      return;
+    }
+    if ((event.position - _start!).distance > 22) {
+      _cancel();
+    }
+  }
+
+  void _fire() {
+    _timer = null;
+    if (_pointer == null) return;
+    final target = _currentActiveVideoReelState();
+    if (target == null) return;
+    _target = target;
+    target._beginSpeedBoostFromExternal();
+  }
+
+  void _pointerUp(PointerUpEvent event) {
+    if (event.pointer == _pointer) _finish();
+  }
+
+  void _pointerCancel(PointerCancelEvent event) {
+    if (event.pointer == _pointer) _finish();
+  }
+
+  void _cancel() {
+    _timer?.cancel();
+    _timer = null;
+    _pointer = null;
+    _start = null;
+  }
+
+  void _finish() {
+    _cancel();
+    final target = _target;
+    _target = null;
+    target?._endSpeedBoostFromExternal();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: _pointerDown,
+      onPointerMove: _pointerMove,
+      onPointerUp: _pointerUp,
+      onPointerCancel: _pointerCancel,
+      child: widget.child,
+    );
+  }
+}
+
+final Set<_ReelViewState> _activeReelStates = <_ReelViewState>{};
+
+_ReelViewState? _currentActiveVideoReelState() {
+  _ReelViewState? candidate;
+  for (final state in _activeReelStates) {
+    if (state.mounted &&
+        state.widget.active &&
+        !state.widget.entry.isLive &&
+        !state._pageRouteCovered) {
+      candidate = state;
+    }
+  }
+  return candidate;
+}
+
 double _rootBottomInset(BuildContext context) =>
     MediaQueryData.fromView(View.of(context)).viewPadding.bottom;
 
@@ -2298,78 +2409,82 @@ class _FeedPageState extends State<FeedPage> {
                     ? _buildEmptyState()
                     : _nativeVideoPager
                     ? _buildNativeVideoPager()
-                    : PageView.builder(
-                        key: ValueKey(_generation),
-                        controller: _pageController,
-                        clipBehavior: Clip.none,
-                        scrollDirection: Axis.vertical,
-                        allowImplicitScrolling: _preloadAhead > 0,
-                        physics:
-                            _commentsOpen ||
-                                videoRenderPolicy.needsRawPageSwipes
-                            ? const NeverScrollableScrollPhysics()
-                            : null,
-                        // Build N pages on both sides so previous/next ReelViews
-                        // can prepare their players before the user swipes.
-                        scrollCacheExtent: ScrollCacheExtent.viewport(
-                          _preloadAhead.toDouble(),
+                    : _FeedHoldFallback(
+                        child: PageView.builder(
+                          key: ValueKey(_generation),
+                          controller: _pageController,
+                          clipBehavior: Clip.none,
+                          scrollDirection: Axis.vertical,
+                          allowImplicitScrolling: _preloadAhead > 0,
+                          physics:
+                              _commentsOpen ||
+                                  videoRenderPolicy.needsRawPageSwipes
+                              ? const NeverScrollableScrollPhysics()
+                              : null,
+                          // Build N pages on both sides so previous/next ReelViews
+                          // can prepare their players before the user swipes.
+                          scrollCacheExtent: ScrollCacheExtent.viewport(
+                            _preloadAhead.toDouble(),
+                          ),
+                          itemCount: _items.length,
+                          onPageChanged: (index) {
+                            _activeIndex.value = index;
+                            setState(() => _current = index);
+                            _saveQueue();
+                            if (index >= _items.length - 6) {
+                              _loadMore();
+                            }
+                          },
+                          itemBuilder: (context, index) {
+                            final entry = _items[index];
+                            return ValueListenableBuilder<int>(
+                              valueListenable: _activeIndex,
+                              builder: (context, activeIndex, _) {
+                                return ReelView(
+                                  key: ValueKey(
+                                    '${entry.platform}:${entry.id}',
+                                  ),
+                                  entry: entry,
+                                  active:
+                                      widget.active &&
+                                      activeIndex == index &&
+                                      !_followingChannel,
+                                  // Symmetric preload window: N pages before and N
+                                  // pages after the active page. Older controllers
+                                  // outside this bounded window are released.
+                                  preload:
+                                      activeIndex >= 0 &&
+                                      index >= activeIndex - _preloadAhead &&
+                                      index <= activeIndex + _preloadAhead,
+                                  speedController: _speedController,
+                                  onImmersiveChanged: _handleImmersiveChanged,
+                                  onSearch: widget.onSearch,
+                                  onOpenLogin: widget.onOpenLogin,
+                                  onOpenLive: widget.onOpenLive,
+                                  onCommentsOpenChanged:
+                                      _handleCommentsOpenChanged,
+                                  cleanMode: _cleanMode,
+                                  feedFullscreen: _feedFullscreen,
+                                  feedChromeVisible: _feedChromeVisible,
+                                  onFeedChromeTap: _toggleFeedChrome,
+                                  onFeedFullscreenToggle: _toggleFeedFullscreen,
+                                  onCleanModeChanged: _handleCleanModeChanged,
+                                  onEntryUpdated: _saveQueue,
+                                  commentsCloseSignal: _closeCommentsSignal,
+                                  onAutoNext: _advanceToNext,
+                                  onSwipeNext:
+                                      videoRenderPolicy.needsRawPageSwipes
+                                      ? () => unawaited(_advanceToNext())
+                                      : null,
+                                  onSwipePrevious:
+                                      videoRenderPolicy.needsRawPageSwipes
+                                      ? _showPrevious
+                                      : null,
+                                );
+                              },
+                            );
+                          },
                         ),
-                        itemCount: _items.length,
-                        onPageChanged: (index) {
-                          _activeIndex.value = index;
-                          setState(() => _current = index);
-                          _saveQueue();
-                          if (index >= _items.length - 6) {
-                            _loadMore();
-                          }
-                        },
-                        itemBuilder: (context, index) {
-                          final entry = _items[index];
-                          return ValueListenableBuilder<int>(
-                            valueListenable: _activeIndex,
-                            builder: (context, activeIndex, _) {
-                              return ReelView(
-                                key: ValueKey('${entry.platform}:${entry.id}'),
-                                entry: entry,
-                                active:
-                                    widget.active &&
-                                    activeIndex == index &&
-                                    !_followingChannel,
-                                // Symmetric preload window: N pages before and N
-                                // pages after the active page. Older controllers
-                                // outside this bounded window are released.
-                                preload:
-                                    activeIndex >= 0 &&
-                                    index >= activeIndex - _preloadAhead &&
-                                    index <= activeIndex + _preloadAhead,
-                                speedController: _speedController,
-                                onImmersiveChanged: _handleImmersiveChanged,
-                                onSearch: widget.onSearch,
-                                onOpenLogin: widget.onOpenLogin,
-                                onOpenLive: widget.onOpenLive,
-                                onCommentsOpenChanged:
-                                    _handleCommentsOpenChanged,
-                                cleanMode: _cleanMode,
-                                feedFullscreen: _feedFullscreen,
-                                feedChromeVisible: _feedChromeVisible,
-                                onFeedChromeTap: _toggleFeedChrome,
-                                onFeedFullscreenToggle: _toggleFeedFullscreen,
-                                onCleanModeChanged: _handleCleanModeChanged,
-                                onEntryUpdated: _saveQueue,
-                                commentsCloseSignal: _closeCommentsSignal,
-                                onAutoNext: _advanceToNext,
-                                onSwipeNext:
-                                    videoRenderPolicy.needsRawPageSwipes
-                                    ? () => unawaited(_advanceToNext())
-                                    : null,
-                                onSwipePrevious:
-                                    videoRenderPolicy.needsRawPageSwipes
-                                    ? _showPrevious
-                                    : null,
-                              );
-                            },
-                          );
-                        },
                       ),
               ),
             ),
@@ -3099,6 +3214,7 @@ class _ReelViewState extends State<ReelView>
   void initState() {
     super.initState();
     if (widget.entry.isLive) return;
+    if (widget.active) _activeReelStates.add(this);
     WidgetsBinding.instance.addObserver(this);
     appPageRouteTracker.top.addListener(_handleTopPageRouteChanged);
     widget.commentsCloseSignal?.addListener(_handleCommentsCloseSignal);
@@ -3426,6 +3542,13 @@ class _ReelViewState extends State<ReelView>
   @override
   void didUpdateWidget(covariant ReelView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!widget.entry.isLive) {
+      if (widget.active) {
+        _activeReelStates.add(this);
+      } else {
+        _activeReelStates.remove(this);
+      }
+    }
     if (widget.active && !oldWidget.active) {
       _startDwell();
       _scheduleCommentPrefetch();
@@ -3848,6 +3971,9 @@ class _ReelViewState extends State<ReelView>
           if (_pageRouteCovered) _pageRoutePaused = true;
         }
       }
+      if (_longPressing && widget.active) {
+        unawaited(_applyBoostSpeed(controller));
+      }
       if (_qualityReloadPending) {
         _qualityReloadPending = false;
         unawaited(_reloadCurrentForQuality());
@@ -3887,6 +4013,7 @@ class _ReelViewState extends State<ReelView>
   @override
   void dispose() {
     _stopDwell();
+    _activeReelStates.remove(this);
     WidgetsBinding.instance.removeObserver(this);
     appPageRouteTracker.top.removeListener(_handleTopPageRouteChanged);
     final route = _reelRoute;
@@ -4060,19 +4187,8 @@ class _ReelViewState extends State<ReelView>
     await controller.setPlaybackSpeed(2.0);
   }
 
-  void _handleLongPressStart(LongPressStartDetails details) {
-    final controller = _controller;
-    if (controller == null || !controller.value.isInitialized) return;
-    if (_commentsOpen) return;
-    final width = MediaQuery.sizeOf(context).width;
-    final downX = (_primaryDownPosition ?? details.localPosition).dx;
-    final isSide = downX <= width * 0.2 || downX >= width * 0.8;
-    if (!isSide) {
-      setState(() => _centerLongPressing = true);
-      unawaited(HapticFeedback.lightImpact());
-      unawaited(_openPlayerSettings());
-      return;
-    }
+  void _beginSideSpeedBoost() {
+    if (_longPressing) return;
     setState(() {
       _longPressing = true;
       _centerLongPressing = false;
@@ -4084,10 +4200,74 @@ class _ReelViewState extends State<ReelView>
     // instead of a full impact so it does not feel like a notification buzz.
     unawaited(HapticFeedback.selectionClick());
     widget.onImmersiveChanged?.call(true);
-    unawaited(_applyBoostSpeed(controller));
-    if (!controller.value.isPlaying) {
-      unawaited(controller.play());
+    final controller = _controller;
+    if (controller != null && controller.value.isInitialized) {
+      unawaited(_applyBoostSpeed(controller));
+      if (!controller.value.isPlaying) {
+        unawaited(controller.play());
+      }
     }
+  }
+
+  void _beginSpeedBoostFromExternal() {
+    if (!widget.active || widget.entry.isLive || _commentsOpen) return;
+    if (_longPressing || _centerLongPressing) return;
+    _beginSideSpeedBoost();
+  }
+
+  void _updateSpeedBoostDragFromExternal(double dy) {
+    if (!_longPressing || _centerLongPressing || _longPressAction != null) {
+      return;
+    }
+    if (dy > 60) {
+      setState(
+        () => _longPressAction = _startedLocked
+            ? _LongPressSpeedAction.unlock
+            : _LongPressSpeedAction.lock,
+      );
+    }
+  }
+
+  void _finishSideSpeedBoost({bool applyAction = true}) {
+    if (!_longPressing) return;
+    final controller = _controller;
+    final action = _longPressAction;
+    final startedLocked = _startedLocked;
+    final restore = _preLongSpeed;
+    setState(() {
+      _longPressing = false;
+      _startedLocked = false;
+      _longPressAction = null;
+    });
+    widget.onImmersiveChanged?.call(false);
+    unawaited(_notifyVideoSpeedBoost(false));
+    if (applyAction && startedLocked) {
+      if (action == _LongPressSpeedAction.unlock) {
+        widget.speedController.unlock();
+      }
+    } else if (applyAction && action == _LongPressSpeedAction.lock) {
+      widget.speedController.lock(restore);
+    } else if (controller != null) {
+      unawaited(controller.setPlaybackSpeed(restore));
+    }
+  }
+
+  void _endSpeedBoostFromExternal() {
+    _finishSideSpeedBoost();
+  }
+
+  void _handleLongPressStart(LongPressStartDetails details) {
+    if (_commentsOpen) return;
+    final width = MediaQuery.sizeOf(context).width;
+    final downX = (_primaryDownPosition ?? details.localPosition).dx;
+    final isSide = downX <= width * 0.2 || downX >= width * 0.8;
+    if (!isSide) {
+      setState(() => _centerLongPressing = true);
+      unawaited(HapticFeedback.lightImpact());
+      unawaited(_openPlayerSettings());
+      return;
+    }
+    _beginSideSpeedBoost();
   }
 
   void _handleLongPressMove(LongPressMoveUpdateDetails details) {
@@ -4108,27 +4288,7 @@ class _ReelViewState extends State<ReelView>
       if (mounted) setState(() => _centerLongPressing = false);
       return;
     }
-    if (!_longPressing) return;
-    final controller = _controller;
-    final action = _longPressAction;
-    final startedLocked = _startedLocked;
-    final restore = _preLongSpeed;
-    setState(() {
-      _longPressing = false;
-      _startedLocked = false;
-      _longPressAction = null;
-    });
-    widget.onImmersiveChanged?.call(false);
-    unawaited(_notifyVideoSpeedBoost(false));
-    if (startedLocked) {
-      if (action == _LongPressSpeedAction.unlock) {
-        widget.speedController.unlock();
-      }
-    } else if (action == _LongPressSpeedAction.lock) {
-      widget.speedController.lock(restore);
-    } else if (controller != null) {
-      unawaited(controller.setPlaybackSpeed(restore));
-    }
+    _finishSideSpeedBoost();
   }
 
   void _handleLongPressCancel() {
@@ -4137,17 +4297,7 @@ class _ReelViewState extends State<ReelView>
       return;
     }
     if (!_longPressing) return;
-    final controller = _controller;
-    setState(() {
-      _longPressing = false;
-      _startedLocked = false;
-      _longPressAction = null;
-    });
-    widget.onImmersiveChanged?.call(false);
-    unawaited(_notifyVideoSpeedBoost(false));
-    if (controller != null) {
-      unawaited(controller.setPlaybackSpeed(_preLongSpeed));
-    }
+    _finishSideSpeedBoost(applyAction: false);
   }
 
   Future<void> _toggleFollow() async {
@@ -6471,60 +6621,62 @@ class _FollowingFeedViewState extends State<_FollowingFeedView> {
 
   @override
   Widget build(BuildContext context) {
-    return PageView.builder(
-      controller: _controller,
-      clipBehavior: Clip.none,
-      scrollDirection: Axis.vertical,
-      allowImplicitScrolling: true,
-      physics: _commentsOpen || videoRenderPolicy.needsRawPageSwipes
-          ? const NeverScrollableScrollPhysics()
-          : null,
-      scrollCacheExtent: ScrollCacheExtent.viewport(_preloadAhead.toDouble()),
-      itemCount: widget.items.length,
-      onPageChanged: (index) {
-        _activeIndex.value = index;
-        setState(() => _current = index);
-        widget.onCommentsOpenChanged?.call(false);
-        if (widget.onLoadMore != null && index >= widget.items.length - 3) {
-          widget.onLoadMore!();
-        }
-      },
-      itemBuilder: (context, index) {
-        final entry = widget.items[index];
-        return ValueListenableBuilder<int>(
-          valueListenable: _activeIndex,
-          builder: (context, activeIndex, _) {
-            return ReelView(
-              key: ValueKey('following:${entry.platform}:${entry.id}'),
-              entry: entry,
-              active: widget.active && activeIndex == index,
-              preload:
-                  activeIndex >= 0 &&
-                  index >= activeIndex - _preloadAhead &&
-                  index <= activeIndex + _preloadAhead,
-              speedController: widget.speedController,
-              onImmersiveChanged: widget.onImmersiveChanged,
-              onSearch: widget.onSearch,
-              onOpenLogin: widget.onOpenLogin,
-              onOpenLive: widget.onOpenLive,
-              onCommentsOpenChanged: (open) {
-                if (mounted && _commentsOpen != open) {
-                  setState(() => _commentsOpen = open);
-                }
-                widget.onCommentsOpenChanged?.call(open);
-              },
-              commentsCloseSignal: widget.commentsCloseSignal,
-              onAutoNext: _advanceToNext,
-              onSwipeNext: videoRenderPolicy.needsRawPageSwipes
-                  ? () => unawaited(_advanceToNext())
-                  : null,
-              onSwipePrevious: videoRenderPolicy.needsRawPageSwipes
-                  ? _previous
-                  : null,
-            );
-          },
-        );
-      },
+    return _FeedHoldFallback(
+      child: PageView.builder(
+        controller: _controller,
+        clipBehavior: Clip.none,
+        scrollDirection: Axis.vertical,
+        allowImplicitScrolling: true,
+        physics: _commentsOpen || videoRenderPolicy.needsRawPageSwipes
+            ? const NeverScrollableScrollPhysics()
+            : null,
+        scrollCacheExtent: ScrollCacheExtent.viewport(_preloadAhead.toDouble()),
+        itemCount: widget.items.length,
+        onPageChanged: (index) {
+          _activeIndex.value = index;
+          setState(() => _current = index);
+          widget.onCommentsOpenChanged?.call(false);
+          if (widget.onLoadMore != null && index >= widget.items.length - 3) {
+            widget.onLoadMore!();
+          }
+        },
+        itemBuilder: (context, index) {
+          final entry = widget.items[index];
+          return ValueListenableBuilder<int>(
+            valueListenable: _activeIndex,
+            builder: (context, activeIndex, _) {
+              return ReelView(
+                key: ValueKey('following:${entry.platform}:${entry.id}'),
+                entry: entry,
+                active: widget.active && activeIndex == index,
+                preload:
+                    activeIndex >= 0 &&
+                    index >= activeIndex - _preloadAhead &&
+                    index <= activeIndex + _preloadAhead,
+                speedController: widget.speedController,
+                onImmersiveChanged: widget.onImmersiveChanged,
+                onSearch: widget.onSearch,
+                onOpenLogin: widget.onOpenLogin,
+                onOpenLive: widget.onOpenLive,
+                onCommentsOpenChanged: (open) {
+                  if (mounted && _commentsOpen != open) {
+                    setState(() => _commentsOpen = open);
+                  }
+                  widget.onCommentsOpenChanged?.call(open);
+                },
+                commentsCloseSignal: widget.commentsCloseSignal,
+                onAutoNext: _advanceToNext,
+                onSwipeNext: videoRenderPolicy.needsRawPageSwipes
+                    ? () => unawaited(_advanceToNext())
+                    : null,
+                onSwipePrevious: videoRenderPolicy.needsRawPageSwipes
+                    ? _previous
+                    : null,
+              );
+            },
+          );
+        },
+      ),
     );
   }
 }
@@ -6615,62 +6767,64 @@ class _ReelPagerPageState extends State<ReelPagerPage> {
           backgroundColor: AppColors.black,
           body: Stack(
             children: [
-              PageView.builder(
-                controller: _controller,
-                clipBehavior: Clip.none,
-                scrollDirection: Axis.vertical,
-                allowImplicitScrolling: true,
-                physics: _commentsOpen || videoRenderPolicy.needsRawPageSwipes
-                    ? const NeverScrollableScrollPhysics()
-                    : null,
-                scrollCacheExtent: ScrollCacheExtent.viewport(
-                  _preloadAhead.toDouble(),
+              _FeedHoldFallback(
+                child: PageView.builder(
+                  controller: _controller,
+                  clipBehavior: Clip.none,
+                  scrollDirection: Axis.vertical,
+                  allowImplicitScrolling: true,
+                  physics: _commentsOpen || videoRenderPolicy.needsRawPageSwipes
+                      ? const NeverScrollableScrollPhysics()
+                      : null,
+                  scrollCacheExtent: ScrollCacheExtent.viewport(
+                    _preloadAhead.toDouble(),
+                  ),
+                  itemCount: widget.items.length,
+                  onPageChanged: (index) {
+                    _activeIndex.value = index;
+                    setState(() => _current = index);
+                  },
+                  itemBuilder: (context, index) {
+                    final entry = widget.items[index];
+                    return ValueListenableBuilder<int>(
+                      valueListenable: _activeIndex,
+                      builder: (context, activeIndex, _) {
+                        return ReelView(
+                          key: ValueKey('${entry.platform}:${entry.id}'),
+                          entry: entry,
+                          active: activeIndex == index,
+                          preload:
+                              activeIndex >= 0 &&
+                              index != activeIndex &&
+                              index >= activeIndex - _preloadAhead &&
+                              index <= activeIndex + _preloadAhead,
+                          speedController: _speedController,
+                          onImmersiveChanged: (hidden) {
+                            if (mounted) setState(() => _immersive = hidden);
+                          },
+                          onCommentsOpenChanged: (open) {
+                            if (mounted) setState(() => _commentsOpen = open);
+                          },
+                          commentsCloseSignal: _closeCommentsSignal,
+                          onAutoNext: _advanceToNext,
+                          onSwipeNext: videoRenderPolicy.needsRawPageSwipes
+                              ? () => unawaited(_advanceToNext())
+                              : null,
+                          onSwipePrevious: videoRenderPolicy.needsRawPageSwipes
+                              ? () => _controller.animateToPage(
+                                  (_current - 1).clamp(
+                                    0,
+                                    widget.items.length - 1,
+                                  ),
+                                  duration: const Duration(milliseconds: 240),
+                                  curve: Curves.easeOutCubic,
+                                )
+                              : null,
+                        );
+                      },
+                    );
+                  },
                 ),
-                itemCount: widget.items.length,
-                onPageChanged: (index) {
-                  _activeIndex.value = index;
-                  setState(() => _current = index);
-                },
-                itemBuilder: (context, index) {
-                  final entry = widget.items[index];
-                  return ValueListenableBuilder<int>(
-                    valueListenable: _activeIndex,
-                    builder: (context, activeIndex, _) {
-                      return ReelView(
-                        key: ValueKey('${entry.platform}:${entry.id}'),
-                        entry: entry,
-                        active: activeIndex == index,
-                        preload:
-                            activeIndex >= 0 &&
-                            index != activeIndex &&
-                            index >= activeIndex - _preloadAhead &&
-                            index <= activeIndex + _preloadAhead,
-                        speedController: _speedController,
-                        onImmersiveChanged: (hidden) {
-                          if (mounted) setState(() => _immersive = hidden);
-                        },
-                        onCommentsOpenChanged: (open) {
-                          if (mounted) setState(() => _commentsOpen = open);
-                        },
-                        commentsCloseSignal: _closeCommentsSignal,
-                        onAutoNext: _advanceToNext,
-                        onSwipeNext: videoRenderPolicy.needsRawPageSwipes
-                            ? () => unawaited(_advanceToNext())
-                            : null,
-                        onSwipePrevious: videoRenderPolicy.needsRawPageSwipes
-                            ? () => _controller.animateToPage(
-                                (_current - 1).clamp(
-                                  0,
-                                  widget.items.length - 1,
-                                ),
-                                duration: const Duration(milliseconds: 240),
-                                curve: Curves.easeOutCubic,
-                              )
-                            : null,
-                      );
-                    },
-                  );
-                },
               ),
               Positioned(
                 left: 12,
