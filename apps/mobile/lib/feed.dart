@@ -30,6 +30,22 @@ import 'video_stats.dart';
 import 'favorites.dart';
 import 'feed_cache.dart';
 
+const MethodChannel _videoSpeedBoostChannel = MethodChannel(
+  'tomuch/video_boost',
+);
+
+Future<void> _notifyVideoSpeedBoost(bool begin, [double base = 1.0]) async {
+  if (!Platform.isAndroid) return;
+  try {
+    await _videoSpeedBoostChannel.invokeMethod<void>(
+      begin ? 'begin' : 'end',
+      begin ? base : null,
+    );
+  } catch (_) {
+    // Older builds / non-Android platforms do not need the hold hint.
+  }
+}
+
 double _rootBottomInset(BuildContext context) =>
     MediaQueryData.fromView(View.of(context)).viewPadding.bottom;
 
@@ -3891,6 +3907,12 @@ class _ReelViewState extends State<ReelView>
     }
   }
 
+  Future<void> _applyBoostSpeed(VideoPlayerController controller) async {
+    await _notifyVideoSpeedBoost(true, _preLongSpeed);
+    if (!mounted || !_longPressing) return;
+    await controller.setPlaybackSpeed(2.0);
+  }
+
   void _handleLongPressStart(LongPressStartDetails details) {
     final controller = _controller;
     if (controller == null || !controller.value.isInitialized) return;
@@ -3913,7 +3935,7 @@ class _ReelViewState extends State<ReelView>
     });
     unawaited(HapticFeedback.lightImpact());
     widget.onImmersiveChanged?.call(true);
-    unawaited(controller.setPlaybackSpeed(2.0));
+    unawaited(_applyBoostSpeed(controller));
     if (!controller.value.isPlaying) {
       unawaited(controller.play());
     }
@@ -3948,6 +3970,7 @@ class _ReelViewState extends State<ReelView>
       _longPressAction = null;
     });
     widget.onImmersiveChanged?.call(false);
+    unawaited(_notifyVideoSpeedBoost(false));
     if (startedLocked) {
       if (action == _LongPressSpeedAction.unlock) {
         widget.speedController.unlock();
@@ -3972,6 +3995,7 @@ class _ReelViewState extends State<ReelView>
       _longPressAction = null;
     });
     widget.onImmersiveChanged?.call(false);
+    unawaited(_notifyVideoSpeedBoost(false));
     if (controller != null) {
       unawaited(controller.setPlaybackSpeed(_preLongSpeed));
     }

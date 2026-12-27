@@ -15,6 +15,7 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import io.flutter.plugins.videoplayer.ExoPlayerEventListener
 import io.flutter.plugins.videoplayer.VideoAsset
 import io.flutter.plugins.videoplayer.VideoPlayer
+import io.flutter.plugins.videoplayer.SpeedAwareRenderersFactory
 import io.flutter.plugins.videoplayer.VideoPlayerCallbacks
 import io.flutter.plugins.videoplayer.VideoPlayerOptions
 import io.flutter.view.TextureRegistry.SurfaceProducer
@@ -111,6 +112,7 @@ constructor(
     ): TextureVideoPlayer {
       return TextureVideoPlayer(events, surfaceProducer, asset.mediaItem, options) {
         val builder = ExoPlayer.Builder(context)
+        builder.setRenderersFactory(SpeedAwareRenderersFactory(context))
         val backBufferDurationMs = options.backBufferDurationMs
         if (backBufferDurationMs != null) {
           require(backBufferDurationMs >= 0) { "backBufferDurationMs must be at least 0" }

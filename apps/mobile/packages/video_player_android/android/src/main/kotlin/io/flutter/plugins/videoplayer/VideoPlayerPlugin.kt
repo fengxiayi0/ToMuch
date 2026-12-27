@@ -13,6 +13,7 @@ import io.flutter.Log
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.FlutterPlugin.FlutterPluginBinding
 import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMessageCodec
 import io.flutter.plugin.platform.PlatformView
 import io.flutter.plugin.platform.PlatformViewFactory
@@ -46,6 +47,7 @@ class VideoPlayerPlugin
 : FlutterPlugin, AndroidVideoPlayerApi {
   private val videoPlayers = LongSparseArray<VideoPlayer>()
   private var flutterState: FlutterState? = null
+  private var speedBoostChannel: MethodChannel? = null
   private val sharedOptions = VideoPlayerOptions()
   private var nextPlayerIdentifier: Long = 1
 
@@ -76,6 +78,22 @@ class VideoPlayerPlugin
             binding.textureRegistry)
     this.flutterState = flutterState
     flutterState.startListening(this, binding.binaryMessenger)
+    speedBoostChannel =
+        MethodChannel(binding.binaryMessenger, "tomuch/video_boost").also { channel ->
+          channel.setMethodCallHandler { call, result ->
+            when (call.method) {
+              "begin" -> {
+                SpeedHold.begin((call.arguments as? Number)?.toFloat() ?: 1f)
+                result.success(null)
+              }
+              "end" -> {
+                SpeedHold.end()
+                result.success(null)
+              }
+              else -> result.notImplemented()
+            }
+          }
+        }
 
     binding.platformViewRegistry.registerViewFactory(
         "plugins.flutter.dev/video_player_android", PlatformVideoViewFactory(videoPlayers::get))
@@ -94,6 +112,9 @@ class VideoPlayerPlugin
   }
 
   override fun onDetachedFromEngine(binding: FlutterPluginBinding) {
+    speedBoostChannel?.setMethodCallHandler(null)
+    speedBoostChannel = null
+    SpeedHold.end()
     if (flutterState == null) {
       Log.wtf(TAG, "Detached from the engine before registering to it.")
     }
