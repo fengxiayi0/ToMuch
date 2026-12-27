@@ -34,6 +34,27 @@ async fn main() {
     let mode = std::env::args().nth(1).unwrap_or_else(|| "comments".to_string());
     let session = cookie();
     match mode.as_str() {
+        "recommend" => {
+            let raw = archipelago_core::bilibili::recommend_json(session, 1)
+                .await
+                .expect("recommend");
+            std::fs::write("/tmp/bili_recommend.json", &raw).expect("write recommend");
+            let v: Value = serde_json::from_str(&raw).expect("json");
+            let items = v["data"]["item"].as_array().cloned().unwrap_or_default();
+            println!("items={} data_keys={:?}", items.len(), v["data"].as_object().map(|o| o.keys().collect::<Vec<_>>()));
+            for it in items.iter().take(40) {
+                let ad = it.get("ad_info");
+                let promo = it.get("promotion");
+                let business = it.get("business_info");
+                let ad_like = ad.is_some() || promo.is_some() || business.is_some() || it["is_ad"].as_bool() == Some(true);
+                if ad_like || it["goto"].as_str() == Some("ad") || it["card_type"].as_str().map(|s| s.contains("ad")).unwrap_or(false) {
+                    println!("AD item keys={:?} id={} title={} goto={} ad_info={} promo={} business={}", it.as_object().map(|o| o.keys().collect::<Vec<_>>()), it["id"], it["title"], it["goto"], it["ad_info"], it["promotion"], it["business_info"]);
+                }
+            }
+            let first = items.first().cloned().unwrap_or(Value::Null);
+            println!("first_keys={:?}", first.as_object().map(|o| o.keys().collect::<Vec<_>>()));
+            return;
+        }
         "comments" => {
             let aid: i64 = std::env::args().nth(2).expect("aid").parse().unwrap();
             let raw = archipelago_core::bilibili::comments_json(

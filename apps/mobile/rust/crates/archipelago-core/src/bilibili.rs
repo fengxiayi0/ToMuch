@@ -164,18 +164,52 @@ async fn wbi_keys() -> Result<(String, String), String> {
 
 /// Home recommendation feed. Each `fresh_idx` asks for a new 30-video batch;
 /// passing the user's cookie makes the feed personalized.
+/// Bilibili home cards carry ads as regular items with `goto=ad` plus
+/// business/ad metadata. Drop them before the Dart parser sees the list.
+fn is_bilibili_ad(item: &Value) -> bool {
+    if item["is_ad"].as_bool() == Some(true) {
+        return true;
+    }
+    if let Some(goto) = item["goto"].as_str() {
+        if matches!(goto, "ad" | "ad_av" | "ad_web") {
+            return true;
+        }
+    }
+    for key in ["business_info", "ad_info", "business_card"] {
+        if let Some(value) = item.get(key) {
+            if !value.is_null()
+                && value.as_object().map(|map| !map.is_empty()).unwrap_or(true)
+                && value.as_array().map(|items| !items.is_empty()).unwrap_or(true)
+            {
+                return true;
+            }
+        }
+    }
+    if item["card_type"]
+        .as_str()
+        .map(|card| card.to_ascii_lowercase().contains("ad"))
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    false
+}
+
 pub async fn recommend_json(cookie: String, fresh_idx: u32) -> Result<String, String> {
     let fresh_idx = fresh_idx.max(1);
     let url = format!(
         "https://api.bilibili.com/x/web-interface/wbi/index/top/feed/rcmd?fresh_type=4&version=1&ps=30&fresh_idx={fresh_idx}&fresh_idx_1h={fresh_idx}&homepage_ver=1&last_visibility=1"
     );
     let cookie = effective_cookie(cookie.trim()).await?;
-    let v = get_json(&url, Some(&cookie)).await?;
+    let mut v = get_json(&url, Some(&cookie)).await?;
     if v["code"].as_i64() != Some(0) {
         return Err(format!(
             "bilibili recommend: code={} message={}",
             v["code"], v["message"]
         ));
+    }
+    if let Some(items) = v["data"]["item"].as_array_mut() {
+        items.retain(|item| !is_bilibili_ad(item));
     }
     serde_json::to_string(&v).map_err(|e| e.to_string())
 }
@@ -1538,6 +1572,19 @@ mod tests {
             "https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png",
         );
         assert_eq!(key.len(), 32);
+    }
+
+    #[test]
+    fn bilibili_ad_cards_are_detected() {
+        assert!(is_bilibili_ad(&json!({"goto": "ad"})));
+        assert!(is_bilibili_ad(&json!({"ad_info": {"ad_id": "x"}})));
+        assert!(is_bilibili_ad(&json!({"business_info": {"title": "广告"}})));
+        assert!(!is_bilibili_ad(&json!({
+            "goto": "av",
+            "business_info": null,
+            "ad_info": null,
+            "card_type": "av"
+        })));
     }
 }
 

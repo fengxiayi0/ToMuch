@@ -748,7 +748,54 @@ fn normalize_live_feed_item(item: &Value) -> Option<Value> {
     }))
 }
 
+/// True when the payload has an empty/null-like marker value.
+fn has_marker(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(flag) => *flag,
+        Value::Number(number) => number.as_i64().unwrap_or(0) != 0,
+        Value::String(text) => {
+            let text = text.trim();
+            !text.is_empty()
+                && text != "0"
+                && text != "null"
+                && text != "{}"
+                && text != "[]"
+        }
+        Value::Array(items) => !items.is_empty(),
+        Value::Object(map) => !map.is_empty(),
+    }
+}
+
+/// Detect Douyin ad/promoted cards. The web tab feed normally sets
+/// `is_ads=1`, but the module/follow feeds also expose promoted videos with
+/// `ad_aweme_source` and commerce authorization; `is_ads` is false there.
+fn is_douyin_ad(item: &Value) -> bool {
+    if item["is_ads"].as_i64() == Some(1) || item["is_ads"].as_bool() == Some(true) {
+        return true;
+    }
+    if item["is_ad"].as_bool() == Some(true) {
+        return true;
+    }
+    for key in ["ad_aweme_source", "raw_ad_data", "promotions", "ad_info"] {
+        if let Some(value) = item.get(key) {
+            if has_marker(value) {
+                return true;
+            }
+        }
+    }
+    if let Some(commerce) = item.get("commerce_info") {
+        if commerce.get("ad_auth_status").and_then(Value::as_i64).unwrap_or(0) > 0 {
+            return true;
+        }
+    }
+    false
+}
+
 fn normalize_feed_item(item: &Value, quality: u32) -> Option<Value> {
+    if is_douyin_ad(item) {
+        return None;
+    }
     if item["aweme_type"].as_i64() == Some(101)
         || item
             .pointer("/cell_room/rawdata")
@@ -1477,5 +1524,19 @@ mod tests {
             "https://pull.example/live_hd.m3u8"
         );
         assert!(normalized["live"]["video_urls"]["HD1"].is_string());
+    }
+
+    #[test]
+    fn ad_feed_items_are_detected() {
+        assert!(is_douyin_ad(&json!({"is_ads": 1})));
+        assert!(is_douyin_ad(&json!({"ad_aweme_source": "1"})));
+        assert!(is_douyin_ad(&json!({"commerce_info": {"ad_auth_status": 2}})));
+        assert!(is_douyin_ad(&json!({"raw_ad_data": {"ad_id": "x"}})));
+        assert!(!is_douyin_ad(&json!({
+            "is_ads": 0,
+            "ad_aweme_source": "",
+            "commerce_info": {"ad_auth_status": 0},
+            "promotions": null
+        })));
     }
 }

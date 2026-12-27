@@ -1394,8 +1394,10 @@ class _FeedPageState extends State<FeedPage> {
   }
 
   String get _cacheSource {
+    // Revision suffix drops queues produced before platform ad markers were
+    // filtered; old cached items do not carry enough metadata to remove them.
     final base =
-        '${_source.name}${AppSettings.guestMode.value ? '_guest' : ''}';
+        '${_source.name}${AppSettings.guestMode.value ? '_guest' : ''}_noads1';
     if (_source == FeedSource.bilibili) return base;
     return '${base}_${AppSettings.douyinOrientation.value}';
   }
