@@ -85,7 +85,16 @@ constructor(
     // We do not need to consider pitch and skipSilence for now as we do not handle them and
     // therefore never diverge from the default values.
     val playbackParameters = PlaybackParameters(speed.toFloat())
-
+    // At 2x Media3 normally votes the surface frame rate as fps * speed. Some
+    // 90/120 Hz panels switch modes on that vote and stall the picture at the
+    // press/release boundaries. Keep the panel mode stable while boosted; at
+    // normal speed let the player match the content again.
+    exoPlayer.videoChangeFrameRateStrategy =
+      if (speed > 1.0) {
+        C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
+      } else {
+        C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS
+      }
     exoPlayer.playbackParameters = playbackParameters
   }
 
