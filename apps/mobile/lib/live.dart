@@ -9,6 +9,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:archipelago/src/rust/api/simple.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -33,6 +34,7 @@ const _douyinLiveUA =
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36';
 const _douyuLiveUA =
     'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const r5VkSalt = r"""r5*^5;}2#${XF[h+;'./.Q'1;,-]f'p[""";
 const _huyaLiveUA =
     'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
@@ -44,6 +46,32 @@ String _liveFilterFromSetting(String value) {
   if (value == 'douyu') return 'douyu';
   if (value == 'huya') return 'huya';
   return 'all';
+}
+
+Map<String, String> _liveCookieMap(String raw) {
+  final out = <String, String>{};
+  for (final part in raw.split(';')) {
+    final item = part.trim();
+    final split = item.indexOf('=');
+    if (split <= 0) continue;
+    out[item.substring(0, split).trim()] = item.substring(split + 1).trim();
+  }
+  return out;
+}
+
+String _douyuEscape(String value) =>
+    value.replaceAll('@', '@A').replaceAll('/', '@S');
+
+String _douyuStt(Map<String, String> fields) {
+  final buffer = StringBuffer();
+  for (final entry in fields.entries) {
+    buffer
+      ..write(_douyuEscape(entry.key))
+      ..write('@=')
+      ..write(_douyuEscape(entry.value))
+      ..write('/');
+  }
+  return buffer.toString();
 }
 
 int _asInt(Object? value) {
@@ -1394,6 +1422,28 @@ class _LiveRoomPageState extends State<LiveRoomPage>
     };
   }
 
+  List<Map<String, String>> _douyuFrameList(Uint8List bytes) {
+    final out = <Map<String, String>>[];
+    var offset = 0;
+    while (offset + 4 <= bytes.length) {
+      final view = ByteData.sublistView(bytes, offset);
+      final length = view.getUint32(0, Endian.little);
+      if (length < 9 || offset + 4 + length > bytes.length) break;
+      final bodyStart = offset + 12;
+      final bodyLength = length - 9;
+      if (bodyStart + bodyLength <= bytes.length) {
+        final raw = utf8.decode(
+          bytes.sublist(bodyStart, bodyStart + bodyLength),
+          allowMalformed: true,
+        );
+        final fields = _douyuFields(raw);
+        if (fields.isNotEmpty) out.add(fields);
+      }
+      offset += 4 + length;
+    }
+    return out;
+  }
+
   void _handleDouyuFrame(Uint8List bytes) {
     var offset = 0;
     while (offset + 4 <= bytes.length) {
@@ -1418,6 +1468,12 @@ class _LiveRoomPageState extends State<LiveRoomPage>
           final text = (fields['txt'] ?? '').trim();
           final nickname = (fields['nn'] ?? '').trim();
           if (text.isNotEmpty) {
+            if (_lastSentText == text &&
+                _lastSentAt != null &&
+                DateTime.now().difference(_lastSentAt!).inSeconds < 8) {
+              _lastSentText = null;
+              continue;
+            }
             final cid = fields['cid'] ?? '';
             final id = cid.isEmpty
                 ? 'douyu:${DateTime.now().microsecondsSinceEpoch}:$text'
@@ -1714,14 +1770,274 @@ class _LiveRoomPageState extends State<LiveRoomPage>
     }
   }
 
+  Future<void> _sendDouyuDanmaku(String text) async {
+    // The one-time acf_stk can go stale while LTP0 is still valid.
+    await DouyuSession.refresh();
+    final cookies = _liveCookieMap(DouyuSession.cookie);
+    final username = cookies['acf_username'] ?? '';
+    final ltkid = cookies['acf_ltkid'] ?? '';
+    final stk = cookies['acf_stk'] ?? '';
+    if (username.isEmpty || ltkid.isEmpty || stk.isEmpty) {
+      throw StateError('斗鱼登录态缺少发言凭据，请在「我的」重新登录斗鱼');
+    }
+    final devid =
+        cookies['dy_did'] ??
+        cookies['acf_did'] ??
+        '10000000000000000000000000001501';
+    final rid = widget.room.roomId.trim();
+    if (rid.isEmpty) throw StateError('无效的斗鱼直播间');
+    final rt = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final vk = md5.convert(utf8.encode('$rt$r5VkSalt$devid')).toString();
+    final login = _douyuStt({
+      'type': 'loginreq',
+      'roomid': rid,
+      'username': username,
+      'password': '',
+      'ltkid': ltkid,
+      'biz': cookies['acf_biz'] ?? '',
+      'stk': stk,
+      'devid': devid,
+      'ct': cookies['acf_ct'] ?? '0',
+      'pt': '2',
+      'cvr': '0',
+      'tvr': '7',
+      'apd': '',
+      'rt': '$rt',
+      'vk': vk,
+      'ver': '20220825',
+      'aver': '218101901',
+      'dmbt': 'chrome',
+      'dmbv': '136',
+    });
+    final socket = await WebSocket.connect(
+      'wss://wsproxy.douyu.com:6672/',
+      headers: {
+        'User-Agent': _douyuLiveUA,
+        'Origin': 'https://www.douyu.com',
+        'Cookie': DouyuSession.cookie,
+      },
+    ).timeout(const Duration(seconds: 10));
+    final iterator = StreamIterator<dynamic>(socket);
+    try {
+      socket.add(_douyuPacket(login));
+      var accepted = false;
+      var uid = '';
+      final deadline = DateTime.now().add(const Duration(seconds: 12));
+      while (DateTime.now().isBefore(deadline)) {
+        final remaining = deadline.difference(DateTime.now());
+        if (remaining <= Duration.zero) break;
+        final hasNext = await iterator.moveNext().timeout(remaining);
+        if (!hasNext) break;
+        final data = iterator.current;
+        final bytes = data is Uint8List
+            ? data
+            : (data is List<int> ? Uint8List.fromList(data) : null);
+        if (bytes == null) continue;
+        for (final fields in _douyuFrameList(bytes)) {
+          final type = fields['type'] ?? '';
+          if (type == 'pingreq') {
+            socket.add(_douyuPacket('type@=mrkl/'));
+            continue;
+          }
+          if (type == 'error') {
+            final code = fields['code'] ?? '';
+            if (code == '401000206') {
+              throw StateError('斗鱼登录态已失效，请在「我的」重新登录斗鱼');
+            }
+            throw StateError('斗鱼：${fields['msg'] ?? code}');
+          }
+          if (type == 'loginres' && !accepted) {
+            uid = fields['userid'] ?? '';
+            if (uid.isEmpty || uid == '0') {
+              throw StateError('斗鱼登录态已失效，请在「我的」重新登录斗鱼');
+            }
+            final now = DateTime.now();
+            final day =
+                '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
+            socket.add(
+              _douyuPacket(
+                _douyuStt({'type': 'h5ckreq', 'rid': rid, 'ti': '2501$day'}),
+              ),
+            );
+            socket.add(
+              _douyuPacket(
+                _douyuStt({
+                  'type': 'chatmessage',
+                  'receiver': '0',
+                  'content': text,
+                  'scope': '',
+                  'col': '0',
+                  'pid': '',
+                  'p2p': '0',
+                  'nc': '0',
+                  'rev': '0',
+                  'hg': '0',
+                  'ifs': '0',
+                  'sid': '',
+                  'lid': '0',
+                  'cst': '${now.millisecondsSinceEpoch}',
+                }),
+              ),
+            );
+            accepted = true;
+          } else if (type == 'chatres' && accepted) {
+            final result = _asInt(fields['res']);
+            if (result != 0) {
+              throw StateError('斗鱼：${fields['msg'] ?? '发送被拒绝（$result）'}');
+            }
+            return;
+          } else if (type == 'chatmsg' &&
+              accepted &&
+              uid.isNotEmpty &&
+              fields['uid'] == uid) {
+            return;
+          }
+        }
+      }
+      throw StateError('斗鱼弹幕发送超时，请稍后重试');
+    } finally {
+      await iterator.cancel();
+      await socket.close();
+    }
+  }
+
+  Future<void> _sendHuyaDanmaku(String text) async {
+    final cookie = HuyaSession.cookie;
+    final values = _liveCookieMap(cookie);
+    final uid = int.tryParse(values['yyuid'] ?? values['udb_uid'] ?? '') ?? 0;
+    final signed = [
+      'udb_biztoken',
+      'udb_passdata',
+      'udb_l',
+      'udb_n',
+    ].any((name) => (values[name] ?? '').isNotEmpty);
+    if (uid <= 0 || !signed) {
+      throw StateError('虎牙登录态缺少发言凭据，请在「我的」重新登录虎牙');
+    }
+    var presenter = int.tryParse(_huyaHostUid) ?? 0;
+    if (presenter <= 0) {
+      final resolved = jsonDecode(
+        await huyaLiveRoomJson(roomId: widget.room.roomId),
+      ) as Map<String, dynamic>;
+      presenter = int.tryParse(_text(resolved['host_uid'])) ?? 0;
+      _huyaHostUid = presenter > 0 ? '$presenter' : _huyaHostUid;
+    }
+    if (presenter <= 0) throw StateError('虎牙直播间缺少主播信息');
+    var guid = values['guid'] ?? '';
+    final socket = await WebSocket.connect(
+      'wss://cdnws.api.huya.com/',
+      headers: {
+        'User-Agent': _huyaLiveUA,
+        'Origin': 'https://www.huya.com',
+        'Cookie': cookie,
+      },
+    ).timeout(const Duration(seconds: 10));
+    final iterator = StreamIterator<dynamic>(socket);
+    try {
+      if (guid.isEmpty) {
+        socket.add(
+          HuyaSendProtocol.launchFrame(
+            uid: uid,
+            guid: '',
+            requestId: HuyaSendProtocol.nextRequestId(),
+          ),
+        );
+      } else {
+        socket.add(
+          HuyaSendProtocol.verifyCookieFrame(
+            uid: uid,
+            cookie: cookie,
+            guid: guid,
+          ),
+        );
+      }
+      var waitingLaunch = guid.isEmpty;
+      var sent = false;
+      final deadline = DateTime.now().add(const Duration(seconds: 12));
+      while (DateTime.now().isBefore(deadline)) {
+        final remaining = deadline.difference(DateTime.now());
+        if (remaining <= Duration.zero) break;
+        final hasNext = await iterator.moveNext().timeout(remaining);
+        if (!hasNext) break;
+        final data = iterator.current;
+        final bytes = data is Uint8List
+            ? data
+            : (data is List<int> ? Uint8List.fromList(data) : null);
+        if (bytes == null) continue;
+        final event = HuyaSendProtocol.decodeEvent(bytes);
+        if (event.launched && waitingLaunch) {
+          waitingLaunch = false;
+          if (event.launchedGuid.isNotEmpty) {
+            guid = event.launchedGuid;
+          } else {
+            final random = math.Random.secure();
+            guid = List.generate(
+              32,
+              (_) => random.nextInt(16).toRadixString(16),
+            ).join();
+          }
+          socket.add(
+            HuyaSendProtocol.verifyCookieFrame(
+              uid: uid,
+              cookie: cookie,
+              guid: guid,
+            ),
+          );
+          continue;
+        }
+        if (event.verified != null && !waitingLaunch && !sent) {
+          if (event.verified != true) {
+            throw StateError('虎牙登录态已失效，请在「我的」重新登录虎牙');
+          }
+          socket.add(
+            HuyaSendProtocol.sendMessageFrame(
+              uid: uid,
+              cookie: cookie,
+              guid: guid,
+              presenterUid: presenter,
+              text: text,
+              requestId: HuyaSendProtocol.nextRequestId(),
+            ),
+          );
+          sent = true;
+          continue;
+        }
+        if (event.status != null && sent) {
+          if (event.status == 905 && event.toast.isEmpty) {
+            throw StateError('虎牙要求先绑定手机号，请在虎牙官网或 App 绑定后再发');
+          }
+          if (event.status != 0) {
+            throw StateError(
+              '虎牙：${event.toast.isEmpty ? '发送被拒绝（${event.status}）' : event.toast}',
+            );
+          }
+          return;
+        }
+      }
+      throw StateError('虎牙弹幕发送超时，请稍后重试');
+    } finally {
+      await iterator.cancel();
+      await socket.close();
+    }
+  }
+
   Future<void> _send() async {
     final text = _input.text.trim();
     if (text.isEmpty || _sending) return;
-    if (widget.room.platform == 'douyu' || widget.room.platform == 'huya') {
-      setState(
-        () => _notice =
-            '${widget.room.platform == "douyu" ? "斗鱼" : "虎牙"}弹幕发送暂未接入',
-      );
+    if (widget.room.platform == 'douyu' && !DouyuSession.isLoggedIn) {
+      setState(() => _notice = '请先在「我的」登录斗鱼');
+      return;
+    }
+    if (widget.room.platform == 'douyu' && !DouyuSession.canChat) {
+      setState(() => _notice = '斗鱼登录态缺少发言凭据，请在「我的」重新登录斗鱼');
+      return;
+    }
+    if (widget.room.platform == 'huya' && !HuyaSession.isLoggedIn) {
+      setState(() => _notice = '请先在「我的」登录虎牙');
+      return;
+    }
+    if (widget.room.platform == 'huya' && !HuyaSession.canChat) {
+      setState(() => _notice = '虎牙登录态缺少发言凭据，请在「我的」重新登录虎牙');
       return;
     }
     if (widget.room.isDouyin && !DouyinSession.isLoggedIn) {
@@ -1732,13 +2048,21 @@ class _LiveRoomPageState extends State<LiveRoomPage>
       setState(() => _notice = DouyinSession.ticketGuardMissingMessage);
       return;
     }
-    if (!widget.room.isDouyin && !BilibiliSession.isLoggedIn) {
+    if (widget.room.platform == 'bilibili' && !BilibiliSession.isLoggedIn) {
       setState(() => _notice = '请先在「我的」登录 B站');
       return;
     }
+    if (widget.room.platform == 'douyu' || widget.room.platform == 'huya') {
+      _lastSentText = text;
+      _lastSentAt = DateTime.now();
+    }
     setState(() => _sending = true);
     try {
-      if (widget.room.isDouyin) {
+      if (widget.room.platform == 'douyu') {
+        await _sendDouyuDanmaku(text);
+      } else if (widget.room.platform == 'huya') {
+        await _sendHuyaDanmaku(text);
+      } else if (widget.room.isDouyin) {
         final raw = await douyinLiveSendChatJson(
           roomId: widget.room.roomId,
           text: text,
@@ -1786,6 +2110,11 @@ class _LiveRoomPageState extends State<LiveRoomPage>
       );
       setState(() => _notice = null);
     } catch (e) {
+      if ((widget.room.platform == 'douyu' || widget.room.platform == 'huya') &&
+          _lastSentText == text) {
+        _lastSentText = null;
+        _lastSentAt = null;
+      }
       if (mounted) setState(() => _notice = '弹幕发送失败：${_short(e)}');
     } finally {
       if (mounted) setState(() => _sending = false);
@@ -2680,11 +3009,6 @@ class _LiveRoomPageState extends State<LiveRoomPage>
   }
 
   Widget _buildInputBar() {
-    final readOnly =
-        widget.room.platform == 'douyu' || widget.room.platform == 'huya';
-    final readOnlyHint = widget.room.platform == 'huya'
-        ? '虎牙弹幕发送暂未接入，仅支持查看弹幕'
-        : '斗鱼弹幕发送暂未接入，仅支持查看弹幕';
     return SafeArea(
       top: false,
       child: Column(
@@ -2710,148 +3034,107 @@ class _LiveRoomPageState extends State<LiveRoomPage>
                 ),
               ),
             ),
-          if (readOnly)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 12,
-                ),
-                decoration: BoxDecoration(
-                  color: AppColors.black.withValues(alpha: 0.48),
-                  borderRadius: BorderRadius.circular(AppRadius.sheet),
-                  border: Border.all(
-                    color: AppColors.white.withValues(alpha: 0.10),
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.lock_outline_rounded,
-                      size: 16,
-                      color: AppColors.white.withValues(alpha: 0.46),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        readOnlyHint,
-                        style: TextStyle(
-                          color: AppColors.white.withValues(alpha: 0.58),
-                          fontSize: AppTextSize.label,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+          Container(
+            margin: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+            padding: const EdgeInsets.fromLTRB(16, 2, 4, 2),
+            decoration: BoxDecoration(
+              color: AppColors.black.withValues(alpha: 0.52),
+              borderRadius: BorderRadius.circular(AppRadius.pill),
+              border: Border.all(
+                color: AppColors.white.withValues(alpha: 0.13),
               ),
-            )
-          else
-            Container(
-              margin: const EdgeInsets.fromLTRB(12, 4, 12, 10),
-              padding: const EdgeInsets.fromLTRB(16, 2, 4, 2),
-              decoration: BoxDecoration(
-                color: AppColors.black.withValues(alpha: 0.52),
-                borderRadius: BorderRadius.circular(AppRadius.pill),
-                border: Border.all(
-                  color: AppColors.white.withValues(alpha: 0.13),
+              boxShadow: [
+                BoxShadow(
+                  color: AppColors.black.withValues(alpha: 0.28),
+                  blurRadius: 18,
+                  offset: const Offset(0, 6),
                 ),
-                boxShadow: [
-                  BoxShadow(
-                    color: AppColors.black.withValues(alpha: 0.28),
-                    blurRadius: 18,
-                    offset: const Offset(0, 6),
-                  ),
-                ],
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _input,
-                      style: const TextStyle(
-                        color: AppColors.white,
+              ],
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _input,
+                    style: const TextStyle(
+                      color: AppColors.white,
+                      fontSize: AppTextSize.body,
+                    ),
+                    cursorColor: AppColors.livePink,
+                    minLines: 1,
+                    maxLines: 3,
+                    textInputAction: TextInputAction.send,
+                    onSubmitted: (_) => _send(),
+                    decoration: InputDecoration(
+                      hintText: '发一条友善的弹幕…',
+                      hintStyle: TextStyle(
+                        color: AppColors.white.withValues(alpha: 0.42),
                         fontSize: AppTextSize.body,
                       ),
-                      cursorColor: AppColors.livePink,
-                      minLines: 1,
-                      maxLines: 3,
-                      textInputAction: TextInputAction.send,
-                      onSubmitted: (_) => _send(),
-                      decoration: InputDecoration(
-                        hintText: '发一条友善的弹幕…',
-                        hintStyle: TextStyle(
-                          color: AppColors.white.withValues(alpha: 0.42),
-                          fontSize: AppTextSize.body,
-                        ),
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                        focusedBorder: InputBorder.none,
-                        isDense: true,
-                        contentPadding: const EdgeInsets.symmetric(
-                          vertical: 12,
-                        ),
-                      ),
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(vertical: 12),
                     ),
                   ),
-                  const SizedBox(width: 6),
-                  ValueListenableBuilder<TextEditingValue>(
-                    valueListenable: _input,
-                    builder: (context, value, _) {
-                      final canSend = !_sending && value.text.trim().isNotEmpty;
-                      return Semantics(
-                        button: true,
-                        label: '发送弹幕',
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: canSend ? _send : null,
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 160),
-                            width: 40,
-                            height: 40,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              gradient: canSend
-                                  ? const LinearGradient(
-                                      begin: Alignment.topLeft,
-                                      end: Alignment.bottomRight,
-                                      colors: [
-                                        AppColors.liveBadgeRed,
-                                        AppColors.livePink,
-                                      ],
-                                    )
-                                  : null,
-                              color: canSend
-                                  ? null
-                                  : AppColors.white.withValues(alpha: 0.12),
-                            ),
-                            alignment: Alignment.center,
-                            child: _sending
-                                ? const SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      color: AppColors.white,
-                                    ),
+                ),
+                const SizedBox(width: 6),
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _input,
+                  builder: (context, value, _) {
+                    final canSend = !_sending && value.text.trim().isNotEmpty;
+                    return Semantics(
+                      button: true,
+                      label: '发送弹幕',
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: canSend ? _send : null,
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 160),
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: canSend
+                                ? const LinearGradient(
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                    colors: [
+                                      AppColors.liveBadgeRed,
+                                      AppColors.livePink,
+                                    ],
                                   )
-                                : Icon(
-                                    Icons.arrow_upward_rounded,
-                                    size: 20,
-                                    color: canSend
-                                        ? AppColors.white
-                                        : AppColors.white.withValues(
-                                            alpha: 0.35,
-                                          ),
-                                  ),
+                                : null,
+                            color: canSend
+                                ? null
+                                : AppColors.white.withValues(alpha: 0.12),
                           ),
+                          alignment: Alignment.center,
+                          child: _sending
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: AppColors.white,
+                                  ),
+                                )
+                              : Icon(
+                                  Icons.arrow_upward_rounded,
+                                  size: 20,
+                                  color: canSend
+                                      ? AppColors.white
+                                      : AppColors.white.withValues(alpha: 0.35),
+                                ),
                         ),
-                      );
-                    },
-                  ),
-                ],
-              ),
+                      ),
+                    );
+                  },
+                ),
+              ],
             ),
+          ),
         ],
       ),
     );

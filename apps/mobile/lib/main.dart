@@ -46,6 +46,7 @@ Future<void> main() async {
   await BilibiliSession.load();
   await DouyinSession.load();
   await DouyuSession.load();
+  await HuyaSession.load();
   await AppSettings.load();
   await ReadingCache.load();
   await FavoriteStore.load();
@@ -383,7 +384,7 @@ class _QuickPanel extends StatelessWidget {
               _QuickTile(
                 icon: Icons.manage_accounts_outlined,
                 title: '账号与登录',
-                subtitle: 'B站 / 抖音 / 斗鱼账号状态',
+                subtitle: 'B站 / 抖音 / 斗鱼 / 虎牙账号状态',
                 action: _QuickAction.account,
               ),
               _QuickTile(
@@ -5762,6 +5763,124 @@ class _DouyuLoginCardState extends State<DouyuLoginCard> {
   }
 }
 
+class HuyaLoginCard extends StatefulWidget {
+  const HuyaLoginCard({super.key});
+
+  @override
+  State<HuyaLoginCard> createState() => _HuyaLoginCardState();
+}
+
+class _HuyaLoginCardState extends State<HuyaLoginCard> {
+  bool _busy = false;
+
+  Future<void> _login() async {
+    if (_busy) return;
+    if (!await _confirmAccountSwitch(context, HuyaSession.isLoggedIn) ||
+        !mounted) {
+      return;
+    }
+    setState(() => _busy = true);
+    await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => const PlatformWebLoginPage(platform: 'huya'),
+      ),
+    );
+    if (!mounted) return;
+    setState(() => _busy = false);
+  }
+
+  Future<void> _logout() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    await HuyaSession.logout();
+    if (!mounted) return;
+    setState(() => _busy = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('已退出虎牙登录'), duration: Duration(seconds: 2)),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final loggedIn = HuyaSession.isLoggedIn;
+    final nickname = HuyaSession.nickname;
+    return GlassPanel(
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const CircleAvatar(
+                backgroundColor: AppColors.warningBg,
+                child: Text(
+                  '虎',
+                  style: TextStyle(
+                    color: AppColors.warningText,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      '虎牙账号',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: AppTextSize.bodyLarge,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      loggedIn
+                          ? (HuyaSession.canChat
+                                ? '已登录${nickname.isEmpty ? '' : ' · $nickname'}'
+                                : '已登录 · 发言凭据缺失，请重新登录')
+                          : '网页登录（扫码 / 密码）',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+              if (!loggedIn)
+                FilledButton(
+                  onPressed: _busy ? null : _login,
+                  child: const Text('登录'),
+                ),
+            ],
+          ),
+          if (loggedIn && !HuyaSession.canChat)
+            const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: Text(
+                '需要在虎牙网页完成登录后再发弹幕；登录后的 Cookie 会保存在本机。',
+                style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
+              ),
+            ),
+          if (loggedIn)
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: _busy ? null : _login,
+                  child: const Text('重新登录'),
+                ),
+                OutlinedButton(
+                  onPressed: _busy ? null : _logout,
+                  child: const Text('退出登录'),
+                ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 class MePage extends StatelessWidget {
   const MePage({super.key});
 
@@ -5781,6 +5900,7 @@ class MePage extends StatelessWidget {
         const BilibiliLoginCard(),
         const DouyinLoginCard(),
         const DouyuLoginCard(),
+        const HuyaLoginCard(),
         const _FriendsEntryCard(),
         const _SettingsEntryCard(),
       ],
@@ -5804,6 +5924,12 @@ class _AccountSummaryCardState extends State<_AccountSummaryCard> {
     } else if (platform == 'douyin') {
       await Navigator.of(context).push<bool>(
         MaterialPageRoute<bool>(builder: (_) => const DouyinLoginPage()),
+      );
+    } else if (platform == 'huya') {
+      await Navigator.of(context).push<bool>(
+        MaterialPageRoute<bool>(
+          builder: (_) => const PlatformWebLoginPage(platform: 'huya'),
+        ),
       );
     } else {
       await Navigator.of(context).push<bool>(
@@ -5833,7 +5959,13 @@ class _AccountSummaryCardState extends State<_AccountSummaryCard> {
         platform: 'douyu',
         label: '斗鱼',
         loggedIn: DouyuSession.isLoggedIn,
-        writable: DouyuSession.isLoggedIn,
+        writable: DouyuSession.canChat,
+      ),
+      _AccountSummaryEntry(
+        platform: 'huya',
+        label: '虎牙',
+        loggedIn: HuyaSession.isLoggedIn,
+        writable: HuyaSession.canChat,
       ),
     ];
     final connected = entries.where((entry) => entry.loggedIn).length;
@@ -5865,7 +5997,7 @@ class _AccountSummaryCardState extends State<_AccountSummaryCard> {
                 ),
               ),
               Text(
-                '已连接 $connected / 3',
+                '已连接 $connected / 4',
                 style: theme.textTheme.labelSmall?.copyWith(
                   color: AppColors.textSecondary,
                 ),

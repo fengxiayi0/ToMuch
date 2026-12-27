@@ -114,6 +114,16 @@ class DouyuSession {
 
   static bool get isLoggedIn => _cookie != null && _cookie!.isNotEmpty;
 
+  static bool get canChat {
+    final c = _cookie;
+    if (c == null) return false;
+    for (final name in ['acf_username', 'acf_ltkid', 'acf_stk']) {
+      if ((cookieField(c, name) ?? '').isEmpty) return false;
+    }
+    return (cookieField(c, 'dy_did') ?? cookieField(c, 'acf_did') ?? '')
+        .isNotEmpty;
+  }
+
   static String get cookie => _cookie ?? '';
   static String get nickname => '${profile?['nickname'] ?? ''}';
   static String get avatar => '${profile?['avatar'] ?? ''}';
@@ -153,12 +163,144 @@ class DouyuSession {
     _bumpSessionRevision();
   }
 
+  /// Refresh acf_stk/acf_auth via Douyu Passport's safeAuth endpoint. The
+  /// web login cookie's one-time STK can expire while LTP0 is still valid;
+  /// without this, chat login fails even though the account shows logged in.
+  static Future<bool> refresh() async {
+    final original = _cookie;
+    if (original == null || original.isEmpty) return false;
+    final jar = <String, String>{};
+    for (final part in original.split(';')) {
+      final item = part.trim();
+      final split = item.indexOf('=');
+      if (split <= 0) continue;
+      jar[item.substring(0, split).trim()] = item.substring(split + 1).trim();
+    }
+    String header() =>
+        jar.entries.map((entry) => '${entry.key}=${entry.value}').join('; ');
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+    try {
+      var uri = Uri.parse(
+        'https://passport.douyu.com/lapi/passport/iframe/safeAuth?client_id=1&t=${DateTime.now().millisecondsSinceEpoch}',
+      );
+      var changed = false;
+      for (var hop = 0; hop < 4; hop++) {
+        final request = await client.getUrl(uri);
+        request.followRedirects = false;
+        request.headers.set('User-Agent', 'Mozilla/5.0');
+        request.headers.set('Referer', 'https://www.douyu.com/');
+        request.headers.set('Cookie', header());
+        final response = await request.close();
+        for (final raw in response.headers['set-cookie'] ?? const <String>[]) {
+          final first = raw.split(';').first;
+          final split = first.indexOf('=');
+          if (split <= 0) continue;
+          final name = first.substring(0, split).trim();
+          final value = first.substring(split + 1).trim();
+          if (value.isEmpty) continue;
+          jar[name] = value;
+          changed = true;
+        }
+        final location = response.headers.value('location');
+        await response.drain<void>();
+        if (location == null || location.isEmpty) break;
+        uri = uri.resolve(location);
+        if (uri.host != 'passport.douyu.com' &&
+            uri.host != 'www.douyu.com' &&
+            uri.host != 'douyu.com') {
+          break;
+        }
+      }
+      if (!changed) return false;
+      await save(header(), profile: profile);
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   static Future<void> logout() async {
     _cookie = null;
     profile = null;
     try {
       final dir = await getApplicationDocumentsDirectory();
       final file = File('${dir.path}/douyu_session.json');
+      if (await file.exists()) await file.delete();
+    } catch (_) {}
+    _bumpSessionRevision();
+  }
+}
+
+class HuyaSession {
+  static String? _cookie;
+  static Map<String, dynamic>? profile;
+
+  static bool get isLoggedIn => _cookie != null && _cookie!.isNotEmpty;
+
+  static String get cookie => _cookie ?? '';
+  static String get nickname => '${profile?['nickname'] ?? ''}';
+  static String get avatar => '${profile?['avatar'] ?? ''}';
+
+  static String get uid {
+    final c = _cookie;
+    if (c == null) return '';
+    return cookieField(c, 'yyuid') ?? cookieField(c, 'udb_uid') ?? '';
+  }
+
+  static bool get canChat {
+    final c = _cookie;
+    if (c == null || c.isEmpty) return false;
+    final uidValue = cookieField(c, 'yyuid') ?? cookieField(c, 'udb_uid');
+    if (uidValue == null || (int.tryParse(uidValue) ?? 0) <= 0) return false;
+    for (final name in ['udb_biztoken', 'udb_passdata', 'udb_l', 'udb_n']) {
+      if ((cookieField(c, name) ?? '').isNotEmpty) return true;
+    }
+    return false;
+  }
+
+  static Future<void> load() async {
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final file = File('${dir.path}/huya_session.json');
+      if (!await file.exists()) return;
+      final decoded =
+          jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      final cookie = (decoded['cookie'] ?? '').toString();
+      if (cookie.isEmpty) return;
+      _cookie = cookie;
+      final rawProfile = decoded['profile'];
+      profile = rawProfile is Map ? rawProfile.cast<String, dynamic>() : null;
+    } catch (_) {
+      _cookie = null;
+      profile = null;
+    }
+    _bumpSessionRevision();
+  }
+
+  static Future<void> save(
+    String cookie, {
+    Map<String, dynamic>? profile,
+  }) async {
+    _cookie = cookie.trim();
+    HuyaSession.profile = profile;
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final file = File('${dir.path}/huya_session.json');
+      await file.writeAsString(
+        jsonEncode({'cookie': _cookie, 'profile': profile ?? const {}}),
+      );
+    } catch (_) {}
+    _bumpSessionRevision();
+  }
+
+  static Future<void> logout() async {
+    _cookie = null;
+    profile = null;
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final file = File('${dir.path}/huya_session.json');
       if (await file.exists()) await file.delete();
     } catch (_) {}
     _bumpSessionRevision();

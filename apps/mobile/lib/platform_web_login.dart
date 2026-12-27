@@ -31,19 +31,21 @@ class _PlatformWebLoginPageState extends State<PlatformWebLoginPage> {
   String get _loginUrl => switch (widget.platform) {
     'bilibili' => 'https://passport.bilibili.com/login',
     'douyin' => 'https://live.douyin.com/',
+    'huya' => 'https://aq.huya.com/m/login.html',
     _ => 'https://www.douyu.com/member/login',
   };
 
   String get _title => switch (widget.platform) {
     'bilibili' => 'B站网页登录',
     'douyin' => '抖音网页登录',
+    'huya' => '虎牙网页登录',
     _ => '斗鱼网页登录',
   };
 
   @override
   void initState() {
     super.initState();
-    _controller = WebViewController()
+    final controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setNavigationDelegate(
         NavigationDelegate(
@@ -55,8 +57,9 @@ class _PlatformWebLoginPageState extends State<PlatformWebLoginPage> {
             );
           },
         ),
-      )
-      ..loadRequest(Uri.parse(_loginUrl));
+      );
+    _controller = controller;
+    controller.loadRequest(Uri.parse(_loginUrl));
   }
 
   Future<Map<String, String>> _cookiesFor(String url) async {
@@ -173,8 +176,37 @@ class _PlatformWebLoginPageState extends State<PlatformWebLoginPage> {
           return;
         }
         await _done('抖音网页登录成功');
+      } else if (widget.platform == 'huya') {
+        final cookies = await _cookiesFor('https://www.huya.com');
+        final uid = cookies['yyuid'] ?? cookies['udb_uid'] ?? '';
+        final signed = [
+          'udb_biztoken',
+          'udb_passdata',
+          'udb_l',
+          'udb_n',
+        ].any((name) => (cookies[name] ?? '').isNotEmpty);
+        if (uid.isEmpty || !signed) {
+          if (!silent && mounted) {
+            setState(() => _status = '未检测到虎牙登录态，请在页面完成登录后重试');
+          }
+          return;
+        }
+        await HuyaSession.save(
+          _cookieHeader(cookies),
+          profile: {
+            'uid': uid,
+            'nickname':
+                _decoded(cookies['udb_nick'] ?? cookies['udb_username']) ??
+                '虎牙用户',
+            'avatar': _decoded(cookies['udb_avatar_url']) ?? '',
+          },
+        );
+        await _done('虎牙网页登录成功');
       } else {
         final cookies = await _cookiesFor('https://www.douyu.com');
+        // dy_did lives on passport.douyu.com and is required for chat
+        // signing; without it Douyu rejects chat login.
+        cookies.addAll(await _cookiesFor('https://passport.douyu.com'));
         final uid = cookies['acf_uid'] ?? '';
         final auth = cookies['acf_auth'] ?? '';
         if (uid.isEmpty || auth.isEmpty) {

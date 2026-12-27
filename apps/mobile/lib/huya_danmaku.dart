@@ -151,6 +151,220 @@ class HuyaDanmakuProtocol {
   }
 }
 
+class HuyaSendEvent {
+  const HuyaSendEvent({
+    this.verified,
+    this.launched = false,
+    this.launchedGuid = '',
+    this.status,
+    this.toast = '',
+  });
+
+  final bool? verified;
+  final bool launched;
+  final String launchedGuid;
+  final int? status;
+  final String toast;
+}
+
+/// Huya's web send handshake: launch.wsLaunch (if no guid), WSVerifyCookieReq,
+/// then liveui.sendMessage. All calls are Tars structs over Tars WebSocket
+/// command frames, with WUP v3 length-prefixed requests.
+class HuyaSendProtocol {
+  static const String userAgent = 'webh5&2612161413&websocket';
+  static const String appSource = 'HUYA&ZH&2052';
+  static const int _commandWupReq = 3;
+  static const int _commandWupRsp = 4;
+  static const int _commandVerifyCookieReq = 10;
+  static const int _commandVerifyCookieRsp = 11;
+
+  static int _requestId = 0;
+
+  static int nextRequestId() => ++_requestId;
+
+  static Uint8List _wsCommand(int command, Uint8List payload) {
+    return (_TarsWriter()
+          ..intField(0, command)
+          ..bytesField(1, payload))
+        .build();
+  }
+
+  static Uint8List _wup(
+    String servant,
+    String function,
+    List<int> argument,
+    int requestId,
+  ) {
+    final map = (_TarsWriter()..bytesMapField(0, 'tReq', argument)).build();
+    final packet =
+        (_TarsWriter()
+              ..intField(1, 3)
+              ..intField(2, 0)
+              ..intField(3, 0)
+              ..intField(4, requestId)
+              ..stringField(5, servant)
+              ..stringField(6, function)
+              ..bytesField(7, map)
+              ..intField(8, 0)
+              ..emptyMapField(9)
+              ..emptyMapField(10))
+            .build();
+    final length = ByteData(4)..setUint32(0, 4 + packet.length);
+    return Uint8List.fromList([...length.buffer.asUint8List(), ...packet]);
+  }
+
+  static Uint8List launchFrame({
+    required int uid,
+    required String guid,
+    required int requestId,
+  }) {
+    final request =
+        (_TarsWriter()
+              ..intField(0, uid)
+              ..stringField(1, guid)
+              ..stringField(2, userAgent)
+              ..stringField(3, appSource))
+            .build();
+    final argument = (_TarsWriter()..structField(0, request)).build();
+    return _wsCommand(
+      _commandWupReq,
+      _wup('launch', 'wsLaunch', argument, requestId),
+    );
+  }
+
+  static Uint8List verifyCookieFrame({
+    required int uid,
+    required String cookie,
+    required String guid,
+  }) {
+    final request =
+        (_TarsWriter()
+              ..intField(0, uid)
+              ..stringField(1, userAgent)
+              ..stringField(2, cookie)
+              ..stringField(3, guid)
+              ..intField(4, 1)
+              ..stringField(5, appSource))
+            .build();
+    return _wsCommand(_commandVerifyCookieReq, request);
+  }
+
+  static Uint8List sendMessageFrame({
+    required int uid,
+    required String cookie,
+    required String guid,
+    required int presenterUid,
+    required String text,
+    required int requestId,
+  }) {
+    final user =
+        (_TarsWriter()
+              ..intField(0, uid)
+              ..stringField(1, guid)
+              ..stringField(2, '')
+              ..stringField(3, userAgent)
+              ..stringField(4, cookie)
+              ..intField(5, 0)
+              ..stringField(6, 'chrome')
+              ..stringField(7, ''))
+            .build();
+    final format =
+        (_TarsWriter()
+              ..intField(0, -1)
+              ..intField(1, 4)
+              ..intField(2, 0))
+            .build();
+    final bullet =
+        (_TarsWriter()
+              ..intField(0, -1)
+              ..intField(1, 4)
+              ..intField(2, 0)
+              ..intField(3, 1)
+              ..intField(4, 0))
+            .build();
+    final scene =
+        (_TarsWriter()
+              ..intField(0, 0)
+              ..intField(1, 0)
+              ..intField(2, 0))
+            .build();
+    final request =
+        (_TarsWriter()
+              ..structField(0, user)
+              ..intField(1, presenterUid)
+              ..intField(2, presenterUid)
+              ..stringField(3, text)
+              ..intField(4, 0)
+              ..structField(5, format)
+              ..structField(6, bullet)
+              ..structListField(7, const [])
+              ..intField(8, presenterUid)
+              ..structListField(9, const [])
+              ..structField(10, scene)
+              ..intField(11, 0))
+            .build();
+    final argument = (_TarsWriter()..structField(0, request)).build();
+    return _wsCommand(
+      _commandWupReq,
+      _wup('liveui', 'sendMessage', argument, requestId),
+    );
+  }
+
+  static HuyaSendEvent decodeEvent(List<int> bytes) {
+    try {
+      final outer = _TarsReader(Uint8List.fromList(bytes)).readStruct();
+      final command = _asInt(outer[0]);
+      final payload = _asBytes(outer[1]);
+      if (command == _commandVerifyCookieRsp) {
+        if (payload == null) return const HuyaSendEvent();
+        final response = _TarsReader(payload).readStruct();
+        return HuyaSendEvent(verified: _asInt(response[0]) == 0);
+      }
+      if (command != _commandWupRsp) return const HuyaSendEvent();
+      if (payload == null || payload.length < 4) return const HuyaSendEvent();
+      final packet = _TarsReader(Uint8List.sublistView(payload, 4))
+          .readStruct();
+      final function = _asString(packet[6]);
+      final mapBytes = _asBytes(packet[7]);
+      if (mapBytes == null) return const HuyaSendEvent();
+      final mapFields = _TarsReader(mapBytes).readStruct();
+      final map = mapFields[0];
+      if (map is! Map) return const HuyaSendEvent();
+      if (function == 'wsLaunch') {
+        final wrapper = _asBytes(map['tRsp']);
+        if (wrapper == null) return const HuyaSendEvent();
+        final wrap = _TarsReader(wrapper).readStruct();
+        final response = wrap[0];
+        if (response is! Map) return const HuyaSendEvent();
+        return HuyaSendEvent(
+          launched: true,
+          launchedGuid: _asString(response[0]),
+        );
+      }
+      if (function == 'sendMessage') {
+        final returnBytes = _asBytes(map['']);
+        if (returnBytes != null) {
+          final ret = _TarsReader(returnBytes).readStruct();
+          final code = _asInt(ret[0]);
+          if (code != 0) {
+            return HuyaSendEvent(status: code);
+          }
+        }
+        final wrapper = _asBytes(map['tRsp']);
+        if (wrapper == null) return const HuyaSendEvent();
+        final wrap = _TarsReader(wrapper).readStruct();
+        final response = wrap[0];
+        if (response is! Map) return const HuyaSendEvent();
+        return HuyaSendEvent(
+          status: _asInt(response[0]),
+          toast: _asString(response[2]).trim(),
+        );
+      }
+    } catch (_) {}
+    return const HuyaSendEvent();
+  }
+}
+
 int _asInt(Object? value) {
   if (value is int) return value;
   if (value is double) return value.toInt();
@@ -242,6 +456,32 @@ class _TarsWriter {
     for (final value in values) {
       stringField(0, value);
     }
+  }
+
+  void structField(int tag, List<int> body) {
+    _head(10, tag);
+    _out.add(body);
+    _head(11, 0);
+  }
+
+  void structListField(int tag, List<Uint8List> items) {
+    _head(_list, tag);
+    intField(0, items.length);
+    for (final item in items) {
+      structField(0, item);
+    }
+  }
+
+  void bytesMapField(int tag, String key, List<int> value) {
+    _head(8, tag);
+    intField(0, 1);
+    stringField(0, key);
+    bytesField(1, value);
+  }
+
+  void emptyMapField(int tag) {
+    _head(8, tag);
+    intField(0, 0);
   }
 
   Uint8List build() => _out.toBytes();
