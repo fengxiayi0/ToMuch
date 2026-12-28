@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import 'design_tokens.dart';
 import 'glass.dart';
+import 'platform_web_login.dart';
 import 'session.dart';
 import 'src/rust/api/simple.dart';
 
@@ -74,6 +75,16 @@ class _DouyinSmsLoginPageState extends State<DouyinSmsLoginPage> {
     }
     if (message.isNotEmpty) return message;
     return code == 0 ? '操作失败，请重试' : '平台返回错误（$code）';
+  }
+
+  Future<void> _openWebFallback() async {
+    final ok = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => const PlatformWebLoginPage(platform: 'douyin'),
+      ),
+    );
+    if (!mounted) return;
+    if (ok == true) Navigator.of(context).pop(true);
   }
 
   Future<bool> _prepare() async {
@@ -219,7 +230,15 @@ class _DouyinSmsLoginPageState extends State<DouyinSmsLoginPage> {
     final busy = _preparing || _sending || _loggingIn;
     final buttonText = _seconds > 0 ? '重新获取 (${_seconds}s)' : '获取验证码';
     return GlassScaffold(
-      appBar: AppBar(title: const Text('抖音手机号登录')),
+      appBar: AppBar(
+        title: const Text('抖音手机号登录'),
+        actions: [
+          TextButton(
+            onPressed: busy ? null : _openWebFallback,
+            child: const Text('网页登录'),
+          ),
+        ],
+      ),
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
@@ -233,7 +252,7 @@ class _DouyinSmsLoginPageState extends State<DouyinSmsLoginPage> {
               ),
               const SizedBox(height: 6),
               Text(
-                '手机号和验证码在 ToMuch 内填写；短信由抖音官方接口发送。若平台要求二次验证，请改用扫码登录。',
+                '手机号和验证码在 ToMuch 内填写；短信由抖音官方接口发送。若平台要求二次验证或原生登录失败，可改用扫码登录或网页登录兜底。',
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                   height: 1.45,
@@ -338,6 +357,12 @@ class _DouyinSmsLoginPageState extends State<DouyinSmsLoginPage> {
               TextButton(
                 onPressed: () => Navigator.of(context).pop(false),
                 child: const Text('改用扫码登录'),
+              ),
+              const SizedBox(height: 4),
+              OutlinedButton.icon(
+                onPressed: busy ? null : _openWebFallback,
+                icon: const Icon(Icons.public, size: 18),
+                label: const Text('网页登录兜底'),
               ),
             ],
           ),

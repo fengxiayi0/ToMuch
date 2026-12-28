@@ -6526,7 +6526,10 @@ class _LoginMethodsNotice extends StatelessWidget {
               label: Text('扫码登录'),
             ),
             if (onWebLogin != null)
-              ActionChip(label: const Text('账号密码'), onPressed: onWebLogin),
+              ActionChip(
+                label: Text(platform == 'douyin' ? '网页登录' : '账号密码'),
+                onPressed: onWebLogin,
+              ),
             ActionChip(
               label: const Text('手机号'),
               onPressed: onSmsLogin ?? onWebLogin,
@@ -6757,6 +6760,12 @@ class _DouyinLoginPageState extends State<DouyinLoginPage>
               OutlinedButton(
                 onPressed: _starting || _polling ? null : _start,
                 child: const Text('刷新二维码'),
+              ),
+              const SizedBox(height: 8),
+              TextButton.icon(
+                onPressed: _openWebLogin,
+                icon: const Icon(Icons.public, size: 18),
+                label: const Text('扫码 / 手机号都失败？使用网页登录'),
               ),
             ],
           ),
