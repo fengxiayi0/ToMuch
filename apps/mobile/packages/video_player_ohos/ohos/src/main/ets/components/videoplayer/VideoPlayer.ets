@@ -320,13 +320,14 @@ export class VideoPlayer {
             this.avPlayer.setVolume(this.pendingVolume);
             this.pendingVolume = null;
           }
-          if (this.loop) {
-            try {
-              this.avPlayer.loop = true;
-            } catch (e) {
-              Log.w(TAG, 'apply pending loop failed (likely live stream): ' + JSON.stringify(e));
-              this.loop = false;
-            }
+          try {
+            // Apply both true and false. If setLooping(false) arrived before
+            // PREPARED, an AVPlayer default/persisted loop=true must not be
+            // left behind, otherwise a preloaded item replays itself.
+            this.avPlayer.loop = this.loop;
+          } catch (e) {
+            Log.w(TAG, 'apply pending loop failed (likely live stream): ' + JSON.stringify(e));
+            this.loop = false;
           }
           if (this.pendingSpeed !== null) {
             const speed = this.pendingSpeed;
