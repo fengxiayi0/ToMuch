@@ -3622,10 +3622,18 @@ class _ReelViewState extends State<ReelView>
     final controller = _controller;
     if (!mounted || controller == null || !widget.active) return;
     final value = controller.value;
-    if (_usingLocalCache && value.hasError) {
+    if (_usingLocalCache &&
+        (value.hasError ||
+            (value.isInitialized &&
+                _localCacheLooksTruncated(value.duration)))) {
       // Platform-view playback can fail while preparing (before initialized),
-      // e.g. the local-cache proxy returns 503 for an expired CDN URL. Retry
-      // directly instead of leaving a black frame and spinning error events.
+      // e.g. the local-cache proxy returns 503 for an expired CDN URL. It can
+      // also report only the prefetched prefix as duration; retry directly
+      // instead of looping that fragment or leaving a black frame.
+      debugPrint(
+        '[video-cache] local duration ${value.duration.inMilliseconds}ms '
+        'vs expected ${widget.entry.durationMs}ms; retry direct',
+      );
       _fallbackFromLocalCache();
       return;
     }
@@ -3652,6 +3660,21 @@ class _ReelViewState extends State<ReelView>
     if (!value.isCompleted && !atEnd) {
       _autoplayHandled = false;
       return;
+    }
+    if (_usingLocalCache) {
+      final expected = widget.entry.durationMs;
+      final position = value.position.inMilliseconds;
+      if (expected > 0 && position > 0 && position < expected * 0.6) {
+        // The local proxy ended at the prefetched prefix even though the feed
+        // knows the item is much longer. Retry direct rather than repeating
+        // or auto-advancing on a truncated fragment.
+        debugPrint(
+          '[video-cache] local ended at ${position}ms of ${expected}ms; '
+          'retry direct',
+        );
+        _fallbackFromLocalCache();
+        return;
+      }
     }
     if (_autoplayHandled || !AppSettings.autoplayNext.value) return;
     _autoplayHandled = true;
@@ -3878,6 +3901,17 @@ class _ReelViewState extends State<ReelView>
     VideoCacheService.instance.unpin(key);
   }
 
+  bool _localCacheLooksTruncated(Duration duration) {
+    if (!_usingLocalCache || _disableLocalCache) return false;
+    final expected = widget.entry.durationMs;
+    final actual = duration.inMilliseconds;
+    // HAP AVPlayer can report only the prefetched range (first ~10s/3MiB)
+    // as the whole media. A clearly shorter duration than the feed metadata
+    // means the local proxy entry is incomplete: retry direct instead of
+    // looping the preloaded fragment.
+    return expected > 0 && actual > 0 && actual < expected * 0.6;
+  }
+
   void _fallbackFromLocalCache() {
     if (_disableLocalCache || !_usingLocalCache || !mounted) return;
     debugPrint('[video-cache] playback error on local cache, retry direct');
@@ -3982,12 +4016,25 @@ class _ReelViewState extends State<ReelView>
       final videoHeaders = _videoHeaders(entry.platform);
       var playbackUrl = url;
       var localUsed = false;
-      // HAP platform-view playback must stay on the direct URL. The local
-      // byte proxy is seeded with only the prefetched 10s/3MiB; on some HAP
-      // builds AVPlayer then treats that partial range as the whole media and
-      // loops it after the prefetched portion. Direct URLs avoid that failure
-      // for both preloaded and active pages (Android keeps the proxy).
-      final skipLocalCacheForPreload = Platform.operatingSystem == 'ohos';
+      final skipLocalCacheForPreload =
+          Platform.operatingSystem == 'ohos' &&
+          widget.preload &&
+          !widget.active;
+      if (skipLocalCacheForPreload) {
+        // HAP preloaded controllers stay on the direct URL for decoder
+        // stability, but still warm the upcoming video bytes in the unseen
+        // cache pool (first 10s / at least 3 MiB). The next swipe therefore
+        // has both a prepared controller and media bytes ready.
+        unawaited(
+          VideoCacheService.instance.prefetch(
+            key: cacheKey,
+            url: url,
+            headers: videoHeaders,
+            durationMs: entry.durationMs,
+            lowPriority: true,
+          ),
+        );
+      }
       if (!_disableLocalCache && !skipLocalCacheForPreload) {
         final local = await VideoCacheService.instance.localUrl(
           key: cacheKey,
