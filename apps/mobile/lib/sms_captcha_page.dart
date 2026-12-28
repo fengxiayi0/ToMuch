@@ -22,7 +22,7 @@ class BilibiliCaptchaPage extends StatefulWidget {
     required this.challenge,
     this.baseUrl = 'https://passport.bilibili.com/',
     this.newCaptcha = true,
-    this.product = 'popup',
+    this.product = 'float',
   });
 
   final String gt;
@@ -40,7 +40,6 @@ class _BilibiliCaptchaPageState extends State<BilibiliCaptchaPage> {
   String _status = '正在加载人机验证…';
   bool _failed = false;
   bool _finished = false;
-
   @override
   void initState() {
     super.initState();
@@ -229,14 +228,7 @@ class _BilibiliCaptchaPageState extends State<BilibiliCaptchaPage> {
               ),
             ),
           ),
-          Expanded(
-            child: ClipRRect(
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(AppRadius.chip),
-              ),
-              child: WebViewWidget(controller: _controller),
-            ),
-          ),
+          Expanded(child: WebViewWidget(controller: _controller)),
         ],
       ),
     );

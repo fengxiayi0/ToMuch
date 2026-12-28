@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'design_tokens.dart';
 
@@ -66,6 +67,12 @@ class _DouyuSmsLoginPageState extends State<DouyuSmsLoginPage> {
     final phone = _digits(_phone);
     if (!RegExp(r'^1\d{10}$').hasMatch(phone)) {
       _showStatus('请输入 11 位中国大陆手机号', error: true);
+      return;
+    }
+    if (Platform.operatingSystem == 'ohos') {
+      _showStatus('当前鸿蒙系统的人机验证组件无法在应用内交互，已切换到斗鱼官方网页登录');
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      if (mounted) await _openWebFallback();
       return;
     }
     setState(() {
@@ -246,7 +253,7 @@ class _DouyuSmsLoginPageState extends State<DouyuSmsLoginPage> {
               ),
               const SizedBox(height: 6),
               Text(
-                '手机号和验证码在 ToMuch 内填写；短信由斗鱼官方接口发送，极验在应用内完成。风控或账号密码场景使用网页登录兜底。',
+                '手机号和验证码在 ToMuch 内填写；短信由斗鱼官方接口发送，极验优先在应用内完成；鸿蒙系统无法交互时自动改用官方网页兜底。',
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                   height: 1.45,

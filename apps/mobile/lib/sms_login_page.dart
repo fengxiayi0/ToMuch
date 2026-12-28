@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'design_tokens.dart';
 
@@ -60,6 +61,12 @@ class _BilibiliSmsLoginPageState extends State<BilibiliSmsLoginPage> {
       _showStatus('请输入 11 位中国大陆手机号', error: true);
       return;
     }
+    if (Platform.operatingSystem == 'ohos') {
+      _showStatus('当前鸿蒙系统的人机验证组件无法在应用内交互，已切换到 B站 官方网页登录');
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      if (mounted) await _openWebFallback();
+      return;
+    }
     setState(() {
       _sending = true;
       _error = false;
@@ -71,8 +78,11 @@ class _BilibiliSmsLoginPageState extends State<BilibiliSmsLoginPage> {
       setState(() => _status = '请完成安全验证');
       final proof = await Navigator.of(context).push<BilibiliCaptchaResult>(
         MaterialPageRoute<BilibiliCaptchaResult>(
-          builder: (_) =>
-              BilibiliCaptchaPage(gt: captcha.gt, challenge: captcha.challenge),
+          builder: (_) => BilibiliCaptchaPage(
+            gt: captcha.gt,
+            challenge: captcha.challenge,
+            product: 'float',
+          ),
         ),
       );
       if (!mounted) return;
@@ -201,7 +211,7 @@ class _BilibiliSmsLoginPageState extends State<BilibiliSmsLoginPage> {
               ),
               const SizedBox(height: 6),
               Text(
-                '手机号和验证码在 ToMuch 内填写；短信由 B站 官方接口发送，人机验证在应用内完成。',
+                '手机号和验证码在 ToMuch 内填写；短信由 B站 官方接口发送，人机验证优先在应用内完成；鸿蒙系统无法交互时自动改用官方网页兜底。',
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                   height: 1.45,
