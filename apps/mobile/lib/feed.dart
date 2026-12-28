@@ -12,6 +12,7 @@ import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:video_player/video_player.dart';
+import 'package:video_player_ohos/src/ohos_first_frame.dart';
 
 import 'dm_cache.dart';
 import 'android_video_surface.dart';
@@ -3335,6 +3336,7 @@ class _ReelViewState extends State<ReelView>
   double _preLongSpeed = 1.0;
   Future<void>? _likeStateTask;
   Timer? _preloadTimer;
+  StreamSubscription<int>? _firstFrameSubscription;
   String? _error;
   final Stopwatch _dwellWatch = Stopwatch();
   bool _dwellRunning = false;
@@ -3365,6 +3367,9 @@ class _ReelViewState extends State<ReelView>
   void initState() {
     super.initState();
     if (widget.entry.isLive) return;
+    _firstFrameSubscription = VideoPlayerOhosFirstFrame.stream.listen(
+      _onFirstFrame,
+    );
     if (widget.active) {
       _activeReelStates.add(this);
       // Cached feed queues can be up to two hours old. Douyin CDN URLs are
@@ -3657,6 +3662,15 @@ class _ReelViewState extends State<ReelView>
     }
   }
 
+  void _onFirstFrame(int playerId) {
+    if (!mounted) return;
+    final controller = _controller;
+    if (controller == null || controller.playerId != playerId) return;
+    if (_frameReady) return;
+    _frameReady = true;
+    setState(() {});
+  }
+
   void _onVideoValue() {
     final controller = _controller;
     if (!mounted || controller == null || !widget.active) return;
@@ -3677,7 +3691,9 @@ class _ReelViewState extends State<ReelView>
       return;
     }
     if (!value.isInitialized) return;
-    if ((value.isPlaying || value.position > Duration.zero) && !_frameReady) {
+    if (Platform.operatingSystem != 'ohos' &&
+        (value.isPlaying || value.position > Duration.zero) &&
+        !_frameReady) {
       _frameReady = true;
       if (mounted) setState(() {});
     }
@@ -4250,6 +4266,7 @@ class _ReelViewState extends State<ReelView>
     widget.commentsCloseSignal?.removeListener(_handleCommentsCloseSignal);
     _cancelPreload();
     _cancelCommentPrefetch();
+    _firstFrameSubscription?.cancel();
     _unpinCacheKey();
     widget.speedController.speed.removeListener(_onSpeedChanged);
     widget.speedController.locked.removeListener(_onLockChanged);

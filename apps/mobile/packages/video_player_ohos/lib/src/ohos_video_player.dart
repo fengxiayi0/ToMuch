@@ -12,6 +12,7 @@ import 'package:flutter/widgets.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
 import 'messages.g.dart';
+import 'ohos_first_frame.dart';
 import 'platform_view_player.dart';
 import 'video_player_ohos_channel.dart';
 
@@ -229,6 +230,9 @@ class OhosVideoPlayer extends VideoPlayerPlatform {
           return VideoEvent(eventType: VideoEventType.bufferingStart);
         case 'bufferingEnd':
           return VideoEvent(eventType: VideoEventType.bufferingEnd);
+        case 'firstFrame':
+          VideoPlayerOhosFirstFrame.notify(textureId);
+          return VideoEvent(eventType: VideoEventType.unknown);
         case 'isPlayingStateUpdate':
           return VideoEvent(
             eventType: VideoEventType.isPlayingStateUpdate,

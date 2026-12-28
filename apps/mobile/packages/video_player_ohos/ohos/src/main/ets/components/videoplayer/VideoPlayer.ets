@@ -110,6 +110,7 @@ export class VideoPlayer {
   private hasPreparedOnce: boolean = false;
   private preparing: boolean = false;
   private prepareFailures: number = 0;
+  private firstFrameSent: boolean = false;
   private surfaceProvider: (() => string) | null = null;
   private surfaceRetryTimer: number = -1;
   private preparedCompleter: (() => void) | null = null;
@@ -246,6 +247,7 @@ export class VideoPlayer {
       Log.i(TAG, 'bindState, on STATE_CHANGE, avplayerStatus=' + avplayerStatus);
       switch (avplayerStatus) {
         case AvplayerStatus.IDLE:
+          this.firstFrameSent = false;
           this.cachedAudioTracks = null;
           this.tracksCacheValid = false;
           this.selectedAudioTrackIndex = -1;
@@ -433,6 +435,14 @@ export class VideoPlayer {
           Log.i(TAG, '[PlayVideoModel] unKnown state: ' + state);
           break;
       }
+    });
+
+    this.avPlayer.on('startRenderFrame', () => {
+      if (this.firstFrameSent) {
+        return;
+      }
+      this.firstFrameSent = true;
+      this.sendFirstFrame();
     });
 
     this.avPlayer.on(Events.TIME_UPDATE, (time: number) => {
@@ -717,6 +727,7 @@ export class VideoPlayer {
             this.avPlayer.off(Events.SEEK_DONE);
             this.avPlayer.off(Events.BUFFER_UPDATE);
             this.avPlayer.off(Events.ERROR);
+            this.avPlayer.off('startRenderFrame');
             this.eventsBound = false;
           }
           await this.avPlayer.release();
@@ -1629,6 +1640,12 @@ export class VideoPlayer {
     let event: HashMap<string, Object> = new HashMap<string, Object>();
     event.set('event', 'isPlayingStateUpdate');
     event.set('isPlaying', isPlaying);
+    this.eventSink?.success(event);
+  }
+
+  sendFirstFrame(): void {
+    let event: HashMap<string, Object> = new HashMap<string, Object>();
+    event.set('event', 'firstFrame');
     this.eventSink?.success(event);
   }
 
