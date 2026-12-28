@@ -6677,9 +6677,13 @@ class _DouyinLoginPageState extends State<DouyinLoginPage>
         _timer?.cancel();
         setState(() => _status = '二维码已过期，请刷新');
       } else if (status == 'error') {
-        _timer?.cancel();
         final code = decoded['errorCode'];
         final message = (decoded['message'] ?? '').toString();
+        if (douyinNeedsAppMfa(code)) {
+          setState(() => _status = '抖音要求二次安全验证：请打开抖音 App 完成验证，本页会继续等待，无需重新扫码');
+          return;
+        }
+        _timer?.cancel();
         setState(() => _status = douyinQrErrorText(code, message));
       } else if (status == 'confirmed') {
         _timer?.cancel();

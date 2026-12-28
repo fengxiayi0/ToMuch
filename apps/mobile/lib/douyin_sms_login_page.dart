@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import 'design_tokens.dart';
 import 'glass.dart';
+import 'login_errors.dart';
 import 'platform_web_login.dart';
 import 'session.dart';
 import 'src/rust/api/simple.dart';
@@ -29,6 +30,7 @@ class _DouyinSmsLoginPageState extends State<DouyinSmsLoginPage> {
   bool _prepared = false;
   bool _sending = false;
   bool _loggingIn = false;
+  bool _needsMfa = false;
   bool _error = false;
   String _status = '正在准备短信登录环境…';
 
@@ -104,6 +106,7 @@ class _DouyinSmsLoginPageState extends State<DouyinSmsLoginPage> {
       if (!mounted) return false;
       setState(() {
         _prepared = true;
+        _needsMfa = false;
         _status = '输入手机号并获取短信验证码';
       });
       return true;
@@ -125,6 +128,7 @@ class _DouyinSmsLoginPageState extends State<DouyinSmsLoginPage> {
     }
     setState(() {
       _sending = true;
+      _needsMfa = false;
       _error = false;
       _status = '正在发送短信验证码…';
     });
@@ -189,6 +193,15 @@ class _DouyinSmsLoginPageState extends State<DouyinSmsLoginPage> {
       final loggedIn = decoded['loggedIn'] == true;
       final errorCode = _errorCode(decoded['errorCode']);
       if (!loggedIn) {
+        if (douyinNeedsAppMfa(errorCode)) {
+          setState(() {
+            _needsMfa = true;
+            _error = true;
+            _status = '抖音要求二次安全验证：请打开抖音 App 完成验证，然后回到本页点击“重试登录”；无需重新发送短信。';
+          });
+          return;
+        }
+        _needsMfa = false;
         _showStatus(
           _errorText(errorCode, '${decoded['message'] ?? ''}'),
           error: true,
@@ -316,7 +329,7 @@ class _DouyinSmsLoginPageState extends State<DouyinSmsLoginPage> {
                         height: 20,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const Text('登录'),
+                    : Text(_needsMfa ? '重试登录' : '登录'),
               ),
               const SizedBox(height: 14),
               Row(

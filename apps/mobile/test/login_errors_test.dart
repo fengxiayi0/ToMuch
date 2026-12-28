@@ -19,4 +19,11 @@ void main() {
     expect(text, contains('9999'));
     expect(text, contains('平台繁忙'));
   });
+
+  test('Douyin 2046 is an official MFA gate, not a fatal QR error', () {
+    expect(douyinNeedsAppMfa(2046), isTrue);
+    expect(douyinNeedsAppMfa('2046'), isTrue);
+    expect(douyinNeedsAppMfa(7), isFalse);
+    expect(douyinNeedsAppMfa(null), isFalse);
+  });
 }

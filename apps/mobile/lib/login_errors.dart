@@ -13,3 +13,7 @@ String douyinQrErrorText(Object? code, String message) {
   }
   return '登录状态异常：${code ?? '未知'}$suffix';
 }
+
+/// Douyin's 2046 gate is an official MFA/second-verification step. It is not a
+/// fatal login error and must not be retried as a new login or bypassed.
+bool douyinNeedsAppMfa(Object? code) => int.tryParse('${code ?? ''}') == 2046;
