@@ -21,7 +21,7 @@ constructor(context: Context, private val exoPlayer: ExoPlayer) : PlatformView {
   private val playerView =
       PlayerView(context).apply {
         useController = false
-        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
         setShutterBackgroundColor(Color.TRANSPARENT)
         player = exoPlayer
       }

@@ -5132,7 +5132,7 @@ class _ReelViewState extends State<ReelView>
 
   Widget _buildVideoLayer(
     VideoPlayerController controller,
-    bool landscape,
+    bool letterbox,
     Size fallbackSize,
   ) {
     final raw = controller.value.size;
@@ -5142,23 +5142,25 @@ class _ReelViewState extends State<ReelView>
         ? AndroidVideoSurface(playerId: controller.playerId)
         : VideoPlayer(controller);
     final nativeSurface = videoRenderPolicy.useNativeSurface || platformView;
-    if (landscape || nativeSurface) {
-      // Always give the native surface the true video aspect ratio. A
-      // full-screen XComponent/PlayerView stretches or center-crops portrait
-      // videos; sizing the platform view itself keeps the whole frame visible.
+    if (letterbox) {
+      // Landscape videos (and the comments-open layout) keep the whole frame
+      // visible; the native players are configured to crop only when the view
+      // is larger than the video aspect.
       return Center(
         child: AspectRatio(aspectRatio: size.width / size.height, child: video),
       );
     }
+    if (nativeSurface) {
+      // Portrait feed is full-bleed: give the native surface the whole page
+      // and let its renderer center-crop (Android RESIZE_MODE_ZOOM / OHOS
+      // AVPlayer FIT_CROP), matching Douyin's edge-to-edge layout.
+      return SizedBox.expand(child: video);
+    }
     return SizedBox.expand(
       child: FittedBox(
-        fit: BoxFit.contain,
+        fit: BoxFit.cover,
         clipBehavior: Clip.hardEdge,
-        child: SizedBox(
-          width: size.width,
-          height: size.height,
-          child: VideoPlayer(controller),
-        ),
+        child: SizedBox(width: size.width, height: size.height, child: video),
       ),
     );
   }

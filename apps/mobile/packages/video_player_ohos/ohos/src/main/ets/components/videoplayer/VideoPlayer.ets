@@ -314,7 +314,7 @@ export class VideoPlayer {
           this.isPrepared = true;
           this.hasPreparedOnce = true;
           this.finishPreparedWait();
-          this.avPlayer.videoScaleType = 0;
+          this.avPlayer.videoScaleType = 1;
           this.avPlayer.audioInterruptMode = this.interruptMode;
           if (this.pendingVolume !== null) {
             this.avPlayer.setVolume(this.pendingVolume);
