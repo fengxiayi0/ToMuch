@@ -55,3 +55,16 @@ __pycache__/
 # Internal reports, working docs and local attachments (not for GitHub)
 /docs/
 .agents-anywhere/
+
+# Signing material, keystores and local credentials (never commit)
+*.p12
+*.p7b
+*.cer
+*.csr
+*.jks
+*.keystore
+key.properties
+**/key.properties
+.ohos/
+**/.ohos/
+token.enc
