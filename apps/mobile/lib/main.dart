@@ -25,6 +25,8 @@ import 'feed.dart';
 import 'glass.dart';
 import 'comment_prefetch.dart';
 import 'login_errors.dart';
+import 'douyu_sms_login_page.dart';
+import 'huya_sms_login_page.dart';
 import 'platform_web_login.dart';
 import 'douyin_sms_login_page.dart';
 import 'sms_login_page.dart';
@@ -5730,7 +5732,7 @@ class _DouyuLoginCardState extends State<DouyuLoginCard> {
                     Text(
                       loggedIn
                           ? (nickname.isEmpty ? '已登录' : '已登录 · $nickname')
-                          : '扫码 / 网页登录',
+                          : '扫码 / 手机号 / 网页',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ],
@@ -5781,9 +5783,7 @@ class _HuyaLoginCardState extends State<HuyaLoginCard> {
     }
     setState(() => _busy = true);
     await Navigator.of(context).push<bool>(
-      MaterialPageRoute<bool>(
-        builder: (_) => const PlatformWebLoginPage(platform: 'huya'),
-      ),
+      MaterialPageRoute<bool>(builder: (_) => const HuyaSmsLoginPage()),
     );
     if (!mounted) return;
     setState(() => _busy = false);
@@ -5840,7 +5840,7 @@ class _HuyaLoginCardState extends State<HuyaLoginCard> {
                           ? (HuyaSession.canChat
                                 ? '已登录${nickname.isEmpty ? '' : ' · $nickname'}'
                                 : '已登录 · 发言凭据缺失，请重新登录')
-                          : '网页登录（扫码 / 密码）',
+                          : '手机号原生登录 / 网页兜底',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ],
@@ -5927,9 +5927,7 @@ class _AccountSummaryCardState extends State<_AccountSummaryCard> {
       );
     } else if (platform == 'huya') {
       await Navigator.of(context).push<bool>(
-        MaterialPageRoute<bool>(
-          builder: (_) => const PlatformWebLoginPage(platform: 'huya'),
-        ),
+        MaterialPageRoute<bool>(builder: (_) => const HuyaSmsLoginPage()),
       );
     } else {
       await Navigator.of(context).push<bool>(
@@ -6543,6 +6541,8 @@ class _LoginMethodsNotice extends StatelessWidget {
               ? '手机号短信登录在 ToMuch 内完成；账号密码仍由抖音官方网页处理，但网页会话无法取得写操作证书，评论/私信等写操作请使用手机号或扫码登录。若平台要求二次验证，会提示改用扫码登录。'
               : platform == 'douyin'
               ? '账号密码 / 手机号在抖音官方网页内完成安全验证后保存网页会话；互动写操作仍可能受平台票据/风控限制。'
+              : platform == 'douyu' && onSmsLogin != null
+              ? '手机号短信登录在 ToMuch 内完成：极验在应用内完成，短信由斗鱼官方接口发送；账号密码/风控兜底使用网页登录。'
               : '账号密码 / 手机号在平台网页内完成安全验证后，会自动保存登录会话。',
           style: theme.textTheme.labelSmall?.copyWith(
             color: theme.colorScheme.onSurfaceVariant,
@@ -7065,6 +7065,22 @@ class _DouyuLoginPageState extends State<DouyuLoginPage>
     }
   }
 
+  Future<void> _openSmsLogin() async {
+    _timer?.cancel();
+    _timer = null;
+    final ok = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(builder: (_) => const DouyuSmsLoginPage()),
+    );
+    if (!mounted) return;
+    if (ok == true) {
+      Navigator.of(context).pop(true);
+      return;
+    }
+    if (_code != null && _timer == null) {
+      _timer = Timer.periodic(const Duration(seconds: 2), (_) => _poll());
+    }
+  }
+
   int _intValue(Object? value) {
     if (value is int) return value;
     if (value is num) return value.toInt();
@@ -7162,7 +7178,7 @@ class _DouyuLoginPageState extends State<DouyuLoginPage>
     final url = _qrUrl;
     final styles = Theme.of(context).textTheme;
     return GlassScaffold(
-      appBar: AppBar(title: const Text('斗鱼扫码登录')),
+      appBar: AppBar(title: const Text('斗鱼登录')),
       body: Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
@@ -7174,6 +7190,7 @@ class _DouyuLoginPageState extends State<DouyuLoginPage>
                 child: _LoginMethodsNotice(
                   platform: 'douyu',
                   onWebLogin: _openWebLogin,
+                  onSmsLogin: _openSmsLogin,
                 ),
               ),
               const SizedBox(height: 18),

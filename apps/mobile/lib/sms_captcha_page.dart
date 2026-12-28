@@ -20,10 +20,16 @@ class BilibiliCaptchaPage extends StatefulWidget {
     super.key,
     required this.gt,
     required this.challenge,
+    this.baseUrl = 'https://passport.bilibili.com/',
+    this.newCaptcha = true,
+    this.product = 'popup',
   });
 
   final String gt;
   final String challenge;
+  final String baseUrl;
+  final bool newCaptcha;
+  final String product;
 
   @override
   State<BilibiliCaptchaPage> createState() => _BilibiliCaptchaPageState();
@@ -105,8 +111,8 @@ class _BilibiliCaptchaPageState extends State<BilibiliCaptchaPage> {
             gt: $gt,
             challenge: $challenge,
             offline: false,
-            new_captcha: true,
-            product: 'popup',
+            new_captcha: ${widget.newCaptcha ? 'true' : 'false'},
+            product: '${widget.product}',
             width: '300px',
             https: true
           }, function (captchaObj) {
@@ -148,10 +154,7 @@ class _BilibiliCaptchaPageState extends State<BilibiliCaptchaPage> {
   </script>
 </body>
 </html>''';
-    await _controller.loadHtmlString(
-      html,
-      baseUrl: 'https://passport.bilibili.com/',
-    );
+    await _controller.loadHtmlString(html, baseUrl: widget.baseUrl);
   }
 
   void _onMessage(JavaScriptMessage message) {
