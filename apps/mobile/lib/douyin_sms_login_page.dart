@@ -139,7 +139,11 @@ class _DouyinSmsLoginPageState extends State<DouyinSmsLoginPage> {
         verifyTicket: '${mfa['verify_ticket'] ?? mfa['verifyTicket'] ?? ''}',
         verifyWay:
             '${way['verify_way'] ?? way['verifyWay'] ?? 'mobile_sms_verify'}',
-        verifyType: way['is_safe_mobile'] == true ? 301 : 300,
+        verifyType:
+            way['is_safe_mobile'] == true ||
+                '${way['is_safe_mobile'] ?? ''}' == '1'
+            ? 301
+            : 300,
         verifyScene: _mfaValue(mfa, 'event_params'),
         verifyFlowId:
             '${mfa['std_verify_flow_id'] ?? mfa['stdVerifyFlowId'] ?? ''}',
