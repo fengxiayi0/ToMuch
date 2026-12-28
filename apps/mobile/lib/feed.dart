@@ -2633,27 +2633,6 @@ class _FeedPageState extends State<FeedPage> {
             else if (_followingChannel)
               Positioned.fill(child: _buildFollowingState(theme)),
 
-            if (!_cleanMode && !_feedFullscreen && !_immersive)
-              Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                child: IgnorePointer(
-                  child: Container(
-                    height: MediaQuery.paddingOf(context).top + 72,
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          AppColors.black.withValues(alpha: 0.52),
-                          AppColors.black.withValues(alpha: 0.0),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
             if ((widget.onMenu != null || widget.onOpenReading != null) &&
                 !_commentsOpen &&
                 !_followingCommentsOpen &&
@@ -4949,37 +4928,6 @@ class _ReelViewState extends State<ReelView>
                   onLongPressCancel: _handleLongPressCancel,
                 ),
               ),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              height: 230,
-              child: IgnorePointer(
-                child: AnimatedOpacity(
-                  opacity:
-                      _longPressing ||
-                          widget.cleanMode ||
-                          (widget.feedFullscreen &&
-                              !widget.feedChromeVisible) ||
-                          _commentsOpen
-                      ? 0
-                      : 1,
-                  duration: const Duration(milliseconds: 120),
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          AppColors.transparent,
-                          AppColors.black.withValues(alpha: 0.42),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
             Positioned.fill(
               child: IgnorePointer(
                 ignoring:
