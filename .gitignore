@@ -51,3 +51,7 @@ __pycache__/
 /抖音B站聚合App-技术分析与选型.md
 /架构图-*.png
 /架构图-*.svg
+
+# Internal reports, working docs and local attachments (not for GitHub)
+/docs/
+.agents-anywhere/
