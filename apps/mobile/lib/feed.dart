@@ -3982,25 +3982,12 @@ class _ReelViewState extends State<ReelView>
       final videoHeaders = _videoHeaders(entry.platform);
       var playbackUrl = url;
       var localUsed = false;
-      final skipLocalCacheForPreload =
-          Platform.operatingSystem == 'ohos' &&
-          widget.preload &&
-          !widget.active;
-      if (skipLocalCacheForPreload) {
-        // HAP preloaded controllers stay on the direct URL for decoder
-        // stability, but still warm the upcoming video bytes in the unseen
-        // cache pool (first 10s / at least 3 MiB). The next swipe therefore
-        // has both a prepared controller and media bytes ready.
-        unawaited(
-          VideoCacheService.instance.prefetch(
-            key: cacheKey,
-            url: url,
-            headers: videoHeaders,
-            durationMs: entry.durationMs,
-            lowPriority: true,
-          ),
-        );
-      }
+      // HAP platform-view playback must stay on the direct URL. The local
+      // byte proxy is seeded with only the prefetched 10s/3MiB; on some HAP
+      // builds AVPlayer then treats that partial range as the whole media and
+      // loops it after the prefetched portion. Direct URLs avoid that failure
+      // for both preloaded and active pages (Android keeps the proxy).
+      final skipLocalCacheForPreload = Platform.operatingSystem == 'ohos';
       if (!_disableLocalCache && !skipLocalCacheForPreload) {
         final local = await VideoCacheService.instance.localUrl(
           key: cacheKey,
