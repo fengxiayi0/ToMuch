@@ -118,7 +118,7 @@ void main() {
     expect(items.first.roomId, '1');
   });
 
-  test('ranking prefers exact match and live on ties', () {
+  test('ranking prefers larger followings, then live accounts', () {
     final items = [
       const UnifiedSearchItem(
         kind: 'user',
@@ -147,9 +147,20 @@ void main() {
         followers: 500,
         relevance: 100,
       ),
+      const UnifiedSearchItem(
+        kind: 'user',
+        platform: 'bilibili',
+        id: '4',
+        title: 'lol live',
+        live: true,
+        followers: 500,
+        relevance: 50,
+      ),
     ];
     sortUnifiedPeople(items);
-    expect(items.first.id, '2');
-    expect(items[1].id, '3');
+    expect(items[0].id, '1');
+    expect(items[1].id, '4');
+    expect(items[2].id, '3');
+    expect(items[3].id, '2');
   });
 }

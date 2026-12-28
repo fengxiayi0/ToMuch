@@ -733,11 +733,13 @@ List<UnifiedSearchItem> parseHuyaLiveList(String raw, String keyword) {
 
 void sortUnifiedPeople(List<UnifiedSearchItem> items) {
   items.sort((a, b) {
-    final byRelevance = b.relevance.compareTo(a.relevance);
-    if (byRelevance != 0) return byRelevance;
-    if (a.live != b.live) return a.live ? -1 : 1;
+    // People results prioritize reachable accounts first: larger followings,
+    // then accounts that are currently live, then search relevance.
     final byFollowers = b.followers.compareTo(a.followers);
     if (byFollowers != 0) return byFollowers;
+    if (a.live != b.live) return a.live ? -1 : 1;
+    final byRelevance = b.relevance.compareTo(a.relevance);
+    if (byRelevance != 0) return byRelevance;
     return a.title.compareTo(b.title);
   });
 }
