@@ -2610,6 +2610,11 @@ class _FeedPageState extends State<FeedPage> {
                                                 _preloadAhead,
                                               ) &&
                                       index <= activeIndex + _preloadAhead,
+                                  preloadSurface:
+                                      _preloadAhead > 0 &&
+                                      activeIndex >= 0 &&
+                                      (index == activeIndex + 1 ||
+                                          index == activeIndex - 1),
                                   speedController: _speedController,
                                   onImmersiveChanged: _handleImmersiveChanged,
                                   onSearch: widget.onSearch,
@@ -3239,6 +3244,7 @@ class ReelView extends StatefulWidget {
     required this.active,
     required this.speedController,
     this.preload = false,
+    this.preloadSurface = false,
     this.onImmersiveChanged,
     this.onSearch,
     this.onOpenLogin,
@@ -3260,6 +3266,11 @@ class ReelView extends StatefulWidget {
   final ReelEntry entry;
   final bool active;
   final bool preload;
+
+  /// Build the XComponent surface for the immediate neighbours before the
+  /// swipe. A prepared surface turns the page transition into an instant
+  /// frame swap instead of waiting for AVPlayer to prepare after activation.
+  final bool preloadSurface;
   final PlaybackSpeedController speedController;
   final ValueChanged<bool>? onImmersiveChanged;
   final Future<void> Function()? onSearch;
@@ -3344,8 +3355,6 @@ class _ReelViewState extends State<ReelView>
   bool _disableLocalCache = false;
   int _activeInitRetries = 0;
   bool _refreshColdStartDouyinUrl = false;
-  Timer? _playbackWatchdog;
-  int _watchdogRetries = 0;
 
   @override
   void initState() {
@@ -3643,52 +3652,6 @@ class _ReelViewState extends State<ReelView>
     }
   }
 
-  void _cancelPlaybackWatchdog() {
-    _playbackWatchdog?.cancel();
-    _playbackWatchdog = null;
-  }
-
-  void _armPlaybackWatchdog(VideoPlayerController controller) {
-    _cancelPlaybackWatchdog();
-    if (!widget.active) return;
-    final value = controller.value;
-    if (value.isInitialized && value.duration > Duration.zero) return;
-    _playbackWatchdog = Timer(const Duration(seconds: 4), () {
-      _playbackWatchdog = null;
-      if (!mounted || !widget.active || !identical(_controller, controller)) {
-        return;
-      }
-      final current = controller.value;
-      if (current.duration > Duration.zero ||
-          current.position > Duration.zero) {
-        return;
-      }
-      debugPrint('[video] no duration after 4s; rebuilding active player');
-      if (_watchdogRetries >= 1) {
-        setState(() {
-          _error = '视频加载超时，请重试';
-          _loading = false;
-        });
-        return;
-      }
-      _watchdogRetries++;
-      final old = _controller;
-      _controller = null;
-      _stopDwell();
-      _resumePositionMs = 0;
-      _resumePaused = false;
-      _disableLocalCache = true;
-      widget.entry.directVideoUrl = null;
-      if (widget.entry.isDouyin) _douyinUrlStale = true;
-      if (old != null) unawaited(_retireController(old));
-      setState(() {
-        _error = null;
-        _loading = true;
-      });
-      scheduleMicrotask(_loadVideo);
-    });
-  }
-
   void _onVideoValue() {
     final controller = _controller;
     if (!mounted || controller == null || !widget.active) return;
@@ -3709,10 +3672,6 @@ class _ReelViewState extends State<ReelView>
       return;
     }
     if (!value.isInitialized) return;
-    if (value.duration > Duration.zero) {
-      _cancelPlaybackWatchdog();
-      _watchdogRetries = 0;
-    }
     if (value.isPlaying) {
       _startDwell();
       final key = _cachePinnedKey;
@@ -3792,7 +3751,6 @@ class _ReelViewState extends State<ReelView>
     if (widget.active) {
       _cancelPreload();
       final existing = _controller;
-      if (existing != null) _armPlaybackWatchdog(existing);
       assert(() {
         debugPrint(
           '[preload] activate ${widget.entry.platform}:${widget.entry.id} preloaded=${_controller != null}',
@@ -3813,7 +3771,6 @@ class _ReelViewState extends State<ReelView>
         _maybeShowQualityFallback();
       }
     } else {
-      _cancelPlaybackWatchdog();
       _resetCommentsForVideoSwitch();
       final controller = _controller;
       if (controller != null && controller.value.isInitialized) {
@@ -4217,7 +4174,6 @@ class _ReelViewState extends State<ReelView>
           if (_pageRouteCovered) _pageRoutePaused = true;
         }
       }
-      if (widget.active) _armPlaybackWatchdog(controller);
       if (_longPressing && widget.active) {
         unawaited(_applyBoostSpeed(controller));
       }
@@ -4273,7 +4229,6 @@ class _ReelViewState extends State<ReelView>
   @override
   void dispose() {
     _stopDwell();
-    _playbackWatchdog?.cancel();
     _activeReelStates.remove(this);
     WidgetsBinding.instance.removeObserver(this);
     appPageRouteTracker.top.removeListener(_handleTopPageRouteChanged);
@@ -4958,7 +4913,9 @@ class _ReelViewState extends State<ReelView>
         : (entry.isDouyin ? const Size(9, 16) : const Size(16, 9));
     final videoSize = hasVideoSize ? rawVideoSize : fallbackSize;
     final showVideo =
-        controller != null && initialized && (widget.active || !widget.preload);
+        controller != null &&
+        initialized &&
+        (widget.active || !widget.preload || widget.preloadSurface);
     final landscape = videoSize.width > videoSize.height;
     final letterbox = landscape || _commentsOpen;
     final title = entry.title.isEmpty ? '无标题' : entry.title;
@@ -6870,6 +6827,10 @@ class _FollowingFeedViewState extends State<_FollowingFeedView> {
                     activeIndex >= 0 &&
                     index >= activeIndex - _feedPreloadBehind(_preloadAhead) &&
                     index <= activeIndex + _preloadAhead,
+                preloadSurface:
+                    _preloadAhead > 0 &&
+                    activeIndex >= 0 &&
+                    (index == activeIndex + 1 || index == activeIndex - 1),
                 speedController: widget.speedController,
                 onImmersiveChanged: widget.onImmersiveChanged,
                 onSearch: widget.onSearch,
@@ -7023,6 +6984,11 @@ class _ReelPagerPageState extends State<ReelPagerPage> {
                                   activeIndex -
                                       _feedPreloadBehind(_preloadAhead) &&
                               index <= activeIndex + _preloadAhead,
+                          preloadSurface:
+                              _preloadAhead > 0 &&
+                              activeIndex >= 0 &&
+                              (index == activeIndex + 1 ||
+                                  index == activeIndex - 1),
                           speedController: _speedController,
                           onImmersiveChanged: (hidden) {
                             if (mounted) setState(() => _immersive = hidden);
