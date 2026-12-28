@@ -36,6 +36,28 @@ const MethodChannel _videoSpeedBoostChannel = MethodChannel(
   'tomuch/video_boost',
 );
 
+const MethodChannel _hapticChannel = MethodChannel('tomuch/haptics');
+
+Future<void> _selectionHaptic() async {
+  if (Platform.operatingSystem == 'ohos') {
+    try {
+      await _hapticChannel.invokeMethod<void>('selectionClick');
+      return;
+    } catch (_) {}
+  }
+  await HapticFeedback.selectionClick();
+}
+
+Future<void> _lightImpactHaptic() async {
+  if (Platform.operatingSystem == 'ohos') {
+    try {
+      await _hapticChannel.invokeMethod<void>('lightImpact');
+      return;
+    } catch (_) {}
+  }
+  await HapticFeedback.lightImpact();
+}
+
 /// HAP keeps one previous page warm for a quick back-swipe, but the platform
 /// view surface of pages further behind is usually torn down. Preparing those
 /// pages only creates stale AVPlayer surfaces that contend with the active
@@ -4437,7 +4459,7 @@ class _ReelViewState extends State<ReelView>
     });
     // A held 2x boost is a continuous gesture; use the lighter selection tick
     // instead of a full impact so it does not feel like a notification buzz.
-    unawaited(HapticFeedback.selectionClick());
+    unawaited(_selectionHaptic());
     widget.onImmersiveChanged?.call(true);
     final controller = _controller;
     if (controller != null && controller.value.isInitialized) {
@@ -4502,7 +4524,7 @@ class _ReelViewState extends State<ReelView>
     final isSide = downX <= width * 0.2 || downX >= width * 0.8;
     if (!isSide) {
       setState(() => _centerLongPressing = true);
-      unawaited(HapticFeedback.lightImpact());
+      unawaited(_lightImpactHaptic());
       unawaited(_openPlayerSettings());
       return;
     }
