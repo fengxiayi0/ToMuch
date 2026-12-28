@@ -36,6 +36,15 @@ const MethodChannel _videoSpeedBoostChannel = MethodChannel(
   'tomuch/video_boost',
 );
 
+/// HAP keeps one previous page warm for a quick back-swipe, but the platform
+/// view surface of pages further behind is usually torn down. Preparing those
+/// pages only creates stale AVPlayer surfaces that contend with the active
+/// video during fast swipes.
+int _feedPreloadBehind(int ahead) {
+  if (ahead <= 0) return 0;
+  return Platform.operatingSystem == 'ohos' ? 1 : ahead;
+}
+
 Future<void> _notifyVideoSpeedBoost(bool begin, [double base = 1.0]) async {
   if (!Platform.isAndroid) return;
   try {
@@ -2573,7 +2582,11 @@ class _FeedPageState extends State<FeedPage> {
                                   // outside this bounded window are released.
                                   preload:
                                       activeIndex >= 0 &&
-                                      index >= activeIndex - _preloadAhead &&
+                                      index >=
+                                          activeIndex -
+                                              _feedPreloadBehind(
+                                                _preloadAhead,
+                                              ) &&
                                       index <= activeIndex + _preloadAhead,
                                   speedController: _speedController,
                                   onImmersiveChanged: _handleImmersiveChanged,
@@ -3307,12 +3320,23 @@ class _ReelViewState extends State<ReelView>
   String? _loadedCacheKey;
   bool _usingLocalCache = false;
   bool _disableLocalCache = false;
+  int _activeInitRetries = 0;
+  bool _refreshColdStartDouyinUrl = false;
+  Timer? _playbackWatchdog;
+  int _watchdogRetries = 0;
 
   @override
   void initState() {
     super.initState();
     if (widget.entry.isLive) return;
-    if (widget.active) _activeReelStates.add(this);
+    if (widget.active) {
+      _activeReelStates.add(this);
+      // Cached feed queues can be up to two hours old. Douyin CDN URLs are
+      // short-lived, so refresh the active cold-start item before touching its
+      // byte cache; otherwise the local proxy fails on an expired upstream URL
+      // and the first frame waits for a second retry.
+      if (widget.entry.isDouyin) _refreshColdStartDouyinUrl = true;
+    }
     WidgetsBinding.instance.addObserver(this);
     appPageRouteTracker.top.addListener(_handleTopPageRouteChanged);
     widget.commentsCloseSignal?.addListener(_handleCommentsCloseSignal);
@@ -3597,6 +3621,52 @@ class _ReelViewState extends State<ReelView>
     }
   }
 
+  void _cancelPlaybackWatchdog() {
+    _playbackWatchdog?.cancel();
+    _playbackWatchdog = null;
+  }
+
+  void _armPlaybackWatchdog(VideoPlayerController controller) {
+    _cancelPlaybackWatchdog();
+    if (!widget.active) return;
+    final value = controller.value;
+    if (value.isInitialized && value.duration > Duration.zero) return;
+    _playbackWatchdog = Timer(const Duration(seconds: 4), () {
+      _playbackWatchdog = null;
+      if (!mounted || !widget.active || !identical(_controller, controller)) {
+        return;
+      }
+      final current = controller.value;
+      if (current.duration > Duration.zero ||
+          current.position > Duration.zero) {
+        return;
+      }
+      debugPrint('[video] no duration after 4s; rebuilding active player');
+      if (_watchdogRetries >= 1) {
+        setState(() {
+          _error = '视频加载超时，请重试';
+          _loading = false;
+        });
+        return;
+      }
+      _watchdogRetries++;
+      final old = _controller;
+      _controller = null;
+      _stopDwell();
+      _resumePositionMs = 0;
+      _resumePaused = false;
+      _disableLocalCache = true;
+      widget.entry.directVideoUrl = null;
+      if (widget.entry.isDouyin) _douyinUrlStale = true;
+      if (old != null) unawaited(_retireController(old));
+      setState(() {
+        _error = null;
+        _loading = true;
+      });
+      scheduleMicrotask(_loadVideo);
+    });
+  }
+
   void _onVideoValue() {
     final controller = _controller;
     if (!mounted || controller == null || !widget.active) return;
@@ -3617,6 +3687,10 @@ class _ReelViewState extends State<ReelView>
       return;
     }
     if (!value.isInitialized) return;
+    if (value.duration > Duration.zero) {
+      _cancelPlaybackWatchdog();
+      _watchdogRetries = 0;
+    }
     if (value.isPlaying) {
       _startDwell();
       final key = _cachePinnedKey;
@@ -3695,6 +3769,8 @@ class _ReelViewState extends State<ReelView>
     }
     if (widget.active) {
       _cancelPreload();
+      final existing = _controller;
+      if (existing != null) _armPlaybackWatchdog(existing);
       assert(() {
         debugPrint(
           '[preload] activate ${widget.entry.platform}:${widget.entry.id} preloaded=${_controller != null}',
@@ -3715,6 +3791,7 @@ class _ReelViewState extends State<ReelView>
         _maybeShowQualityFallback();
       }
     } else {
+      _cancelPlaybackWatchdog();
       _resetCommentsForVideoSwitch();
       final controller = _controller;
       if (controller != null && controller.value.isInitialized) {
@@ -3896,6 +3973,11 @@ class _ReelViewState extends State<ReelView>
     debugPrint('[video-cache] playback error on local cache, retry direct');
     _disableLocalCache = true;
     _usingLocalCache = false;
+    // The cached queue can be hours old. Refresh the platform URL as well as
+    // dropping the cache: otherwise the direct retry uses the same expired CDN
+    // URL that made the local proxy close the connection.
+    widget.entry.directVideoUrl = null;
+    if (widget.entry.isDouyin) _douyinUrlStale = true;
     final controller = _controller;
     final position = controller?.value.position ?? Duration.zero;
     _stopDwell();
@@ -3932,6 +4014,10 @@ class _ReelViewState extends State<ReelView>
     try {
       String url;
       if (entry.isDouyin) {
+        if (_refreshColdStartDouyinUrl) {
+          _refreshColdStartDouyinUrl = false;
+          _douyinUrlStale = true;
+        }
         var pending = entry.directVideoUrl ?? '';
         if (pending.isNotEmpty &&
             !_needsDouyinResolve(pending) &&
@@ -4039,7 +4125,13 @@ class _ReelViewState extends State<ReelView>
         httpHeaders: videoHeaders,
         viewType: feedVideoViewType,
       );
-      await controller.initialize();
+      try {
+        await controller.initialize().timeout(const Duration(seconds: 5));
+      } catch (_) {
+        await _retireController(controller);
+        rethrow;
+      }
+      _activeInitRetries = 0;
       await controller.setLooping(!AppSettings.autoplayNext.value);
       final resumeMs = _resumePositionMs;
       final resumePaused = _resumePaused;
@@ -4103,6 +4195,7 @@ class _ReelViewState extends State<ReelView>
           if (_pageRouteCovered) _pageRoutePaused = true;
         }
       }
+      if (widget.active) _armPlaybackWatchdog(controller);
       if (_longPressing && widget.active) {
         unawaited(_applyBoostSpeed(controller));
       }
@@ -4135,6 +4228,19 @@ class _ReelViewState extends State<ReelView>
         scheduleMicrotask(_loadVideo);
         return;
       }
+      if (widget.active && _activeInitRetries < 1) {
+        // A platform-view surface may still be reattaching after a fast swipe.
+        // Recreate the controller once instead of leaving the page on a
+        // spinner forever.
+        _activeInitRetries++;
+        debugPrint('[video] active init failed, retry once: $e');
+        setState(() {
+          _error = null;
+          _loading = false;
+        });
+        scheduleMicrotask(_loadVideo);
+        return;
+      }
       setState(() {
         _error = _shortError(e);
         _loading = false;
@@ -4145,6 +4251,7 @@ class _ReelViewState extends State<ReelView>
   @override
   void dispose() {
     _stopDwell();
+    _playbackWatchdog?.cancel();
     _activeReelStates.remove(this);
     WidgetsBinding.instance.removeObserver(this);
     appPageRouteTracker.top.removeListener(_handleTopPageRouteChanged);
@@ -6739,7 +6846,7 @@ class _FollowingFeedViewState extends State<_FollowingFeedView> {
                 active: widget.active && activeIndex == index,
                 preload:
                     activeIndex >= 0 &&
-                    index >= activeIndex - _preloadAhead &&
+                    index >= activeIndex - _feedPreloadBehind(_preloadAhead) &&
                     index <= activeIndex + _preloadAhead,
                 speedController: widget.speedController,
                 onImmersiveChanged: widget.onImmersiveChanged,
@@ -6890,7 +6997,9 @@ class _ReelPagerPageState extends State<ReelPagerPage> {
                           preload:
                               activeIndex >= 0 &&
                               index != activeIndex &&
-                              index >= activeIndex - _preloadAhead &&
+                              index >=
+                                  activeIndex -
+                                      _feedPreloadBehind(_preloadAhead) &&
                               index <= activeIndex + _preloadAhead,
                           speedController: _speedController,
                           onImmersiveChanged: (hidden) {
@@ -7309,7 +7418,9 @@ class _LiveFeedCardState extends State<_LiveFeedCard>
     _controller = controller;
     if (mounted) setState(() => _error = null);
     try {
-      await controller.initialize();
+      // Live previews are optional; never leave the card on a spinner while a
+      // fragmented/behind-window live stream negotiates its first frame.
+      await controller.initialize().timeout(const Duration(seconds: 4));
       if (!mounted ||
           generation != _generation ||
           !_shouldPlay ||
@@ -7411,7 +7522,7 @@ class _LiveFeedCardState extends State<_LiveFeedCard>
               ),
             ),
           ),
-          if (!ready)
+          if (!ready && cover.isEmpty)
             Center(
               child: _error != null
                   ? Padding(

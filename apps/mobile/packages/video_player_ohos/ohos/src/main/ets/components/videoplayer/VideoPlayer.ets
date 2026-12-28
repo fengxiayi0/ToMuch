@@ -35,6 +35,7 @@ const FORMAT_OTHER: String = 'other';
 const OPERATE_ERROR: number = 801;
 const AVPLAYER_STATE_ERROR: number = 5400102;
 const AVPLAYER_IO_ERROR: number = 5400103;
+const AVPLAYER_UNSUPPORTED_FORMAT: number = 5400106;
 const BUFFER_INFO_POLL_INTERVAL: number = 500;
 const PREPARED_WAIT_MS: number = 15000;
 const PLAYBACK_INFO_MIN_SDK: number = 12;
@@ -107,6 +108,10 @@ export class VideoPlayer {
   private tracksCacheValid: boolean = false;
   private selectedVideoTrackIndex: number = -1;
   private hasPreparedOnce: boolean = false;
+  private preparing: boolean = false;
+  private prepareFailures: number = 0;
+  private surfaceProvider: (() => string) | null = null;
+  private surfaceRetryTimer: number = -1;
   private preparedCompleter: (() => void) | null = null;
   private preparedPromise: Promise<void> | null = null;
   private pendingPlay: boolean = false;
@@ -302,17 +307,37 @@ export class VideoPlayer {
             Log.i(TAG, 'INITIALIZED without surface, defer prepare');
             break;
           }
+          this.preparing = true;
           try {
             this.avPlayer.surfaceId = this.surfaceId;
             await this.avPlayer.prepare();
           } catch (e) {
+            const code = (e as BusinessError).code;
+            if (!this.hasPreparedOnce && code === AVPLAYER_STATE_ERROR) {
+              // The XComponent surface was torn down while the offscreen page
+              // was being prepared (common during fast swipes). Re-attach the
+              // current XComponent surface and retry instead of resetting the
+              // AVPlayer in a tight loop, which used to keep the page on a
+              // spinner.
+              this.prepareFailures += 1;
+              this.pendingPrepare = true;
+              this.isPrepared = false;
+              Log.w(TAG, 'prepare rejected by stale surface; retrying with current surface, attempt=' + this.prepareFailures);
+              this.scheduleSurfaceRetry();
+              break;
+            }
             Log.e(TAG, 'surfaceId/prepare failed: ' + JSON.stringify(e));
             this.sendError(e instanceof Error ? e : new Error(`${e}`));
+          } finally {
+            this.preparing = false;
           }
           break;
         case AvplayerStatus.PREPARED:
           this.isPrepared = true;
           this.hasPreparedOnce = true;
+          this.prepareFailures = 0;
+          this.pendingPrepare = false;
+          this.clearSurfaceRetryTimer();
           this.finishPreparedWait();
           this.avPlayer.videoScaleType = 1;
           this.avPlayer.audioInterruptMode = this.interruptMode;
@@ -457,6 +482,15 @@ export class VideoPlayer {
         Log.w(TAG, 'ignore operate-not-permit before prepare: ' + JSON.stringify(err));
         return;
       }
+      if (!this.hasPreparedOnce && this.prepareFailures > 0 &&
+        (err.code === AVPLAYER_STATE_ERROR || err.code === AVPLAYER_UNSUPPORTED_FORMAT)) {
+        // Secondary error emitted while the stale surface is being detached.
+        // Do not reset into IDLE; the next XComponent surface will prepare.
+        this.surfaceId = '';
+        this.pendingPrepare = true;
+        Log.w(TAG, 'ignore error while waiting for a fresh surface: ' + JSON.stringify(err));
+        return;
+      }
       Log.e(TAG, 'avPlayer Events.ERROR: ' + JSON.stringify(err));
       // After an error the player will be reset; stop buffering polling promptly
       // to avoid useless polling until release.
@@ -467,6 +501,77 @@ export class VideoPlayer {
       });
       this.sendError(err);
     })
+  }
+
+  setSurfaceProvider(provider: (() => string) | null): void {
+    this.surfaceProvider = provider;
+  }
+
+  private clearSurfaceRetryTimer(): void {
+    if (this.surfaceRetryTimer !== -1) {
+      clearTimeout(this.surfaceRetryTimer);
+      this.surfaceRetryTimer = -1;
+    }
+  }
+
+  private scheduleSurfaceRetry(): void {
+    if (this.released || this.hasPreparedOnce || this.surfaceRetryTimer !== -1) {
+      return;
+    }
+    // Do not spin: wait for the XComponent surface to stabilize, then try the
+    // currently attached surface again. The Dart controller also has a 5s
+    // timeout that recreates the player if no surface ever comes back.
+    if (this.prepareFailures > 12) {
+      Log.w(TAG, 'surface retry limit reached; waiting for Dart to recreate player');
+      this.pendingPrepare = true;
+      return;
+    }
+    this.surfaceRetryTimer = setTimeout(() => {
+      this.surfaceRetryTimer = -1;
+      this.tryPrepareCurrentSurface();
+    }, 220);
+  }
+
+  private async tryPrepareCurrentSurface(): Promise<void> {
+    if (this.released || this.hasPreparedOnce || this.avPlayer == null) {
+      return;
+    }
+    if (this.avPlayer.state === 'error') {
+      // A rejected prepare leaves AVPlayer in error; IDLE -> INITIALIZED will
+      // re-create the media source with the surface that is now attached.
+      this.pendingPrepare = true;
+      this.avPlayer.reset().catch((e: Error) => {
+        Log.e(TAG, 'reset after surface failure failed: ' + JSON.stringify(e));
+        this.sendError(e);
+      });
+      return;
+    }
+    const current = this.surfaceProvider != null ? this.surfaceProvider() : this.surfaceId;
+    if (current.length > 0) {
+      this.surfaceId = current;
+      try {
+        this.avPlayer.surfaceId = current;
+        this.pendingPrepare = false;
+        this.preparing = true;
+        await this.avPlayer.prepare();
+      } catch (e) {
+        const code = (e as BusinessError).code;
+        if (!this.hasPreparedOnce && code === AVPLAYER_STATE_ERROR) {
+          this.prepareFailures += 1;
+          this.pendingPrepare = true;
+          Log.w(TAG, 'surface retry rejected (attempt ' + this.prepareFailures + ')');
+          this.scheduleSurfaceRetry();
+        } else {
+          Log.e(TAG, 'surface retry prepare failed: ' + JSON.stringify(e));
+          this.sendError(e instanceof Error ? e : new Error(`${e}`));
+        }
+      } finally {
+        this.preparing = false;
+      }
+    } else {
+      this.pendingPrepare = true;
+      this.scheduleSurfaceRetry();
+    }
   }
 
   /**
@@ -519,18 +624,48 @@ export class VideoPlayer {
     if (surfaceId.length === 0) {
       return;
     }
-    this.surfaceId = surfaceId;
+    if (this.preparing) {
+      // XComponent emits onSurfaceCreated followed by onLoad; both report the
+      // same surface. Re-assigning AVPlayer.surfaceId while prepare() is in
+      // flight turns into 5400102, so keep the latest id for the next retry.
+      if (surfaceId !== this.surfaceId) {
+        this.surfaceId = surfaceId;
+        this.pendingPrepare = true;
+      }
+      return;
+    }
+    if (surfaceId === this.surfaceId) {
+      if (!this.pendingPrepare) {
+        return;
+      }
+    } else {
+      this.surfaceId = surfaceId;
+      if (this.avPlayer != null) {
+        this.avPlayer.surfaceId = surfaceId;
+      }
+    }
     if (this.avPlayer == null) {
       return;
     }
-    this.avPlayer.surfaceId = surfaceId;
     if (!this.pendingPrepare) {
       return;
     }
     this.pendingPrepare = false;
+    this.prepareFailures = 0;
+    this.preparing = true;
     this.avPlayer.prepare().catch((e: Error) => {
+      const code = (e as BusinessError).code;
+      if (!this.hasPreparedOnce && code === AVPLAYER_STATE_ERROR) {
+        this.prepareFailures += 1;
+        this.pendingPrepare = true;
+        Log.w(TAG, 'deferred prepare rejected by stale surface; retrying with current surface');
+        this.scheduleSurfaceRetry();
+        return;
+      }
       Log.e(TAG, 'deferred prepare failed: ' + JSON.stringify(e));
       this.sendError(e);
+    }).finally(() => {
+      this.preparing = false;
     });
   }
 
@@ -546,6 +681,9 @@ export class VideoPlayer {
     }
     Log.i(TAG, 'clear stale surfaceId=' + this.surfaceId);
     this.surfaceId = '';
+    if (!this.isPrepared) {
+      this.pendingPrepare = true;
+    }
   }
 
   /**
@@ -557,6 +695,8 @@ export class VideoPlayer {
       return;
     }
     this.released = true;
+    this.clearSurfaceRetryTimer();
+    this.surfaceProvider = null;
     if (this.actionEndTimer !== -1) {
       clearTimeout(this.actionEndTimer);
       this.actionEndTimer = -1;

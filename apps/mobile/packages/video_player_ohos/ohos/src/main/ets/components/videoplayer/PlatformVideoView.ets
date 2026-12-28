@@ -15,6 +15,7 @@ const TAG = 'PlatformVideoView';
 export class PlatformVideoView extends PlatformView {
   private player: VideoPlayer;
   private playerId: number;
+  private currentSurfaceId: string = '';
 
   constructor(player: VideoPlayer, playerId: number) {
     super();
@@ -31,11 +32,21 @@ export class PlatformVideoView extends PlatformView {
   }
 
   attachSurface(surfaceId: string): void {
+    this.currentSurfaceId = surfaceId;
     this.player.setSurfaceId(surfaceId);
   }
 
   detachSurface(): void {
+    this.currentSurfaceId = '';
     this.player.clearSurfaceId();
+  }
+
+  getCurrentSurfaceId(): string {
+    return this.currentSurfaceId;
+  }
+
+  setSurfaceProvider(provider: (() => string) | null): void {
+    this.player.setSurfaceProvider(provider);
   }
 
   getView(): WrappedBuilder<[Params]> {
@@ -44,6 +55,8 @@ export class PlatformVideoView extends PlatformView {
 
   dispose(): void {
     Log.i(TAG, 'dispose platform view wrapper, playerId=' + this.playerId);
+    this.currentSurfaceId = '';
+    this.player.setSurfaceProvider(null);
     this.player.clearSurfaceId();
   }
 }
@@ -96,6 +109,7 @@ struct VideoSurface {
 
   aboutToAppear(): void {
     this.xComponentId = 'video_player_ohos_' + this.platformView.getPlayerId().toString();
+    this.platformView.setSurfaceProvider(() => this.platformView.getCurrentSurfaceId());
   }
 
   build() {
