@@ -483,6 +483,46 @@ pub async fn douyin_sms_login_json(phone: String, code: String) -> Result<String
     archipelago_core::douyin_login::sms_login_json(phone, code).await
 }
 
+#[flutter_rust_bridge::frb]
+pub async fn douyin_sms_mfa_send_json(
+    encrypt_uid: String,
+    verify_ticket: String,
+    verify_way: String,
+    verify_type: i64,
+    verify_scene: String,
+    verify_flow_id: String,
+) -> Result<String, String> {
+    archipelago_core::douyin_login::sms_mfa_send_json(
+        encrypt_uid,
+        verify_ticket,
+        verify_way,
+        verify_type,
+        verify_scene,
+        verify_flow_id,
+    )
+    .await
+}
+
+#[flutter_rust_bridge::frb]
+pub async fn douyin_sms_mfa_verify_json(
+    encrypt_uid: String,
+    verify_ticket: String,
+    verify_way: String,
+    verify_scene: String,
+    verify_flow_id: String,
+    code: String,
+) -> Result<String, String> {
+    archipelago_core::douyin_login::sms_mfa_verify_json(
+        encrypt_uid,
+        verify_ticket,
+        verify_way,
+        verify_scene,
+        verify_flow_id,
+        code,
+    )
+    .await
+}
+
 #[flutter_rust_bridge::frb(sync)]
 pub fn douyin_session_status_json() -> String {
     archipelago_core::douyin_login::session_status_json()

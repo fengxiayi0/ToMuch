@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1268875900;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1586016709;
 
 // Section: executor
 
@@ -2689,6 +2689,104 @@ fn wire__crate__api__simple__douyin_sms_login_json_impl(
         },
     )
 }
+fn wire__crate__api__simple__douyin_sms_mfa_send_json_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "douyin_sms_mfa_send_json",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_encrypt_uid = <String>::sse_decode(&mut deserializer);
+            let api_verify_ticket = <String>::sse_decode(&mut deserializer);
+            let api_verify_way = <String>::sse_decode(&mut deserializer);
+            let api_verify_type = <i64>::sse_decode(&mut deserializer);
+            let api_verify_scene = <String>::sse_decode(&mut deserializer);
+            let api_verify_flow_id = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, String>(
+                    (move || async move {
+                        let output_ok = crate::api::simple::douyin_sms_mfa_send_json(
+                            api_encrypt_uid,
+                            api_verify_ticket,
+                            api_verify_way,
+                            api_verify_type,
+                            api_verify_scene,
+                            api_verify_flow_id,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__simple__douyin_sms_mfa_verify_json_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "douyin_sms_mfa_verify_json",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_encrypt_uid = <String>::sse_decode(&mut deserializer);
+            let api_verify_ticket = <String>::sse_decode(&mut deserializer);
+            let api_verify_way = <String>::sse_decode(&mut deserializer);
+            let api_verify_scene = <String>::sse_decode(&mut deserializer);
+            let api_verify_flow_id = <String>::sse_decode(&mut deserializer);
+            let api_code = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, String>(
+                    (move || async move {
+                        let output_ok = crate::api::simple::douyin_sms_mfa_verify_json(
+                            api_encrypt_uid,
+                            api_verify_ticket,
+                            api_verify_way,
+                            api_verify_scene,
+                            api_verify_flow_id,
+                            api_code,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__simple__douyin_sms_send_code_json_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -3716,59 +3814,71 @@ fn pde_ffi_dispatcher_primary_impl(
         65 => {
             wire__crate__api__simple__douyin_sms_login_json_impl(port, ptr, rust_vec_len, data_len)
         }
-        66 => wire__crate__api__simple__douyin_sms_send_code_json_impl(
+        66 => wire__crate__api__simple__douyin_sms_mfa_send_json_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        67 => {
+        67 => wire__crate__api__simple__douyin_sms_mfa_verify_json_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        68 => wire__crate__api__simple__douyin_sms_send_code_json_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        69 => {
             wire__crate__api__simple__douyin_sms_start_json_impl(port, ptr, rust_vec_len, data_len)
         }
-        68 => wire__crate__api__simple__douyin_video_detail_json_impl(
+        70 => wire__crate__api__simple__douyin_video_detail_json_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        69 => wire__crate__api__simple__douyu_live_followed_json_impl(
+        71 => wire__crate__api__simple__douyu_live_followed_json_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        70 => {
+        72 => {
             wire__crate__api__simple__douyu_live_list_json_impl(port, ptr, rust_vec_len, data_len)
         }
-        71 => {
+        73 => {
             wire__crate__api__simple__douyu_live_room_json_impl(port, ptr, rust_vec_len, data_len)
         }
-        72 => wire__crate__api__simple__douyu_qrcode_generate_json_impl(
+        74 => wire__crate__api__simple__douyu_qrcode_generate_json_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        73 => {
+        75 => {
             wire__crate__api__simple__douyu_qrcode_poll_json_impl(port, ptr, rust_vec_len, data_len)
         }
-        74 => wire__crate__api__simple__douyu_room_json_impl(port, ptr, rust_vec_len, data_len),
-        75 => {
+        76 => wire__crate__api__simple__douyu_room_json_impl(port, ptr, rust_vec_len, data_len),
+        77 => {
             wire__crate__api__simple__douyu_search_show_json_impl(port, ptr, rust_vec_len, data_len)
         }
-        76 => {
+        78 => {
             wire__crate__api__simple__douyu_search_user_json_impl(port, ptr, rust_vec_len, data_len)
         }
-        77 => wire__crate__api__simple__douyu_search_video_json_impl(
+        79 => wire__crate__api__simple__douyu_search_video_json_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        79 => wire__crate__api__simple__huya_live_list_json_impl(port, ptr, rust_vec_len, data_len),
-        80 => wire__crate__api__simple__huya_live_room_json_impl(port, ptr, rust_vec_len, data_len),
-        81 => wire__crate__api__simple__huya_search_json_impl(port, ptr, rust_vec_len, data_len),
-        82 => wire__crate__api__simple__init_app_impl(port, ptr, rust_vec_len, data_len),
+        81 => wire__crate__api__simple__huya_live_list_json_impl(port, ptr, rust_vec_len, data_len),
+        82 => wire__crate__api__simple__huya_live_room_json_impl(port, ptr, rust_vec_len, data_len),
+        83 => wire__crate__api__simple__huya_search_json_impl(port, ptr, rust_vec_len, data_len),
+        84 => wire__crate__api__simple__init_app_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -3791,8 +3901,8 @@ fn pde_ffi_dispatcher_sync_impl(
         64 => {
             wire__crate__api__simple__douyin_session_status_json_impl(ptr, rust_vec_len, data_len)
         }
-        78 => wire__crate__api__simple__greet_impl(ptr, rust_vec_len, data_len),
-        83 => wire__crate__api__simple__ping_impl(ptr, rust_vec_len, data_len),
+        80 => wire__crate__api__simple__greet_impl(ptr, rust_vec_len, data_len),
+        85 => wire__crate__api__simple__ping_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -3883,27 +3993,3 @@ mod io {
 }
 #[cfg(not(target_family = "wasm"))]
 pub use io::*;
-
-/// cbindgen:ignore
-#[cfg(target_family = "wasm")]
-mod web {
-    // This file is automatically generated, so please do not edit it.
-    // @generated by `flutter_rust_bridge`@ 2.13.0.
-
-    // Section: imports
-
-    use super::*;
-    use flutter_rust_bridge::for_generated::byteorder::{
-        NativeEndian, ReadBytesExt, WriteBytesExt,
-    };
-    use flutter_rust_bridge::for_generated::wasm_bindgen;
-    use flutter_rust_bridge::for_generated::wasm_bindgen::prelude::*;
-    use flutter_rust_bridge::for_generated::{transform_result_dco, Lifetimeable, Lockable};
-    use flutter_rust_bridge::{Handler, IntoIntoDart};
-
-    // Section: boilerplate
-
-    flutter_rust_bridge::frb_generated_boilerplate_web!();
-}
-#[cfg(target_family = "wasm")]
-pub use web::*;

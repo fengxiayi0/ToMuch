@@ -24,7 +24,12 @@ class DouyinSmsLoginPage extends StatefulWidget {
 class _DouyinSmsLoginPageState extends State<DouyinSmsLoginPage> {
   final _phone = TextEditingController();
   final _code = TextEditingController();
+  final _mfaCode = TextEditingController();
   Timer? _countdown;
+  Map<String, dynamic>? _mfaDecision;
+  Map<String, dynamic>? _mfaWay;
+  bool _mfaSending = false;
+  bool _mfaVerifying = false;
   int _seconds = 0;
   bool _preparing = false;
   bool _prepared = false;
@@ -45,6 +50,7 @@ class _DouyinSmsLoginPageState extends State<DouyinSmsLoginPage> {
     _countdown?.cancel();
     _phone.dispose();
     _code.dispose();
+    _mfaCode.dispose();
     super.dispose();
   }
 
@@ -71,7 +77,7 @@ class _DouyinSmsLoginPageState extends State<DouyinSmsLoginPage> {
       case 7:
         return '平台提示访问太频繁，请稍后再试';
       case 2046:
-        return '平台要求二次验证，请改用扫码登录';
+        return '平台要求二次安全验证，请完成验证码验证';
       case 4031:
         return '平台安全风险拦截，请改用扫码登录';
     }
@@ -87,6 +93,121 @@ class _DouyinSmsLoginPageState extends State<DouyinSmsLoginPage> {
     );
     if (!mounted) return;
     if (ok == true) Navigator.of(context).pop(true);
+  }
+
+  Map<String, dynamic>? _asMap(Object? value) {
+    if (value is Map) return Map<String, dynamic>.from(value);
+    return null;
+  }
+
+  Map<String, dynamic>? _mfaSmsWay(Map<String, dynamic>? mfa) {
+    final ways = mfa?['verify_ways'] ?? mfa?['verifyWays'];
+    if (ways is! List) return null;
+    for (final item in ways) {
+      final way = _asMap(item);
+      if (way != null &&
+          '${way['verify_way'] ?? way['verifyWay'] ?? ''}' ==
+              'mobile_sms_verify') {
+        return way;
+      }
+    }
+    return null;
+  }
+
+  String _mfaValue(Map<String, dynamic> mfa, String key) {
+    final value = mfa[key];
+    if (value == null) return '';
+    if (value is Map) {
+      return '${value['verify_scene'] ?? ''}';
+    }
+    return '$value';
+  }
+
+  Future<void> _sendMfaCode() async {
+    if (_mfaSending) return;
+    final mfa = _mfaDecision;
+    final way = _mfaWay;
+    if (mfa == null || way == null) return;
+    setState(() {
+      _mfaSending = true;
+      _error = false;
+      _status = '正在发送二次安全验证码…';
+    });
+    try {
+      final raw = await douyinSmsMfaSendJson(
+        encryptUid: '${mfa['encrypt_uid'] ?? mfa['encryptUid'] ?? ''}',
+        verifyTicket: '${mfa['verify_ticket'] ?? mfa['verifyTicket'] ?? ''}',
+        verifyWay:
+            '${way['verify_way'] ?? way['verifyWay'] ?? 'mobile_sms_verify'}',
+        verifyType: way['is_safe_mobile'] == true ? 301 : 300,
+        verifyScene: _mfaValue(mfa, 'event_params'),
+        verifyFlowId:
+            '${mfa['std_verify_flow_id'] ?? mfa['stdVerifyFlowId'] ?? ''}',
+      );
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      if (decoded['ok'] == true) {
+        _showStatus('二次验证码已发送，请填写绑定手机收到的 6 位数字');
+      } else {
+        _showStatus(
+          '发送二次验证码失败：${decoded['message'] ?? decoded['errorCode'] ?? ''}',
+          error: true,
+        );
+      }
+    } catch (e) {
+      _showStatus('发送二次验证码失败：$e', error: true);
+    } finally {
+      if (mounted) setState(() => _mfaSending = false);
+    }
+  }
+
+  Future<void> _verifyMfa() async {
+    if (_mfaVerifying) return;
+    final mfa = _mfaDecision;
+    final way = _mfaWay;
+    final mfaCode = _digits(_mfaCode);
+    if (mfa == null || way == null) return;
+    if (!RegExp(r'^\d{6}$').hasMatch(mfaCode)) {
+      _showStatus('请输入 6 位二次安全验证码', error: true);
+      return;
+    }
+    setState(() {
+      _mfaVerifying = true;
+      _error = false;
+      _status = '正在验证二次安全验证码…';
+    });
+    try {
+      final raw = await douyinSmsMfaVerifyJson(
+        encryptUid: '${mfa['encrypt_uid'] ?? mfa['encryptUid'] ?? ''}',
+        verifyTicket: '${mfa['verify_ticket'] ?? mfa['verifyTicket'] ?? ''}',
+        verifyWay:
+            '${way['verify_way'] ?? way['verifyWay'] ?? 'mobile_sms_verify'}',
+        verifyScene: _mfaValue(mfa, 'event_params'),
+        verifyFlowId:
+            '${mfa['std_verify_flow_id'] ?? mfa['stdVerifyFlowId'] ?? ''}',
+        code: mfaCode,
+      );
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      if (decoded['ok'] != true) {
+        _showStatus(
+          '二次安全验证失败：${decoded['message'] ?? decoded['errorCode'] ?? ''}',
+          error: true,
+        );
+        return;
+      }
+      if (!mounted) return;
+      setState(() {
+        _mfaDecision = null;
+        _mfaWay = null;
+        _mfaCode.clear();
+        _needsMfa = false;
+        _status = '二次安全验证通过，正在继续登录…';
+      });
+      await _login();
+    } catch (e) {
+      _showStatus('二次安全验证失败：$e', error: true);
+    } finally {
+      if (mounted) setState(() => _mfaVerifying = false);
+    }
   }
 
   Future<bool> _prepare() async {
@@ -194,14 +315,30 @@ class _DouyinSmsLoginPageState extends State<DouyinSmsLoginPage> {
       final errorCode = _errorCode(decoded['errorCode']);
       if (!loggedIn) {
         if (douyinNeedsAppMfa(errorCode)) {
+          final mfa = _asMap(decoded['mfa']);
+          final way = _mfaSmsWay(mfa);
+          if (mfa != null && way != null) {
+            setState(() {
+              _needsMfa = true;
+              _mfaDecision = mfa;
+              _mfaWay = way;
+              _error = true;
+              _status = '抖音要求二次安全验证，请先用下方验证码完成二次验证；无需重新发送登录短信。';
+            });
+            return;
+          }
           setState(() {
             _needsMfa = true;
+            _mfaDecision = null;
+            _mfaWay = null;
             _error = true;
             _status = '抖音要求二次安全验证：请打开抖音 App 完成验证，然后回到本页点击“重试登录”；无需重新发送短信。';
           });
           return;
         }
         _needsMfa = false;
+        _mfaDecision = null;
+        _mfaWay = null;
         _showStatus(
           _errorText(errorCode, '${decoded['message'] ?? ''}'),
           error: true,
@@ -240,7 +377,8 @@ class _DouyinSmsLoginPageState extends State<DouyinSmsLoginPage> {
 
   @override
   Widget build(BuildContext context) {
-    final busy = _preparing || _sending || _loggingIn;
+    final busy =
+        _preparing || _sending || _loggingIn || _mfaSending || _mfaVerifying;
     final buttonText = _seconds > 0 ? '重新获取 (${_seconds}s)' : '获取验证码';
     return GlassScaffold(
       appBar: AppBar(
@@ -318,18 +456,80 @@ class _DouyinSmsLoginPageState extends State<DouyinSmsLoginPage> {
                 ],
               ),
               const SizedBox(height: 14),
+              if (_mfaDecision != null) ...[
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context)
+                        .colorScheme
+                        .surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(AppRadius.md),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        '二次安全验证',
+                        style: Theme.of(context).textTheme.titleSmall
+                            ?.copyWith(fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '验证码将发送到 ${(_mfaWay?['mobile'] ?? '').toString().isEmpty ? '绑定手机号' : _mfaWay!['mobile']}',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _mfaCode,
+                              enabled: !_mfaVerifying && !_mfaSending,
+                              keyboardType: TextInputType.number,
+                              maxLength: 6,
+                              inputFormatters: [
+                                FilteringTextInputFormatter.digitsOnly,
+                              ],
+                              decoration: const InputDecoration(
+                                labelText: '二次验证码',
+                                hintText: '6 位数字',
+                                border: OutlineInputBorder(),
+                                counterText: '',
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          OutlinedButton(
+                            onPressed: _mfaSending || _mfaVerifying
+                                ? null
+                                : _sendMfaCode,
+                            child: Text(_mfaSending ? '发送中…' : '发送验证码'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
               FilledButton(
-                onPressed: busy ? null : _login,
+                onPressed: busy
+                    ? null
+                    : (_mfaDecision != null ? _verifyMfa : _login),
                 style: FilledButton.styleFrom(
                   minimumSize: const Size.fromHeight(50),
                 ),
-                child: _loggingIn
+                child: _loggingIn || _mfaVerifying
                     ? const SizedBox(
                         width: 20,
                         height: 20,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : Text(_needsMfa ? '重试登录' : '登录'),
+                    : Text(
+                        _mfaDecision != null
+                            ? '验证并继续登录'
+                            : (_needsMfa ? '重试登录' : '登录'),
+                      ),
               ),
               const SizedBox(height: 14),
               Row(

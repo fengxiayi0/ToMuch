@@ -515,6 +515,38 @@ Future<String> douyinSmsLoginJson({
   code: code,
 );
 
+Future<String> douyinSmsMfaSendJson({
+  required String encryptUid,
+  required String verifyTicket,
+  required String verifyWay,
+  required PlatformInt64 verifyType,
+  required String verifyScene,
+  required String verifyFlowId,
+}) => RustLib.instance.api.crateApiSimpleDouyinSmsMfaSendJson(
+  encryptUid: encryptUid,
+  verifyTicket: verifyTicket,
+  verifyWay: verifyWay,
+  verifyType: verifyType,
+  verifyScene: verifyScene,
+  verifyFlowId: verifyFlowId,
+);
+
+Future<String> douyinSmsMfaVerifyJson({
+  required String encryptUid,
+  required String verifyTicket,
+  required String verifyWay,
+  required String verifyScene,
+  required String verifyFlowId,
+  required String code,
+}) => RustLib.instance.api.crateApiSimpleDouyinSmsMfaVerifyJson(
+  encryptUid: encryptUid,
+  verifyTicket: verifyTicket,
+  verifyWay: verifyWay,
+  verifyScene: verifyScene,
+  verifyFlowId: verifyFlowId,
+  code: code,
+);
+
 String douyinSessionStatusJson() =>
     RustLib.instance.api.crateApiSimpleDouyinSessionStatusJson();
 

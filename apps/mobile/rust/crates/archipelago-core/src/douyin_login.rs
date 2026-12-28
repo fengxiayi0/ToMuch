@@ -44,6 +44,8 @@ const SEC_TS_PATH: &str = "/passport/user_info/get_sec_ts/";
 const SERVER_CERT_PATH: &str = "/passport/ticket_guard/get_client_cert/";
 const SEND_SMS_PATH: &str = "/passport/web/send_code/";
 const SMS_LOGIN_PATH: &str = "/passport/web/sms_login/";
+const MFA_SEND_PATH: &str = "/passport/web/send_code/";
+const MFA_VERIFY_PATH: &str = "/passport/web/validate_code/";
 const CHALLENGE_BODY: &str = include_str!("douyin_challenge_body.txt");
 
 const BROWSER_PARAMS: [(&str, &str); 28] = [
@@ -1924,6 +1926,8 @@ pub async fn sms_login_json(phone: String, code: String) -> Result<String, Strin
     let value = json_body(&reply);
     let error_code = passport_error_code(&value);
     if reply.status >= 400 || error_code != 0 {
+        let data = value.get("data").cloned().unwrap_or(Value::Null);
+        let mfa = if error_code == 2046 { data } else { Value::Null };
         return Ok(json!({
             "status": "error",
             "loggedIn": false,
@@ -1932,6 +1936,7 @@ pub async fn sms_login_json(phone: String, code: String) -> Result<String, Strin
             "httpStatus": reply.status,
             "errorCode": error_code,
             "message": passport_error_message(&value),
+            "mfa": mfa,
         })
         .to_string());
     }
@@ -2040,6 +2045,164 @@ pub async fn login_poll_json() -> Result<String, String> {
     *guard = None;
     Ok(out.to_string())
 }
+
+/// Query envelope used by the Douyin passport second-verification component
+/// (passport_jssdk_version 5.1.2 / lite). The component posts to
+/// `/passport/web/send_code/` and `/passport/web/validate_code/` with `type=22`.
+fn lite_mfa_pairs(flow: &LoginFlow, body: &[(String, String)]) -> Vec<(String, String)> {
+    let mut pairs = Vec::new();
+    push(&mut pairs, "passport_jssdk_version", "5.1.2");
+    push(&mut pairs, "passport_jssdk_type", "lite");
+    push(&mut pairs, "is_from_ttaccountsdk", "1");
+    push(&mut pairs, "aid", "6383");
+    push(&mut pairs, "language", "zh");
+    push(&mut pairs, "account_app_language", "zh-CN");
+    push(&mut pairs, "ts", now_secs().to_string());
+    let (sign, qs) = passport_sign(&pairs, body);
+    push(&mut pairs, "sign", sign);
+    push(&mut pairs, "qs", qs);
+    push(&mut pairs, "msToken", flow.ms_token.clone());
+    let query = encode_form_pairs(&pairs);
+    let body_text = encode_form_pairs(body);
+    push(
+        &mut pairs,
+        "a_bogus",
+        douyin_sign::a_bogus_login(&query, &body_text, UA),
+    );
+    pairs
+}
+
+fn mfa_common_body(
+    encrypt_uid: &str,
+    verify_ticket: &str,
+    verify_way: &str,
+    verify_scene: &str,
+    verify_flow_id: &str,
+) -> Vec<(String, String)> {
+    let mut body = vec![
+        ("encrypt_uid".to_string(), encrypt_uid.to_string()),
+        ("verify_ticket".to_string(), verify_ticket.to_string()),
+        ("std_verify_way".to_string(), verify_way.to_string()),
+    ];
+    if !verify_scene.is_empty() {
+        body.push(("std_verify_scene".to_string(), verify_scene.to_string()));
+    }
+    if !verify_flow_id.is_empty() {
+        body.push(("std_verify_flow_id".to_string(), verify_flow_id.to_string()));
+    }
+    body
+}
+
+fn mfa_headers(flow: &LoginFlow, path: &str) -> Vec<(String, String)> {
+    passport_headers(flow, path, true, CookieScope::All)
+}
+
+/// Send the secondary risk-verification SMS (2046 decision, mobile_sms_verify).
+pub async fn sms_mfa_send_json(
+    encrypt_uid: String,
+    verify_ticket: String,
+    verify_way: String,
+    verify_type: i64,
+    verify_scene: String,
+    verify_flow_id: String,
+) -> Result<String, String> {
+    let mut guard = sms_flow_cell().lock().await;
+    let flow = guard
+        .as_mut()
+        .ok_or_else(|| "抖音手机号登录尚未准备好，请返回重试".to_string())?;
+    let mut body = mfa_common_body(
+        &encrypt_uid,
+        &verify_ticket,
+        &verify_way,
+        &verify_scene,
+        &verify_flow_id,
+    );
+    body.push(("type".to_string(), "22".to_string()));
+    body.push(("aid".to_string(), "6383".to_string()));
+    body.push(("verify_type".to_string(), verify_type.to_string()));
+    let pairs = lite_mfa_pairs(flow, &body);
+    let url = form_url(&format!("{LOGIN_URL}{MFA_SEND_PATH}"), &pairs);
+    let headers = mfa_headers(flow, MFA_SEND_PATH);
+    let reply = send(
+        flow,
+        Method::POST,
+        &url,
+        headers,
+        Some(encode_form_pairs(&body)),
+    )
+    .await?;
+    let value = json_body(&reply);
+    let error_code = passport_error_code(&value);
+    let ok = reply.status < 400 && error_code == 0;
+    if !ok {
+        eprintln!(
+            "douyin sms mfa send: http={} error_code={} message={}",
+            reply.status,
+            error_code,
+            passport_error_message(&value)
+        );
+    }
+    Ok(json!({
+        "ok": ok,
+        "httpStatus": reply.status,
+        "errorCode": error_code,
+        "message": passport_error_message(&value),
+    })
+    .to_string())
+}
+
+/// Validate the secondary verification SMS code. On success the caller retries
+/// the original sms_login with the same LoginFlow; the server has recorded the
+/// verification and clears the 2046 decision.
+pub async fn sms_mfa_verify_json(
+    encrypt_uid: String,
+    verify_ticket: String,
+    verify_way: String,
+    verify_scene: String,
+    verify_flow_id: String,
+    code: String,
+) -> Result<String, String> {
+    let digits = code.trim();
+    if digits.len() != 6 || !digits.chars().all(|ch| ch.is_ascii_digit()) {
+        return Err("请输入 6 位二次验证码".to_string());
+    }
+    let mut guard = sms_flow_cell().lock().await;
+    let flow = guard
+        .as_mut()
+        .ok_or_else(|| "抖音手机号登录尚未准备好，请返回重试".to_string())?;
+    let mut body = mfa_common_body(
+        &encrypt_uid,
+        &verify_ticket,
+        &verify_way,
+        &verify_scene,
+        &verify_flow_id,
+    );
+    body.push(("type".to_string(), "22".to_string()));
+    body.push(("aid".to_string(), "6383".to_string()));
+    body.push(("code".to_string(), digits.to_string()));
+    let pairs = lite_mfa_pairs(flow, &body);
+    let url = form_url(&format!("{LOGIN_URL}{MFA_VERIFY_PATH}"), &pairs);
+    let headers = mfa_headers(flow, MFA_VERIFY_PATH);
+    let reply = send(
+        flow,
+        Method::POST,
+        &url,
+        headers,
+        Some(encode_form_pairs(&body)),
+    )
+    .await?;
+    let value = json_body(&reply);
+    let error_code = passport_error_code(&value);
+    let ok = reply.status < 400 && error_code == 0;
+    Ok(json!({
+        "ok": ok,
+        "httpStatus": reply.status,
+        "errorCode": error_code,
+        "message": passport_error_message(&value),
+    })
+    .to_string())
+}
+
 
 pub fn session_status_json() -> String {
     status_value().to_string()
