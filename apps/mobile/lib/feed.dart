@@ -2613,8 +2613,12 @@ class _FeedPageState extends State<FeedPage> {
                                   preloadSurface:
                                       _preloadAhead > 0 &&
                                       activeIndex >= 0 &&
-                                      (index == activeIndex + 1 ||
-                                          index == activeIndex - 1),
+                                      index >=
+                                          activeIndex -
+                                              _feedPreloadBehind(
+                                                _preloadAhead,
+                                              ) &&
+                                      index <= activeIndex + _preloadAhead,
                                   speedController: _speedController,
                                   onImmersiveChanged: _handleImmersiveChanged,
                                   onSearch: widget.onSearch,
@@ -3353,6 +3357,7 @@ class _ReelViewState extends State<ReelView>
   String? _loadedCacheKey;
   bool _usingLocalCache = false;
   bool _disableLocalCache = false;
+  bool _frameReady = false;
   int _activeInitRetries = 0;
   bool _refreshColdStartDouyinUrl = false;
 
@@ -3672,6 +3677,10 @@ class _ReelViewState extends State<ReelView>
       return;
     }
     if (!value.isInitialized) return;
+    if ((value.isPlaying || value.position > Duration.zero) && !_frameReady) {
+      _frameReady = true;
+      if (mounted) setState(() {});
+    }
     if (value.isPlaying) {
       _startDwell();
       final key = _cachePinnedKey;
@@ -3985,6 +3994,7 @@ class _ReelViewState extends State<ReelView>
       _unpinCacheKey();
     }
     _loadedCacheKey = cacheKey;
+    _frameReady = false;
     setState(() {
       _loading = true;
       _error = null;
@@ -4916,6 +4926,7 @@ class _ReelViewState extends State<ReelView>
         controller != null &&
         initialized &&
         (widget.active || !widget.preload || widget.preloadSurface);
+    final frameReady = showVideo && _frameReady;
     final landscape = videoSize.width > videoSize.height;
     final letterbox = landscape || _commentsOpen;
     final title = entry.title.isEmpty ? '无标题' : entry.title;
@@ -4987,6 +4998,24 @@ class _ReelViewState extends State<ReelView>
                   : const ColoredBox(color: AppColors.black),
             if (controller != null && controller.value.isInitialized)
               _buildVideoLayer(controller!, letterbox, videoSize),
+            // AVPlayer reports initialized before the first frame is decoded on
+            // the HCPP path. Keep the cover above that black window until
+            // playback actually starts, so a swipe never exposes a black hole.
+            if (showVideo && !frameReady)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: entry.cover.isNotEmpty
+                      ? Image.network(
+                          entry.cover,
+                          fit: BoxFit.cover,
+                          cacheWidth: 1080,
+                          headers: _imageHeaders(entry.platform),
+                          errorBuilder: (_, _, _) =>
+                              const ColoredBox(color: AppColors.black),
+                        )
+                      : const ColoredBox(color: AppColors.black),
+                ),
+              ),
             // On HarmonyOS the native XComponent above owns the hit-test path
             // for the video area; ancestor taps are not delivered reliably.
             // Put a normal Flutter gesture layer above the platform view (but
@@ -5061,7 +5090,7 @@ class _ReelViewState extends State<ReelView>
                   ),
                 ),
               ),
-            if (_loading)
+            if (_loading && entry.cover.isEmpty)
               const Center(
                 child: CircularProgressIndicator(color: AppColors.white),
               ),
@@ -6830,7 +6859,8 @@ class _FollowingFeedViewState extends State<_FollowingFeedView> {
                 preloadSurface:
                     _preloadAhead > 0 &&
                     activeIndex >= 0 &&
-                    (index == activeIndex + 1 || index == activeIndex - 1),
+                    index >= activeIndex - _feedPreloadBehind(_preloadAhead) &&
+                    index <= activeIndex + _preloadAhead,
                 speedController: widget.speedController,
                 onImmersiveChanged: widget.onImmersiveChanged,
                 onSearch: widget.onSearch,
@@ -6987,8 +7017,10 @@ class _ReelPagerPageState extends State<ReelPagerPage> {
                           preloadSurface:
                               _preloadAhead > 0 &&
                               activeIndex >= 0 &&
-                              (index == activeIndex + 1 ||
-                                  index == activeIndex - 1),
+                              index >=
+                                  activeIndex -
+                                      _feedPreloadBehind(_preloadAhead) &&
+                              index <= activeIndex + _preloadAhead,
                           speedController: _speedController,
                           onImmersiveChanged: (hidden) {
                             if (mounted) setState(() => _immersive = hidden);
