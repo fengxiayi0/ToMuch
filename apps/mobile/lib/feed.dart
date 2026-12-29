@@ -1651,17 +1651,18 @@ class _FeedPageState extends State<FeedPage> {
   FeedSource _source = _feedSourceFromSetting(AppSettings.source.value);
   int _qualityQn = AppSettings.qualityQn;
   int _preloadAhead = _effectivePreloadAllowed(AppSettings.preloadCount.value);
+  bool _startupDecodeReady = false;
 
-  /// Douyin-style: only the next page keeps a pre-rendered player. Further
-  /// pages are 800 KiB byte-prefetch candidates. Preloading waits until the
-  /// active player's buffer is healthy.
-  int get _decodeAhead => _preloadAhead > 0 ? 1 : 0;
+  /// TikTok/Dashlet fast-swipe profile: pre-render the next two pages and keep
+  /// 800 KiB first chunks for the next five. Preloading still starts only
+  /// after the active video's first frame.
+  int get _decodeAhead => (_startupDecodeReady && _preloadAhead > 0) ? 2 : 0;
 
   static int _effectivePreloadAllowed(int requested) {
-    // Network byte-prefetch window. HAP keeps Douyin-style 3-page runway.
+    // Network byte-prefetch window. HAP keeps a five-page fast-swipe runway.
     final clamped = requested.clamp(0, AppSettings.maxPreloadCount).toInt();
-    if (Platform.operatingSystem == 'ohos' && clamped > 0 && clamped < 3) {
-      return 3;
+    if (Platform.operatingSystem == 'ohos' && clamped > 0 && clamped < 5) {
+      return 5;
     }
     return clamped;
   }
@@ -1714,11 +1715,9 @@ class _FeedPageState extends State<FeedPage> {
       // Cached Bilibili play URLs expire quickly. Preloaded pages that keep a
       // stale URL fail initialization with a 2.5 s timeout, then retry when
       // they become active. Resolve a fresh URL for restored Bilibili items.
-      for (final entry in restored) {
-        if (entry.platform == 'bilibili' || entry.platform == 'douyin') {
-          entry.directVideoUrl = null;
-        }
-      }
+      // Keep restored play URLs (Douyin feed play_addr and Bilibili's last
+      // resolved signed URL). A stale URL falls back to a fresh resolve; a
+      // valid one avoids a multi-second API call in the fast-swipe path.
       if (restored.isNotEmpty) {
         setState(() {
           for (final entry in restored) {
@@ -1736,7 +1735,13 @@ class _FeedPageState extends State<FeedPage> {
         // the feed refresh proceed.
         unawaited(
           StartupPriority.waitForFirstFrame().then((_) {
-            if (mounted) unawaited(_loadMore());
+            if (!mounted) return;
+            // While the active page resolves, pages 1-5 are URL-only warmers.
+            // Once the first frame lands, promote pages 1-2 to pre-render.
+            if (!_startupDecodeReady) {
+              setState(() => _startupDecodeReady = true);
+            }
+            unawaited(_loadMore());
           }),
         );
       } else {
@@ -1744,7 +1749,10 @@ class _FeedPageState extends State<FeedPage> {
       }
     } else {
       debugPrint('[feed] no usable cache for $_cacheSource');
-      if (mounted) unawaited(_loadMore());
+      if (mounted) {
+        _startupDecodeReady = true;
+        unawaited(_loadMore());
+      }
     }
   }
 
@@ -2170,6 +2178,7 @@ class _FeedPageState extends State<FeedPage> {
 
   void _refreshFeed() {
     PlaybackGate.onNavigation();
+    _startupDecodeReady = false;
     final oldController = _pageController;
     _generation++;
     _pageController = PageController();
@@ -2715,6 +2724,10 @@ class _FeedPageState extends State<FeedPage> {
                                       activeIndex >= 0 &&
                                       index > activeIndex + _decodeAhead &&
                                       index <= activeIndex + _preloadAhead,
+                                  preloadRank:
+                                      activeIndex >= 0 && index > activeIndex
+                                      ? index - activeIndex
+                                      : 999,
                                   speedController: _speedController,
                                   onImmersiveChanged: _handleImmersiveChanged,
                                   onSearch: widget.onSearch,
@@ -3346,6 +3359,7 @@ class ReelView extends StatefulWidget {
     this.preload = false,
     this.preloadSurface = false,
     this.prefetchOnly = false,
+    this.preloadRank = 999,
     this.onImmersiveChanged,
     this.onSearch,
     this.onOpenLogin,
@@ -3371,6 +3385,9 @@ class ReelView extends StatefulWidget {
   /// Resolve the media URL and warm only its initial bytes. No AVPlayer or
   /// surface is created; used for pages beyond the decoded neighbour window.
   final bool prefetchOnly;
+
+  /// 1 = immediate next page, 2 = second next, >=3 = byte-only prefetch.
+  final int preloadRank;
 
   /// Build the XComponent surface for the immediate neighbours before the
   /// swipe. A prepared surface turns the page transition into an instant
@@ -3486,12 +3503,13 @@ class _ReelViewState extends State<ReelView>
       // byte cache; otherwise the local proxy fails on an expired upstream URL
       // and the first frame waits for a second retry.
       if (widget.entry.isDouyin) {
-        _refreshColdStartDouyinUrl = true;
+        _refreshColdStartDouyinUrl =
+            (widget.entry.directVideoUrl ?? '').isEmpty;
       } else if (widget.entry.platform == 'bilibili') {
         // Bilibili CDN URLs also expire. On the active cold-start page use a
         // fresh play URL instead of spending the startup budget timing out on
         // a stale cached URL and only then fetching the fresh one.
-        _refreshColdStartBiliUrl = true;
+        _refreshColdStartBiliUrl = (widget.entry.directVideoUrl ?? '').isEmpty;
       }
     }
     WidgetsBinding.instance.addObserver(this);
@@ -3904,6 +3922,7 @@ class _ReelViewState extends State<ReelView>
           value.isInitialized &&
           value.duration > Duration.zero) {
         PlaybackReadiness.markReady(widget.entry.platform, widget.entry.id);
+        PlaybackGate.notePrepared(widget.preloadRank);
       }
       return;
     }
@@ -4054,11 +4073,25 @@ class _ReelViewState extends State<ReelView>
       if (_frameReady) {
         PlaybackGate.markFirstFrame();
       }
+      final existingPrepared = _controller?.value;
+      if (widget.preload &&
+          existingPrepared != null &&
+          existingPrepared.isInitialized &&
+          existingPrepared.duration > Duration.zero) {
+        PlaybackGate.notePrepared(widget.preloadRank);
+      }
       if (_controller == null && !_loading) {
         unawaited(_activate());
       } else if (_controller?.value.hasError == true) {
         unawaited(_recoverBrokenPlayer());
       } else {
+        final activeController = _controller;
+        if (activeController != null && !_frameReady) {
+          // HAP preloaded players are prepared on a temporary texture surface.
+          // After switching to the real XComponent, a seek(0) forces the
+          // decoder to emit a frame on the new surface before play().
+          unawaited(activeController.seekTo(Duration.zero).catchError((_) {}));
+        }
         if (_appActive && _routeActive && !_pageRouteCovered) {
           _routePaused = false;
           _pageRoutePaused = false;
@@ -4505,15 +4538,26 @@ class _ReelViewState extends State<ReelView>
         videoHeaders['X-Tomuch-Preload'] = '1';
       }
       if (widget.prefetchOnly && !widget.active) {
-        unawaited(
-          VideoCacheService.instance.prefetch(
-            key: cacheKey,
-            url: url,
-            headers: videoHeaders,
-            durationMs: entry.durationMs,
-            lowPriority: true,
-          ),
-        );
+        final shortVideo = entry.durationMs > 0 && entry.durationMs <= 10000;
+        if (shortVideo) {
+          final token = PlaybackGate.generation;
+          unawaited(() async {
+            if (!await PlaybackGate.waitForAllowed(token)) return;
+            if (token != PlaybackGate.generation) return;
+            await VideoCacheService.instance.prefetch(
+              key: cacheKey,
+              url: url,
+              headers: videoHeaders,
+              durationMs: entry.durationMs,
+              lowPriority: true,
+            );
+          }());
+        } else {
+          debugPrint(
+            '[prefetch] url-ready ${entry.platform}:${entry.id} '
+            '(long video, skip byte prefetch)',
+          );
+        }
         if (mounted) {
           setState(() {
             _loading = false;
@@ -4535,19 +4579,19 @@ class _ReelViewState extends State<ReelView>
           widget.preload &&
           !widget.active;
       if (skipLocalCacheForPreload) {
-        // HAP preloaded controllers stay on the direct URL for decoder
-        // stability, but still warm the upcoming video bytes in the unseen
-        // cache pool (first 10s / at least 3 MiB). The next swipe therefore
-        // has both a prepared controller and media bytes ready.
-        unawaited(
-          VideoCacheService.instance.prefetch(
-            key: cacheKey,
-            url: url,
-            headers: videoHeaders,
-            durationMs: entry.durationMs,
-            lowPriority: true,
-          ),
-        );
+        // The player preloads from the direct URL. Byte prefetch is useful
+        // only for short videos whose whole media fits in the local cache.
+        if (entry.durationMs > 0 && entry.durationMs <= 10000) {
+          unawaited(
+            VideoCacheService.instance.prefetch(
+              key: cacheKey,
+              url: url,
+              headers: videoHeaders,
+              durationMs: entry.durationMs,
+              lowPriority: true,
+            ),
+          );
+        }
       }
       // The byte cache only prefetches the first ~10 seconds. A partial MP4
       // served through the local proxy can be mistaken for the whole media on
@@ -7267,7 +7311,7 @@ class _FollowingFeedViewState extends State<_FollowingFeedView> {
   bool _commentsOpen = false;
   int _current = 0;
   int _preloadAhead = AppSettings.preloadCount.value;
-  int get _decodeAhead => _preloadAhead > 0 ? 1 : 0;
+  int get _decodeAhead => _preloadAhead > 0 ? 2 : 0;
 
   @override
   void initState() {
@@ -7360,6 +7404,9 @@ class _FollowingFeedViewState extends State<_FollowingFeedView> {
                     activeIndex >= 0 &&
                     index > activeIndex + _decodeAhead &&
                     index <= activeIndex + _preloadAhead,
+                preloadRank: activeIndex >= 0 && index > activeIndex
+                    ? index - activeIndex
+                    : 999,
                 speedController: widget.speedController,
                 onImmersiveChanged: widget.onImmersiveChanged,
                 onSearch: widget.onSearch,
@@ -7415,7 +7462,7 @@ class _ReelPagerPageState extends State<ReelPagerPage> {
   bool _commentsOpen = false;
   late int _current;
   int _preloadAhead = AppSettings.preloadCount.value;
-  int get _decodeAhead => _preloadAhead > 0 ? 1 : 0;
+  int get _decodeAhead => _preloadAhead > 0 ? 2 : 0;
 
   @override
   void initState() {
@@ -7525,6 +7572,9 @@ class _ReelPagerPageState extends State<ReelPagerPage> {
                               activeIndex >= 0 &&
                               index > activeIndex + _decodeAhead &&
                               index <= activeIndex + _preloadAhead,
+                          preloadRank: activeIndex >= 0 && index > activeIndex
+                              ? index - activeIndex
+                              : 999,
                           speedController: _speedController,
                           onImmersiveChanged: (hidden) {
                             if (mounted) setState(() => _immersive = hidden);

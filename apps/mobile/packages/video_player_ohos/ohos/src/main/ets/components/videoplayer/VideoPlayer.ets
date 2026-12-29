@@ -141,6 +141,22 @@ export class VideoPlayer {
     this.logId = id;
   }
 
+  private applyPendingRealSurface(): void {
+    if (this.pendingRealSurfaceId.length === 0 || this.avPlayer == null) {
+      return;
+    }
+    const realSurface = this.pendingRealSurfaceId;
+    this.pendingRealSurfaceId = '';
+    this.surfaceId = realSurface;
+    this.trace('apply_deferred_surface ' + realSurface.length);
+    try {
+      this.avPlayer.surfaceId = realSurface;
+      this.releaseDummySurface();
+    } catch (e) {
+      this.trace('apply_deferred_surface_failed ' + JSON.stringify(e));
+    }
+  }
+
   private releaseDummySurface(): void {
     if (!this.usingDummySurface) {
       return;
@@ -405,18 +421,7 @@ export class VideoPlayer {
               this.sendError(e instanceof Error ? e : new Error(`${e}`));
             }
           }
-          if (this.pendingRealSurfaceId.length > 0 && this.avPlayer != null) {
-            const realSurface = this.pendingRealSurfaceId;
-            this.pendingRealSurfaceId = '';
-            this.surfaceId = realSurface;
-            this.trace('apply_deferred_surface ' + realSurface.length);
-            try {
-              this.avPlayer.surfaceId = realSurface;
-              this.releaseDummySurface();
-            } catch (e) {
-              this.trace('apply_deferred_surface_failed ' + JSON.stringify(e));
-            }
-          }
+          this.applyPendingRealSurface();
           if (this.pendingPlay) {
             this.pendingPlay = false;
             this.play();
@@ -610,6 +615,7 @@ export class VideoPlayer {
         this.pendingPrepare = false;
         this.preparing = true;
         await this.avPlayer.prepare();
+        this.trace('prepare_ok_retry');
       } catch (e) {
         const code = (e as BusinessError).code;
         if (!this.hasPreparedOnce && code === AVPLAYER_STATE_ERROR) {

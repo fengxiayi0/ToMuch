@@ -2,20 +2,22 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
-/// Douyin-style short-video network gate.
+/// Douyin/TikTok fast-swipe network gate.
 ///
-/// Only the active video gets the network during startup and playback. Low
-/// priority work (preloading, byte prefetch, feed/comments refresh) waits
-/// until the active player has rendered its first frame AND has enough buffer
-/// ahead, or the active page has been playing long enough to fall back.
+/// The first frame of the active page always wins. After that, small 800 KiB
+/// first-chunk prefetches and a two-page pre-render window are allowed; a
+/// 15 s buffer gate applies only to larger/background work. Navigation bumps
+/// the generation so queued low-priority work from the old page is cancelled.
 abstract final class PlaybackGate {
-  static const Duration bufferTarget = Duration(seconds: 15);
+  static const Duration bufferTarget = Duration.zero;
   static const Duration firstFrameFallback = Duration(seconds: 15);
 
   static int generation = 0;
   static bool _healthy = false;
   static bool _fallback = false;
   static bool _firstFrame = false;
+  static bool _lane1Ready = false;
+  static bool _lane2Ready = false;
   static Timer? _fallbackTimer;
   static final List<Completer<bool>> _waiters = <Completer<bool>>[];
 
@@ -26,6 +28,8 @@ abstract final class PlaybackGate {
     _healthy = false;
     _fallback = false;
     _firstFrame = false;
+    _lane1Ready = false;
+    _lane2Ready = false;
     _fallbackTimer?.cancel();
     _fallbackTimer = null;
     final pending = List<Completer<bool>>.of(_waiters);
@@ -35,9 +39,35 @@ abstract final class PlaybackGate {
     }
   }
 
+  /// PreloadRank: 1 = immediate next, 2 = second next, >=3 = byte-only
+  /// prefetch. A nearer page always gets the bandwidth first; a slow page has
+  /// a bounded head start so the pipeline cannot deadlock.
+  static void notePrepared(int rank) {
+    if (rank <= 1) _lane1Ready = true;
+    if (rank <= 2) _lane2Ready = true;
+  }
+
+  static Future<bool> waitForRank(int rank, int token) async {
+    if (token != generation) return false;
+    if (rank <= 1) return true;
+    final targetLane2 = rank >= 3;
+    final timeout = targetLane2
+        ? const Duration(milliseconds: 6000)
+        : const Duration(milliseconds: 5000);
+    final watch = Stopwatch()..start();
+    while (token == generation) {
+      if (targetLane2 ? _lane2Ready : _lane1Ready) return true;
+      if (watch.elapsed >= timeout) return true;
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    return false;
+  }
+
   static void markFirstFrame() {
     if (_firstFrame) return;
     _firstFrame = true;
+    _healthy = true;
+    _notifyWaiters();
     _fallbackTimer?.cancel();
     _fallbackTimer = Timer(firstFrameFallback, () {
       _fallback = true;
