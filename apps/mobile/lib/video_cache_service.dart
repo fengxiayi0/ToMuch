@@ -1,4 +1,7 @@
 import 'dart:async';
+
+import 'startup_priority.dart';
+
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
@@ -345,6 +348,7 @@ class VideoCacheService {
     bool lowPriority = false,
   }) async {
     if (lowPriority) {
+      await StartupPriority.waitForFirstFrame();
       final completer = Completer<void>();
       _lowPriorityPrefetchTail = _lowPriorityPrefetchTail.then((_) async {
         try {

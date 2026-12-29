@@ -102,7 +102,12 @@ class VideoPlayerPool {
       debugPrint('[player-pool] retarget $key');
       return PooledVideo(controller: controller, needsInitialize: false);
     } catch (_) {
+      // A failed rebind leaves the native player in an unknown state. Do not
+      // hand it to another page; discard the slot so the retry creates a
+      // fresh player instead of hitting NO_PLAYER/old media.
+      _slots.remove(slot);
       slot.inUse = false;
+      unawaited(controller.dispose().catchError((_) {}));
       rethrow;
     }
   }
@@ -115,6 +120,14 @@ class VideoPlayerPool {
   void release(VideoPlayerController controller) {
     final slot = _slotFor(controller);
     if (slot == null) return;
+    if (!slot.initialized) {
+      // The page failed while initializing (timeout or stale cached URL).
+      // Keeping this half-created player for retargeting can yield NO_PLAYER
+      // on the retry; dispose it and let the next acquire create a clean one.
+      _slots.remove(slot);
+      unawaited(controller.dispose().catchError((_) {}));
+      return;
+    }
     slot
       ..inUse = false
       ..lastUsed = ++_clock;

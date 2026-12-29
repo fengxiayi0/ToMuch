@@ -27,6 +27,7 @@ import 'search_discovery.dart';
 import 'session.dart';
 import 'page_route_observer.dart';
 import 'settings.dart';
+import 'startup_priority.dart';
 import 'video_cache_service.dart';
 import 'video_player_pool.dart';
 import 'video_view_type.dart';
@@ -1714,11 +1715,21 @@ class _FeedPageState extends State<FeedPage> {
           _loading = false;
         });
         debugPrint('[feed] restored ${restored.length} cached items');
+        // Let the first active video get the initial network budget. The
+        // startup gate has its own timeout, so a broken first item still lets
+        // the feed refresh proceed.
+        unawaited(
+          StartupPriority.waitForFirstFrame().then((_) {
+            if (mounted) unawaited(_loadMore());
+          }),
+        );
+      } else {
+        unawaited(_loadMore());
       }
     } else {
       debugPrint('[feed] no usable cache for $_cacheSource');
+      if (mounted) unawaited(_loadMore());
     }
-    if (mounted) unawaited(_loadMore());
   }
 
   void _saveQueue() {
@@ -1735,9 +1746,11 @@ class _FeedPageState extends State<FeedPage> {
       );
       return;
     }
-    // Keep the current item even when controller preloading is disabled so a
-    // cold start can still paint the cached home entries before network.
-    final keep = preload <= 0 ? 1 : preload;
+    // Keep a wider cold-start runway than the decode window. The player pool
+    // only decodes three pages, but the next 16 feed entries should already
+    // exist locally so a fast swipe right after launch never waits for the
+    // feed refresh before it can even begin loading the next player.
+    final keep = preload <= 0 ? 1 : (preload + 8 < 16 ? 16 : preload + 8);
     final start = _current.clamp(0, _items.length - 1).toInt();
     final end = (start + keep).clamp(start, _items.length).toInt();
     final queue = _items
@@ -3382,6 +3395,7 @@ class _ReelViewState extends State<ReelView>
   bool _poolOwnsController = false;
   int _activeInitRetries = 0;
   bool _refreshColdStartDouyinUrl = false;
+  bool _refreshColdStartBiliUrl = false;
 
   @override
   void initState() {
@@ -3396,7 +3410,14 @@ class _ReelViewState extends State<ReelView>
       // short-lived, so refresh the active cold-start item before touching its
       // byte cache; otherwise the local proxy fails on an expired upstream URL
       // and the first frame waits for a second retry.
-      if (widget.entry.isDouyin) _refreshColdStartDouyinUrl = true;
+      if (widget.entry.isDouyin) {
+        _refreshColdStartDouyinUrl = true;
+      } else if (widget.entry.platform == 'bilibili') {
+        // Bilibili CDN URLs also expire. On the active cold-start page use a
+        // fresh play URL instead of spending the startup budget timing out on
+        // a stale cached URL and only then fetching the fresh one.
+        _refreshColdStartBiliUrl = true;
+      }
     }
     WidgetsBinding.instance.addObserver(this);
     appPageRouteTracker.top.addListener(_handleTopPageRouteChanged);
@@ -3541,8 +3562,14 @@ class _ReelViewState extends State<ReelView>
     );
     _preloadTimer ??= Timer(const Duration(milliseconds: 180), () {
       _preloadTimer = null;
-      if (!mounted || widget.active || !widget.preload) return;
-      unawaited(_loadVideo());
+      unawaited(() async {
+        // Give the active cold-start item the first slice of bandwidth and
+        // decoder time. If it has not produced a frame within the gate
+        // timeout, start the neighbour anyway.
+        await StartupPriority.waitForFirstFrame();
+        if (!mounted || widget.active || !widget.preload) return;
+        await _loadVideo();
+      }());
     });
   }
 
@@ -3723,6 +3750,10 @@ class _ReelViewState extends State<ReelView>
     if (controller == null || controller.playerId != playerId) return;
     if (_frameReady) return;
     _frameReady = true;
+    StartupPriority.markFirstFrameReady();
+    debugPrint(
+      '[video] first frame ${widget.entry.platform}:${widget.entry.id}',
+    );
     setState(() {});
   }
 
@@ -3750,6 +3781,10 @@ class _ReelViewState extends State<ReelView>
         (value.isPlaying || value.position > Duration.zero) &&
         (Platform.operatingSystem != 'ohos' || widget.active)) {
       _frameReady = true;
+      StartupPriority.markFirstFrameReady();
+      debugPrint(
+        '[video] first frame ${widget.entry.platform}:${widget.entry.id}',
+      );
       if (mounted) setState(() {});
     }
     if (value.isPlaying) {
@@ -3970,10 +4005,50 @@ class _ReelViewState extends State<ReelView>
     }
   }
 
+  Future<String> _pickFastestBiliUrl(
+    String primary,
+    List<String> backups,
+  ) async {
+    final candidates = <String>{primary, ...backups}.where((u) => u.isNotEmpty);
+    if (candidates.length <= 1) return primary;
+    final headers = _videoHeaders('bilibili');
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(milliseconds: 900);
+    Future<(String, int)> probe(String url) async {
+      final watch = Stopwatch()..start();
+      try {
+        final request = await client
+            .getUrl(Uri.parse(url))
+            .timeout(const Duration(milliseconds: 900));
+        headers.forEach(request.headers.set);
+        request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-65535');
+        final response = await request.close().timeout(
+          const Duration(milliseconds: 1100),
+        );
+        await response.drain<void>();
+        watch.stop();
+        if (response.statusCode >= 200 && response.statusCode < 400) {
+          return (url, watch.elapsedMilliseconds);
+        }
+      } catch (_) {}
+      return (url, 1 << 30);
+    }
+
+    final results = await Future.wait(candidates.map(probe));
+    client.close(force: true);
+    results.sort((a, b) => a.$2.compareTo(b.$2));
+    final chosen = results.first.$2 < (1 << 30) ? results.first.$1 : primary;
+    if (chosen != primary) {
+      debugPrint('[cache] bilibili faster CDN selected');
+    }
+    return chosen;
+  }
+
   Future<VideoPlayerController> _acquireController({
     required String cacheKey,
     required String url,
     required Map<String, String> headers,
+    Duration initializeTimeout = const Duration(seconds: 5),
   }) async {
     _poolOwnsController =
         Platform.isAndroid || Platform.operatingSystem == 'ohos';
@@ -3988,7 +4063,7 @@ class _ReelViewState extends State<ReelView>
         );
         controller = pooled.controller;
         if (pooled.needsInitialize) {
-          await controller.initialize().timeout(const Duration(seconds: 5));
+          await controller.initialize().timeout(initializeTimeout);
           VideoPlayerPool.instance.markInitialized(controller);
         }
       } else {
@@ -3997,7 +4072,7 @@ class _ReelViewState extends State<ReelView>
           httpHeaders: headers,
           viewType: feedVideoViewType,
         );
-        await controller.initialize().timeout(const Duration(seconds: 5));
+        await controller.initialize().timeout(initializeTimeout);
       }
       return controller;
     } catch (_) {
@@ -4159,12 +4234,13 @@ class _ReelViewState extends State<ReelView>
           widget.onEntryUpdated?.call();
           debugPrint('[cache] douyin resolved ${entry.id}');
         }
-      } else if (_biliCachedUrlMatchesQuality()) {
+      } else if (_biliCachedUrlMatchesQuality() && !_refreshColdStartBiliUrl) {
         usedCachedUrl = true;
         debugPrint('[cache] bilibili direct ${entry.id}');
         unawaited(_fetchBiliTags());
         url = entry.directVideoUrl!;
       } else {
+        _refreshColdStartBiliUrl = false;
         unawaited(_fetchBiliTags());
         final raw = await bilibiliVideoPlayJson(
           bvid: entry.id,
@@ -4173,7 +4249,14 @@ class _ReelViewState extends State<ReelView>
         );
         final decoded = jsonDecode(raw) as Map<String, dynamic>;
         _applyBiliMetadata(decoded);
-        url = _text(decoded['video_url']);
+        final primaryUrl = _text(decoded['video_url']);
+        final backups = ((decoded['backup_urls'] as List?) ?? const [])
+            .map((item) => _text(item))
+            .where((item) => item.isNotEmpty)
+            .toList();
+        url = widget.active
+            ? await _pickFastestBiliUrl(primaryUrl, backups)
+            : primaryUrl;
         entry.directVideoUrl = url;
         debugPrint('[cache] bilibili fetched ${entry.id}');
         final aid = _asInt(decoded['aid']);
@@ -4269,6 +4352,9 @@ class _ReelViewState extends State<ReelView>
         cacheKey: cacheKey,
         url: playbackUrl,
         headers: videoHeaders,
+        initializeTimeout: (usedCachedUrl || localUsed)
+            ? const Duration(milliseconds: 2500)
+            : const Duration(seconds: 5),
       );
       _activeInitRetries = 0;
       await controller.setLooping(!AppSettings.autoplayNext.value);
