@@ -308,9 +308,23 @@ export class VideoPlayer {
           // surface) without falling back to the old 0ms early initialized.
           this.sendInitialized();
           if (this.surfaceId.length === 0) {
-            this.pendingPrepare = true;
-            Log.i(TAG, 'INITIALIZED without surface, defer prepare');
-            break;
+            // Offscreen feed pages do not have an XComponent surface yet. Try
+            // preparing anyway so preloaded players can report duration and
+            // become the ready-pool candidates; if HarmonyOS rejects it we
+            // fall back to the normal surface-driven prepare.
+            this.preparing = true;
+            try {
+              await this.avPlayer.prepare();
+              Log.i(TAG, 'INITIALIZED without surface, prepared offscreen');
+              this.preparing = false;
+              break;
+            } catch (e) {
+              this.preparing = false;
+              this.pendingPrepare = true;
+              this.isPrepared = false;
+              Log.w(TAG, 'offscreen prepare failed, deferring: ' + JSON.stringify(e));
+              break;
+            }
           }
           this.preparing = true;
           try {
