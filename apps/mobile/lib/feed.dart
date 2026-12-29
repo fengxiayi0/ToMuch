@@ -1647,10 +1647,14 @@ class _FeedPageState extends State<FeedPage> {
   int _qualityQn = AppSettings.qualityQn;
   int _preloadAhead = _effectivePreloadAllowed(AppSettings.preloadCount.value);
   static int _effectivePreloadAllowed(int requested) {
-    // Follow the user's configured preload window on every platform. HAP
-    // preload pages use direct URLs and warm bytes sequentially, so the
-    // configured number can be honored safely.
-    return requested.clamp(0, AppSettings.maxPreloadCount).toInt();
+    // HAP swipe playback needs the next pages to already have prepared
+    // AVPlayer surfaces. Keep at least three pages ahead even if an older
+    // install still has the old default of two; honour larger user settings.
+    final clamped = requested.clamp(0, AppSettings.maxPreloadCount).toInt();
+    if (Platform.operatingSystem == 'ohos' && clamped > 0 && clamped < 3) {
+      return 3;
+    }
+    return clamped;
   }
 
   String get _cacheSource {
@@ -3481,6 +3485,15 @@ class _ReelViewState extends State<ReelView>
 
   void _schedulePreload() {
     if (!_appActive || _controller != null || _loading) return;
+    final entry = widget.entry;
+    if (entry.cover.isNotEmpty) {
+      unawaited(
+        precacheImage(
+          NetworkImage(entry.cover, headers: _imageHeaders(entry.platform)),
+          context,
+        ),
+      );
+    }
     debugPrint(
       '[preload] schedule ${widget.entry.platform}:${widget.entry.id}',
     );
@@ -3663,7 +3676,7 @@ class _ReelViewState extends State<ReelView>
   }
 
   void _onFirstFrame(int playerId) {
-    if (!mounted) return;
+    if (!mounted || !widget.active) return;
     final controller = _controller;
     if (controller == null || controller.playerId != playerId) return;
     if (_frameReady) return;
@@ -3691,9 +3704,9 @@ class _ReelViewState extends State<ReelView>
       return;
     }
     if (!value.isInitialized) return;
-    if (Platform.operatingSystem != 'ohos' &&
+    if (!_frameReady &&
         (value.isPlaying || value.position > Duration.zero) &&
-        !_frameReady) {
+        (Platform.operatingSystem != 'ohos' || widget.active)) {
       _frameReady = true;
       if (mounted) setState(() {});
     }
