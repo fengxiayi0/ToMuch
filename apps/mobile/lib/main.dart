@@ -547,169 +547,153 @@ class _GlassBottomBar extends StatelessWidget {
     final border = dark
         ? AppColors.white.withValues(alpha: 0.14)
         : AppColors.white.withValues(alpha: 0.9);
-    final shadow = dark
-        ? AppColors.black.withValues(alpha: 0.34)
-        : AppColors.black.withValues(alpha: 0.12);
-
     return SafeArea(
       top: false,
       child: Padding(
         padding: const EdgeInsets.only(bottom: _navBottomMargin),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 18),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(_navHeight / 2),
-              boxShadow: [
-                BoxShadow(
-                  color: shadow,
-                  blurRadius: 24,
-                  offset: const Offset(0, 10),
-                ),
-              ],
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(_navHeight / 2),
-              child: GlassBlur(
-                blur: 22,
-                tier: GlassSurfaceTier.navigation,
-                child: Container(
-                  height: _navHeight,
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: glassColors,
-                    ),
-                    borderRadius: BorderRadius.circular(_navHeight / 2),
-                    border: Border.all(color: border, width: 0.8),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(_navHeight / 2),
+            child: GlassBlur(
+              blur: 22,
+              tier: GlassSurfaceTier.navigation,
+              child: Container(
+                height: _navHeight,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: glassColors,
                   ),
-                  child: Row(
-                    children: [
-                      for (var i = 0; i < _navItems.length; i++)
-                        Expanded(
-                          child: _navItems[i].centerAction
-                              ? Center(
-                                  child: _CenterActionButton(
-                                    onTap: () => onSelected(i),
-                                  ),
-                                )
-                              : Semantics(
-                                  button: true,
-                                  selected: i == selectedIndex,
-                                  label:
-                                      _navItems[i].label +
-                                      (i == 3 && unreadCount > 0
-                                          ? '，$unreadCount 条未读'
-                                          : ''),
-                                  excludeSemantics: true,
+                  borderRadius: BorderRadius.circular(_navHeight / 2),
+                  border: Border.all(color: border, width: 0.8),
+                ),
+                child: Row(
+                  children: [
+                    for (var i = 0; i < _navItems.length; i++)
+                      Expanded(
+                        child: _navItems[i].centerAction
+                            ? Center(
+                                child: _CenterActionButton(
                                   onTap: () => onSelected(i),
-                                  child: GestureDetector(
-                                    behavior: HitTestBehavior.opaque,
-                                    onTap: () => onSelected(i),
-                                    child: AnimatedContainer(
-                                      duration: AppMotion.normal,
-                                      curve: AppMotion.curveStandard,
-                                      margin: const EdgeInsets.symmetric(
-                                        horizontal: 4,
-                                        vertical: 6,
+                                ),
+                              )
+                            : Semantics(
+                                button: true,
+                                selected: i == selectedIndex,
+                                label:
+                                    _navItems[i].label +
+                                    (i == 3 && unreadCount > 0
+                                        ? '，$unreadCount 条未读'
+                                        : ''),
+                                excludeSemantics: true,
+                                onTap: () => onSelected(i),
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: () => onSelected(i),
+                                  child: AnimatedContainer(
+                                    duration: AppMotion.normal,
+                                    curve: AppMotion.curveStandard,
+                                    margin: const EdgeInsets.symmetric(
+                                      horizontal: 4,
+                                      vertical: 6,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      gradient: i == selectedIndex
+                                          ? selectedFill
+                                          : null,
+                                      border: Border.all(
+                                        color: i == selectedIndex
+                                            ? selectedBorder
+                                            : AppColors.transparent,
+                                        width: 0.8,
                                       ),
-                                      decoration: BoxDecoration(
-                                        gradient: i == selectedIndex
-                                            ? selectedFill
-                                            : null,
-                                        border: Border.all(
-                                          color: i == selectedIndex
-                                              ? selectedBorder
-                                              : AppColors.transparent,
-                                          width: 0.8,
-                                        ),
-                                        borderRadius: BorderRadius.circular(
-                                          AppRadius.chip,
-                                        ),
+                                      borderRadius: BorderRadius.circular(
+                                        AppRadius.chip,
                                       ),
-                                      child: Column(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.center,
-                                        children: [
-                                          Stack(
-                                            clipBehavior: Clip.none,
-                                            children: [
-                                              Icon(
-                                                i == selectedIndex
-                                                    ? _navItems[i].selectedIcon
-                                                    : _navItems[i].icon,
-                                                size: 20,
-                                                color: i == selectedIndex
-                                                    ? activeColor
-                                                    : idleColor,
-                                              ),
-                                              if (i == 3 && unreadCount > 0)
-                                                Positioned(
-                                                  right: -10,
-                                                  top: -6,
-                                                  child: Container(
-                                                    constraints:
-                                                        const BoxConstraints(
-                                                          minWidth: 16,
-                                                          minHeight: 16,
-                                                        ),
-                                                    padding:
-                                                        const EdgeInsets.symmetric(
-                                                          horizontal: 3,
-                                                        ),
-                                                    decoration: BoxDecoration(
-                                                      color: AppColors.like,
-                                                      borderRadius:
-                                                          BorderRadius.circular(
-                                                            AppRadius.pill,
-                                                          ),
-                                                      border: Border.all(
-                                                        color: AppColors
-                                                            .background,
-                                                        width: 1,
-                                                      ),
-                                                    ),
-                                                    alignment: Alignment.center,
-                                                    child: Text(
-                                                      unreadCount > 99
-                                                          ? '99+'
-                                                          : '$unreadCount',
-                                                      style: const TextStyle(
-                                                        color: AppColors.white,
-                                                        fontSize:
-                                                            AppTextSize.caption,
-                                                        fontWeight:
-                                                            FontWeight.w700,
-                                                        height: 1,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
-                                            ],
-                                          ),
-                                          const SizedBox(height: 1),
-                                          Text(
-                                            _navItems[i].label,
-                                            style: TextStyle(
-                                              fontSize: AppTextSize.label,
-                                              height: 1,
-                                              fontWeight: i == selectedIndex
-                                                  ? FontWeight.w700
-                                                  : FontWeight.w500,
+                                    ),
+                                    child: Column(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        Stack(
+                                          clipBehavior: Clip.none,
+                                          children: [
+                                            Icon(
+                                              i == selectedIndex
+                                                  ? _navItems[i].selectedIcon
+                                                  : _navItems[i].icon,
+                                              size: 20,
                                               color: i == selectedIndex
                                                   ? activeColor
                                                   : idleColor,
                                             ),
+                                            if (i == 3 && unreadCount > 0)
+                                              Positioned(
+                                                right: -10,
+                                                top: -6,
+                                                child: Container(
+                                                  constraints:
+                                                      const BoxConstraints(
+                                                        minWidth: 16,
+                                                        minHeight: 16,
+                                                      ),
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        horizontal: 3,
+                                                      ),
+                                                  decoration: BoxDecoration(
+                                                    color: AppColors.like,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          AppRadius.pill,
+                                                        ),
+                                                    border: Border.all(
+                                                      color:
+                                                          AppColors.background,
+                                                      width: 1,
+                                                    ),
+                                                  ),
+                                                  alignment: Alignment.center,
+                                                  child: Text(
+                                                    unreadCount > 99
+                                                        ? '99+'
+                                                        : '$unreadCount',
+                                                    style: const TextStyle(
+                                                      color: AppColors.white,
+                                                      fontSize:
+                                                          AppTextSize.caption,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                      height: 1,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 1),
+                                        Text(
+                                          _navItems[i].label,
+                                          style: TextStyle(
+                                            fontSize: AppTextSize.label,
+                                            height: 1,
+                                            fontWeight: i == selectedIndex
+                                                ? FontWeight.w700
+                                                : FontWeight.w500,
+                                            color: i == selectedIndex
+                                                ? activeColor
+                                                : idleColor,
                                           ),
-                                        ],
-                                      ),
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ),
-                        ),
-                    ],
-                  ),
+                              ),
+                      ),
+                  ],
                 ),
               ),
             ),
