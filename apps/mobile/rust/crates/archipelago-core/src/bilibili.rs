@@ -634,11 +634,26 @@ pub async fn search_live_json(
 pub async fn video_play_json(bvid: String, qn: u32, cookie: String) -> Result<String, String> {
     let cookie = effective_cookie(&cookie).await?;
     let qn = qn.clamp(16, 80);
-    let view_url = format!("https://api.bilibili.com/x/web-interface/view?bvid={bvid}");
-    let view = get_json(&view_url, Some(&cookie)).await?;
-    let cid = view["data"]["cid"]
-        .as_i64()
-        .ok_or_else(|| format!("no cid: {view}"))?;
+    // The recommendation feed already carries `cid`. The Dart caller passes
+    // it as "BV...|cid"; in that case skip the extra view request, which was
+    // one of the two serial Bilibili API round trips on the first-frame path.
+    let (bvid, known_cid) = match bvid.split_once('|') {
+        Some((id, cid_text)) => {
+            let parsed = cid_text.trim().parse::<i64>().unwrap_or(0);
+            (id.trim().to_string(), if parsed > 0 { Some(parsed) } else { None })
+        }
+        None => (bvid, None),
+    };
+    let mut view = serde_json::Value::Null;
+    let cid = if let Some(cid) = known_cid {
+        cid
+    } else {
+        let view_url = format!("https://api.bilibili.com/x/web-interface/view?bvid={bvid}");
+        view = get_json(&view_url, Some(&cookie)).await?;
+        view["data"]["cid"]
+            .as_i64()
+            .ok_or_else(|| format!("no cid: {view}"))?
+    };
     let title = view["data"]["title"].as_str().unwrap_or_default().to_string();
     // fnval=1 asks for a single MP4 (video + audio) instead of DASH, which
     // keeps the Phase 0 player simple. Later we can switch to DASH.

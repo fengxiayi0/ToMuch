@@ -1161,6 +1161,8 @@ class ReelEntry {
     required this.platform,
     required this.id,
     required this.aid,
+    this.cid = 0,
+    this.directVideoUrlAt = 0,
     required this.title,
     required this.authorName,
     required this.authorAvatar,
@@ -1190,6 +1192,8 @@ class ReelEntry {
   final String platform;
   final String id;
   int aid;
+  int cid;
+  int directVideoUrlAt;
   final String title;
   final String authorName;
   final String authorAvatar;
@@ -1235,6 +1239,8 @@ class ReelEntry {
     'platform': platform,
     'id': id,
     'aid': aid,
+    'cid': cid,
+    'video_url_at': directVideoUrlAt,
     'title': title,
     'author_name': authorName,
     'author_avatar': authorAvatar,
@@ -1268,6 +1274,7 @@ class ReelEntry {
       platform: 'bilibili',
       id: _text(item['bvid']),
       aid: _asInt(item['id']),
+      cid: _asInt(item['cid']),
       title: _text(item['title']),
       authorName: _text(owner['name']),
       authorAvatar: _normalizeUrl(_text(owner['face'])),
@@ -1332,6 +1339,7 @@ class ReelEntry {
       platform: platform,
       id: _text(item['id']),
       aid: _asInt(item['aid']),
+      cid: _asInt(item['cid']),
       title: _text(item['title']),
       authorName: _text(item['author_name']),
       authorAvatar: _normalizeUrl(_text(item['author_avatar'])),
@@ -1342,6 +1350,7 @@ class ReelEntry {
       directVideoUrl: item['video_url'] == null
           ? null
           : _normalizeUrl(_text(item['video_url'])),
+      directVideoUrlAt: _asInt(item['video_url_at']),
       likeCount: _asInt(item['like_count']),
       commentCount: _asInt(item['comment_count']),
       shareCount: _asInt(item['share_count']),
@@ -2928,6 +2937,7 @@ class _FeedPageState extends State<FeedPage> {
             platform: 'bilibili',
             id: bvid,
             aid: _asInt(archive['aid']),
+            cid: _asInt(archive['cid']),
             title: title,
             authorName: _text(authorMap['name']),
             authorAvatar: _normalizeUrl(_text(authorMap['face'])),
@@ -3517,11 +3527,19 @@ class _ReelViewState extends State<ReelView>
         // Bilibili CDN URLs also expire. On the active cold-start page use a
         // fresh play URL instead of spending the startup budget timing out on
         // a stale cached URL and only then fetching the fresh one.
-        // The first active Bilibili page always uses a fresh playurl + CDN
-        // probe. Cached signed URLs may point at a slow mirror and were the
-        // main reason the first Bilibili prepare took 3-4 s while preloaded
-        // Bilibili pages were fine.
-        _refreshColdStartBiliUrl = true;
+        // Signed play URLs are valid for a couple of hours. Reuse a recently
+        // resolved URL so a restart does not pay view/playurl/CDN selection
+        // again; stale URLs fall back to a fresh resolve and recovery forces a
+        // refresh on 403.
+        final resolvedAt = widget.entry.directVideoUrlAt;
+        final ageMs = resolvedAt > 0
+            ? DateTime.now().millisecondsSinceEpoch - resolvedAt
+            : -1;
+        final freshDirect =
+            (widget.entry.directVideoUrl ?? '').isNotEmpty &&
+            ageMs >= 0 &&
+            ageMs < 30 * 60 * 1000;
+        _refreshColdStartBiliUrl = !freshDirect;
       }
     }
     WidgetsBinding.instance.addObserver(this);
@@ -4249,6 +4267,8 @@ class _ReelViewState extends State<ReelView>
     }
     final tname = _text(decoded['tname']);
     if (tname.isNotEmpty) widget.entry.category = tname;
+    final cid = _asInt(decoded['cid']);
+    if (cid > 0) widget.entry.cid = cid;
     final quality = _asInt(decoded['quality']);
     if (quality > 0) widget.entry.selectedQualityQn = quality;
     final duration = _asInt(decoded['duration_ms']);
@@ -4550,8 +4570,14 @@ class _ReelViewState extends State<ReelView>
       } else {
         _refreshColdStartBiliUrl = false;
         unawaited(_fetchBiliTags());
+        // The Bilibili recommendation feed includes cid. Passing it saves the
+        // serial /x/web-interface/view request before playurl.
+        final playBvid = entry.cid > 0 ? '${entry.id}|${entry.cid}' : entry.id;
+        if (entry.cid > 0) {
+          debugPrint('[cache] bilibili cid shortcut ${entry.id}');
+        }
         final raw = await bilibiliVideoPlayJson(
-          bvid: entry.id,
+          bvid: playBvid,
           qn: AppSettings.qualityQn,
           cookie: BilibiliSession.cookie ?? '',
         );
@@ -4566,6 +4592,7 @@ class _ReelViewState extends State<ReelView>
             ? await _pickFastestBiliUrl(primaryUrl, backups)
             : primaryUrl;
         entry.directVideoUrl = url;
+        entry.directVideoUrlAt = DateTime.now().millisecondsSinceEpoch;
         debugPrint('[cache] bilibili fetched ${entry.id}');
         final aid = _asInt(decoded['aid']);
         if (aid > 0) {
