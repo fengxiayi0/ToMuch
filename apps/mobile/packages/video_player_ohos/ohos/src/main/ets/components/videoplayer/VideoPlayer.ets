@@ -213,12 +213,11 @@ export class VideoPlayer {
         // Set the media source and playback strategy.
         await this.avPlayer.setMediaSource(mediaSource, playbackStrategy);
       }
-      // StateChange does not report idle at creation; the platformView's first initialized is sent here:
-      // The texture waits for initialized before entering the tree,
-      // And prepare waits for the texture. Events go into QueuingEventSink first.
-      if (!this.usesExternalTexture()) {
-        this.sendInitialized();
-      }
+      // Platform-view initialization is reported from the INITIALIZED state
+      // below, after AVPlayer has parsed the media and knows its real duration.
+      // Sending it here (before metadata is parsed) left the Dart controller
+      // with duration 0, so the progress bar never moved and a truncated local
+      // cache prefix looked like a complete video.
     }
   }
 
@@ -304,6 +303,10 @@ export class VideoPlayer {
           break;
         case AvplayerStatus.INITIALIZED:
           this.isPrepared = false;
+          // Report real duration/size before the surface exists. This lets the
+          // Flutter controller create its VideoPlayer widget (and XComponent
+          // surface) without falling back to the old 0ms early initialized.
+          this.sendInitialized();
           if (this.surfaceId.length === 0) {
             this.pendingPrepare = true;
             Log.i(TAG, 'INITIALIZED without surface, defer prepare');

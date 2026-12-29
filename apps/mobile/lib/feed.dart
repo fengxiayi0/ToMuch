@@ -4105,7 +4105,16 @@ class _ReelViewState extends State<ReelView>
           ),
         );
       }
-      if (!_disableLocalCache && !skipLocalCacheForPreload) {
+      // The byte cache only prefetches the first ~10 seconds. A partial MP4
+      // served through the local proxy can be mistaken for the whole media on
+      // HAP, which makes the player loop that prefix and freezes the progress
+      // bar. Only take the cache path when the whole item fits in the warm
+      // window; longer/unknown durations stream directly from the CDN.
+      final cacheCanHoldWholeVideo =
+          entry.durationMs > 0 && entry.durationMs <= 10000;
+      if (!_disableLocalCache &&
+          !skipLocalCacheForPreload &&
+          cacheCanHoldWholeVideo) {
         final local = await VideoCacheService.instance.localUrl(
           key: cacheKey,
           url: url,
