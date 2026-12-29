@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Suppress the benign OHOS external-texture 40601000 ERROR log.
+"""Suppress known-benign Flutter OHOS engine ERROR diagnostics.
 
-The Flutter OHOS engine logs an ERROR every time OH_NativeImage has no buffer
-yet while a texture frame is pending (ohos_external_texture.cpp:488). It is a
-normal BufferQueue race and floods hilog on the texture feed; it does not
-indicate a playback failure. There is no runtime flag to lower its severity, so
-this replaces the start of that one FML_LOG(ERROR) block with a branch to the
-post-log path. Playback logic is unchanged.
+The engine logs at ERROR for normal BufferQueue races and teardown states
+(notably ohos_external_texture.cpp:488/268/453), for images without an
+orientation tag, and for a one-nanosecond frame-time clamp. These flood hilog
+on the texture feed and do not indicate a playback failure. There is no runtime
+flag to lower their severity, so this replaces each FML_LOG(ERROR) setup with a
+branch to the post-log path. Playback logic is unchanged.
 
 The offsets are specific to the engine shipped with flutter 3.47.7-ohos-1.0.1.
 The script verifies the original instructions and is idempotent.
@@ -19,6 +19,12 @@ PATCHES = [
     (0x4EA45C, bytes.fromhex("685900f0"), bytes.fromhex("16000014")),
     # ohos_external_texture.cpp:268 (skip delayed frame log)
     (0x4EB6F4, bytes.fromhex("c2e6ff90"), bytes.fromhex("2a000014")),
+    # ohos_external_texture.cpp:453 (buffer release failure log)
+    (0x4EBA50, bytes.fromhex("685900d0"), bytes.fromhex("16000014")),
+    # ohos_image_generator.cpp:411 (images without an orientation tag)
+    (0x5082A4, bytes.fromhex("885800b0"), bytes.fromhex("16000014")),
+    # platform_configuration.cc:478 (frame time clamp)
+    (0xCD6804, bytes.fromhex("cc040054"), bytes.fromhex("26000014")),
 ]
 
 def main() -> int:
