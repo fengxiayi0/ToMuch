@@ -57,6 +57,17 @@ case "$MODE" in
 esac
 
 cd "$STAGE"
+# Some Flutter OHOS builds omit flutter_native_arm64_v8a from the HAP deps;
+# keep the runtime library in entry/libs and apply the reproducible 406-log
+# suppression patch before packaging.
+FLUTTER_LIB="$STAGE/ohos/entry/libs/arm64-v8a/libflutter.so"
+if [[ ! -f "$FLUTTER_LIB" ]]; then
+  mkdir -p "$(dirname "$FLUTTER_LIB")"
+  tar -xOf "$FLUTTER_SDK/bin/cache/artifacts/engine/ohos-arm64-release/flutter.har" \
+    package/libs/arm64-v8a/libflutter.so > "$FLUTTER_LIB"
+fi
+python3 "$ROOT/scripts/patch_ohos_engine_406.py" "$FLUTTER_LIB"
+
 flutter pub get
 flutter build hap $FLUTTER_MODE
 
