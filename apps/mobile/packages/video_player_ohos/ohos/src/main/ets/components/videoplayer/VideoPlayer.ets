@@ -365,8 +365,8 @@ export class VideoPlayer {
             this.setSpeed(speed);
           }
           this.setVideoSize();
-          this.sendInitialized();
           this.duration = this.avPlayer.duration;
+          this.sendInitialized(true);
           this.startBufferingInfoTimer();
           if (this.pendingSeekPosition !== null) {
             const seekPosition = this.pendingSeekPosition;
@@ -1611,8 +1611,8 @@ export class VideoPlayer {
     });
   }
 
-  sendInitialized(): void {
-    if (this.initializedSent) {
+  sendInitialized(force: boolean = false): void {
+    if (this.initializedSent && !force) {
       return;
     }
     this.initializedSent = true;
