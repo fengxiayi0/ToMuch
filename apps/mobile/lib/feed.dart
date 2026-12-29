@@ -1666,14 +1666,22 @@ class _FeedPageState extends State<FeedPage> {
   int _qualityQn = AppSettings.qualityQn;
   int _preloadAhead = _effectivePreloadAllowed(AppSettings.preloadCount.value);
   bool _startupDecodeReady = false;
+  bool _startupDecodePartial = false;
+  Timer? _startupDecodeTimer;
 
   /// Fast-swipe profile: pre-render the next three pages on HAP (no behind
   /// page) and keep 800 KiB first chunks ahead. Preloading starts only after
   /// the active video's first frame.
   int get _preloadDecodeTarget => Platform.operatingSystem == 'ohos' ? 3 : 3;
 
-  int get _decodeAhead =>
-      (_startupDecodeReady && _preloadAhead > 0) ? _preloadDecodeTarget : 0;
+  int get _decodeAhead {
+    if (_preloadAhead <= 0) return 0;
+    if (_startupDecodeReady) return _preloadDecodeTarget;
+    // Open one forward slot before the active first frame so a swipe shortly
+    // after launch does not land on a page with no player. The full window
+    // opens after the first frame to protect cold start.
+    return _startupDecodePartial ? 1 : 0;
+  }
 
   static int _effectivePreloadAllowed(int requested) {
     // Network byte-prefetch window. HAP keeps a five-page fast-swipe runway.
@@ -1747,6 +1755,11 @@ class _FeedPageState extends State<FeedPage> {
           'count': restored.length,
           'first': restored.first.platform + ':' + restored.first.id,
         });
+        _startupDecodeTimer?.cancel();
+        _startupDecodeTimer = Timer(const Duration(milliseconds: 450), () {
+          if (!mounted || _startupDecodeReady || _startupDecodePartial) return;
+          setState(() => _startupDecodePartial = true);
+        });
         // Let the first active video get the initial network budget. The
         // startup gate has its own timeout, so a broken first item still lets
         // the feed refresh proceed.
@@ -1756,7 +1769,11 @@ class _FeedPageState extends State<FeedPage> {
             // While the active page resolves, pages 1-5 are URL-only warmers.
             // Once the first frame lands, promote pages 1-2 to pre-render.
             if (!_startupDecodeReady) {
-              setState(() => _startupDecodeReady = true);
+              setState(() {
+                _startupDecodeReady = true;
+                _startupDecodePartial = false;
+              });
+              _startupDecodeTimer?.cancel();
             }
             unawaited(_loadMore());
           }),
@@ -2196,6 +2213,8 @@ class _FeedPageState extends State<FeedPage> {
   void _refreshFeed() {
     PlaybackGate.onNavigation();
     _startupDecodeReady = false;
+    _startupDecodePartial = false;
+    _startupDecodeTimer?.cancel();
     final oldController = _pageController;
     _generation++;
     _pageController = PageController();
@@ -4564,7 +4583,16 @@ class _ReelViewState extends State<ReelView>
         }
       } else if (_biliCachedUrlMatchesQuality() && !_refreshColdStartBiliUrl) {
         usedCachedUrl = true;
-        debugPrint('[cache] bilibili direct ${entry.id}');
+        final directHost =
+            Uri.tryParse(widget.entry.directVideoUrl ?? '')?.host ?? '';
+        final directAgeMs = widget.entry.directVideoUrlAt > 0
+            ? DateTime.now().millisecondsSinceEpoch -
+                  widget.entry.directVideoUrlAt
+            : -1;
+        debugPrint(
+          '[cache] bilibili direct ${entry.id} host=$directHost '
+          'age=${(directAgeMs / 1000).round()}s',
+        );
         unawaited(_fetchBiliTags());
         url = entry.directVideoUrl!;
       } else {
