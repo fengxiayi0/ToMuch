@@ -3925,6 +3925,7 @@ class _ReelViewState extends State<ReelView>
     _errorRecoveryAttempts = 0;
     PlaybackReadiness.markReady(widget.entry.platform, widget.entry.id);
     StartupPriority.markFirstFrameReady();
+    PlaybackGate.markFirstFrame();
     debugPrint(
       '[video] first frame ${widget.entry.platform}:${widget.entry.id}',
     );
