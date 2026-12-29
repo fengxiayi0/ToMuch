@@ -336,8 +336,6 @@ const List<String> _biliCdnMirrorHosts = <String>[
   'upos-tf-all-tx.bilivideo.com',
 ];
 
-String? _biliPreferredHost;
-
 String? _rewriteBiliHost(String url, String host) {
   final uri = Uri.tryParse(url);
   if (uri == null || !uri.host.toLowerCase().endsWith('.bilivideo.com')) {
@@ -4227,7 +4225,6 @@ class _ReelViewState extends State<ReelView>
       _douyinUrlStale = true;
     } else if (widget.entry.platform == 'bilibili') {
       _refreshColdStartBiliUrl = true;
-      _biliPreferredHost = null;
     }
     final old = _controller;
     _controller = null;
@@ -4356,14 +4353,6 @@ class _ReelViewState extends State<ReelView>
       }
     }
     final candidateList = candidates.toList();
-    final preferred = _biliPreferredHost;
-    if (preferred != null) {
-      for (final url in candidateList) {
-        if (Uri.tryParse(url)?.host == preferred) {
-          return url;
-        }
-      }
-    }
     if (candidateList.length <= 1) return candidateList.first;
 
     final headers = _videoHeaders('bilibili');
@@ -4406,10 +4395,6 @@ class _ReelViewState extends State<ReelView>
       onTimeout: () => primary.isNotEmpty ? primary : candidateList.first,
     );
     client.close(force: true);
-    final chosenHost = Uri.tryParse(chosen)?.host;
-    if (chosenHost != null && _biliCdnMirrorHosts.contains(chosenHost)) {
-      _biliPreferredHost = chosenHost;
-    }
     if (chosen != primary) {
       debugPrint('[cache] bilibili faster CDN selected');
     }
