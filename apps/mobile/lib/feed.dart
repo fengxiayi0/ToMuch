@@ -1652,7 +1652,7 @@ class _FeedPageState extends State<FeedPage> {
   /// Only the immediate neighbours keep decoded AVPlayer containers. Further
   /// pages are represented by a byte-only prefetch, matching TikTok/Douyin's
   /// small decoded window plus larger network window.
-  int get _decodeAhead => _preloadAhead > 0 ? 1 : 0;
+  int get _decodeAhead => _preloadAhead > 0 ? 2 : 0;
 
   static int _effectivePreloadAllowed(int requested) {
     // The configured value now means the network (byte) prefetch window.
@@ -3562,14 +3562,8 @@ class _ReelViewState extends State<ReelView>
     );
     _preloadTimer ??= Timer(const Duration(milliseconds: 180), () {
       _preloadTimer = null;
-      unawaited(() async {
-        // Give the active cold-start item the first slice of bandwidth and
-        // decoder time. If it has not produced a frame within the gate
-        // timeout, start the neighbour anyway.
-        await StartupPriority.waitForFirstFrame();
-        if (!mounted || widget.active || !widget.preload) return;
-        await _loadVideo();
-      }());
+      if (!mounted || widget.active || !widget.preload) return;
+      unawaited(_loadVideo());
     });
   }
 
@@ -7020,7 +7014,7 @@ class _FollowingFeedViewState extends State<_FollowingFeedView> {
   bool _commentsOpen = false;
   int _current = 0;
   int _preloadAhead = AppSettings.preloadCount.value;
-  int get _decodeAhead => _preloadAhead > 0 ? 1 : 0;
+  int get _decodeAhead => _preloadAhead > 0 ? 2 : 0;
 
   @override
   void initState() {
@@ -7168,7 +7162,7 @@ class _ReelPagerPageState extends State<ReelPagerPage> {
   bool _commentsOpen = false;
   late int _current;
   int _preloadAhead = AppSettings.preloadCount.value;
-  int get _decodeAhead => _preloadAhead > 0 ? 1 : 0;
+  int get _decodeAhead => _preloadAhead > 0 ? 2 : 0;
 
   @override
   void initState() {
