@@ -58,6 +58,8 @@ final VideoViewType liveVideoViewType =
 /// scripts/ohos_hcpp_touch_block.patch) and removes feed external textures.
 /// Live stays on texture because its platformView still reports 0x0 size and
 /// the controller falls back to 1:1 before AVPlayer is prepared.
-final VideoViewType feedVideoViewType = VideoViewType.platformView;
+final VideoViewType feedVideoViewType = Platform.operatingSystem == 'ohos'
+    ? VideoViewType.textureView
+    : VideoViewType.platformView;
 
 final VideoViewType preferredVideoViewType = VideoViewType.textureView;

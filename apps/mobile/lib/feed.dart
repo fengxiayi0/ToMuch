@@ -1646,10 +1646,15 @@ class _FeedPageState extends State<FeedPage> {
   FeedSource _source = _feedSourceFromSetting(AppSettings.source.value);
   int _qualityQn = AppSettings.qualityQn;
   int _preloadAhead = _effectivePreloadAllowed(AppSettings.preloadCount.value);
+
+  /// Only the immediate neighbours keep decoded AVPlayer containers. Further
+  /// pages are represented by a byte-only prefetch, matching TikTok/Douyin's
+  /// small decoded window plus larger network window.
+  int get _decodeAhead => _preloadAhead > 0 ? 1 : 0;
+
   static int _effectivePreloadAllowed(int requested) {
-    // HAP swipe playback needs the next pages to already have prepared
-    // AVPlayer surfaces. Keep at least three pages ahead even if an older
-    // install still has the old default of two; honour larger user settings.
+    // The configured value now means the network (byte) prefetch window.
+    // Keep at least three pages ahead on HAP, but only decode the next one.
     final clamped = requested.clamp(0, AppSettings.maxPreloadCount).toInt();
     if (Platform.operatingSystem == 'ohos' && clamped > 0 && clamped < 3) {
       return 3;
@@ -2604,25 +2609,28 @@ class _FeedPageState extends State<FeedPage> {
                                       widget.active &&
                                       activeIndex == index &&
                                       !_followingChannel,
-                                  // Symmetric preload window: N pages before and N
-                                  // pages after the active page. Older controllers
-                                  // outside this bounded window are released.
+                                  // Decoded window: previous/current/next. Pages
+                                  // beyond it only warm their first bytes.
                                   preload:
                                       activeIndex >= 0 &&
                                       index >=
                                           activeIndex -
                                               _feedPreloadBehind(
-                                                _preloadAhead,
+                                                _decodeAhead,
                                               ) &&
-                                      index <= activeIndex + _preloadAhead,
+                                      index <= activeIndex + _decodeAhead,
                                   preloadSurface:
-                                      _preloadAhead > 0 &&
+                                      _decodeAhead > 0 &&
                                       activeIndex >= 0 &&
                                       index >=
                                           activeIndex -
                                               _feedPreloadBehind(
-                                                _preloadAhead,
+                                                _decodeAhead,
                                               ) &&
+                                      index <= activeIndex + _decodeAhead,
+                                  prefetchOnly:
+                                      activeIndex >= 0 &&
+                                      index > activeIndex + _decodeAhead &&
                                       index <= activeIndex + _preloadAhead,
                                   speedController: _speedController,
                                   onImmersiveChanged: _handleImmersiveChanged,
@@ -3254,6 +3262,7 @@ class ReelView extends StatefulWidget {
     required this.speedController,
     this.preload = false,
     this.preloadSurface = false,
+    this.prefetchOnly = false,
     this.onImmersiveChanged,
     this.onSearch,
     this.onOpenLogin,
@@ -3275,6 +3284,10 @@ class ReelView extends StatefulWidget {
   final ReelEntry entry;
   final bool active;
   final bool preload;
+
+  /// Resolve the media URL and warm only its initial bytes. No AVPlayer or
+  /// surface is created; used for pages beyond the decoded neighbour window.
+  final bool prefetchOnly;
 
   /// Build the XComponent surface for the immediate neighbours before the
   /// swipe. A prepared surface turns the page transition into an instant
@@ -3364,6 +3377,7 @@ class _ReelViewState extends State<ReelView>
   bool _usingLocalCache = false;
   bool _disableLocalCache = false;
   bool _frameReady = false;
+  bool _prefetchIssued = false;
   int _activeInitRetries = 0;
   bool _refreshColdStartDouyinUrl = false;
 
@@ -3395,6 +3409,8 @@ class _ReelViewState extends State<ReelView>
       unawaited(_activate());
     } else if (widget.preload) {
       _schedulePreload();
+    } else if (widget.prefetchOnly) {
+      _schedulePrefetchOnly();
     }
   }
 
@@ -3481,6 +3497,30 @@ class _ReelViewState extends State<ReelView>
       unawaited(controller.play());
       _startDwell();
     }
+  }
+
+  void _schedulePrefetchOnly() {
+    if (!_appActive || _controller != null || _loading || _prefetchIssued) {
+      return;
+    }
+    final entry = widget.entry;
+    if (entry.cover.isNotEmpty) {
+      unawaited(
+        precacheImage(
+          NetworkImage(entry.cover, headers: _imageHeaders(entry.platform)),
+          context,
+        ),
+      );
+    }
+    _prefetchIssued = true;
+    debugPrint(
+      '[prefetch] schedule ${widget.entry.platform}:${widget.entry.id}',
+    );
+    _preloadTimer ??= Timer(const Duration(milliseconds: 220), () {
+      _preloadTimer = null;
+      if (!mounted || !widget.prefetchOnly || widget.active) return;
+      unawaited(_loadVideo());
+    });
   }
 
   void _schedulePreload() {
@@ -3676,7 +3716,7 @@ class _ReelViewState extends State<ReelView>
   }
 
   void _onFirstFrame(int playerId) {
-    if (!mounted || !widget.active) return;
+    if (!mounted) return;
     final controller = _controller;
     if (controller == null || controller.playerId != playerId) return;
     if (_frameReady) return;
@@ -3817,6 +3857,14 @@ class _ReelViewState extends State<ReelView>
       _unpinCacheKey();
       if (widget.preload) {
         _schedulePreload();
+      } else if (widget.prefetchOnly) {
+        if (controller != null) {
+          _controller = null;
+          _loading = false;
+          unawaited(_retireController(controller));
+          if (mounted) setState(() {});
+        }
+        _schedulePrefetchOnly();
       } else {
         _cancelPreload();
         if (controller != null) {
@@ -4097,6 +4145,30 @@ class _ReelViewState extends State<ReelView>
       }
       if (url.isEmpty) throw StateError('empty video url');
       final videoHeaders = _videoHeaders(entry.platform);
+      if (widget.prefetchOnly && !widget.active) {
+        unawaited(
+          VideoCacheService.instance.prefetch(
+            key: cacheKey,
+            url: url,
+            headers: videoHeaders,
+            durationMs: entry.durationMs,
+            lowPriority: true,
+          ),
+        );
+        if (mounted) {
+          setState(() {
+            _loading = false;
+            _error = null;
+          });
+        }
+        // The page may have moved into the decoded window while the URL was
+        // resolving. In that case load the player now instead of leaving the
+        // page on its cover.
+        if (mounted && (widget.active || widget.preload)) {
+          scheduleMicrotask(_loadVideo);
+        }
+        return;
+      }
       var playbackUrl = url;
       var localUsed = false;
       final skipLocalCacheForPreload =
@@ -4231,6 +4303,16 @@ class _ReelViewState extends State<ReelView>
       }
     } catch (e) {
       if (!mounted) return;
+      if (widget.prefetchOnly && !widget.active) {
+        // A far byte-prefetch is best effort. Keep the page's cover and let
+        // the normal load path retry if the user swipes onto it.
+        _prefetchIssued = false;
+        setState(() {
+          _loading = false;
+          _error = null;
+        });
+        return;
+      }
       if (_usingLocalCache && !_disableLocalCache) {
         debugPrint('[video-cache] init failed on local cache, retry direct');
         _disableLocalCache = true;
@@ -5882,13 +5964,13 @@ class PlayerSettingsSheet extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 14),
-                _SettingsSectionLabel(label: '预加载数量（前后各）'),
+                _SettingsSectionLabel(label: '预取数量（向下）'),
                 ValueListenableBuilder<int>(
                   valueListenable: AppSettings.preloadCount,
                   builder: (context, value, _) => Row(
                     children: [
                       IconButton(
-                        tooltip: '减少预加载',
+                        tooltip: '减少预取',
                         onPressed: value <= 0
                             ? null
                             : () => AppSettings.setPreloadCount(value - 1),
@@ -5904,7 +5986,7 @@ class PlayerSettingsSheet extends StatelessWidget {
                         ),
                       ),
                       IconButton(
-                        tooltip: '增加预加载',
+                        tooltip: '增加预取',
                         onPressed: value >= AppSettings.maxPreloadCount
                             ? null
                             : () => AppSettings.setPreloadCount(value + 1),
@@ -6812,6 +6894,7 @@ class _FollowingFeedViewState extends State<_FollowingFeedView> {
   bool _commentsOpen = false;
   int _current = 0;
   int _preloadAhead = AppSettings.preloadCount.value;
+  int get _decodeAhead => _preloadAhead > 0 ? 1 : 0;
 
   @override
   void initState() {
@@ -6893,12 +6976,16 @@ class _FollowingFeedViewState extends State<_FollowingFeedView> {
                 active: widget.active && activeIndex == index,
                 preload:
                     activeIndex >= 0 &&
-                    index >= activeIndex - _feedPreloadBehind(_preloadAhead) &&
-                    index <= activeIndex + _preloadAhead,
+                    index >= activeIndex - _feedPreloadBehind(_decodeAhead) &&
+                    index <= activeIndex + _decodeAhead,
                 preloadSurface:
-                    _preloadAhead > 0 &&
+                    _decodeAhead > 0 &&
                     activeIndex >= 0 &&
-                    index >= activeIndex - _feedPreloadBehind(_preloadAhead) &&
+                    index >= activeIndex - _feedPreloadBehind(_decodeAhead) &&
+                    index <= activeIndex + _decodeAhead,
+                prefetchOnly:
+                    activeIndex >= 0 &&
+                    index > activeIndex + _decodeAhead &&
                     index <= activeIndex + _preloadAhead,
                 speedController: widget.speedController,
                 onImmersiveChanged: widget.onImmersiveChanged,
@@ -6955,6 +7042,7 @@ class _ReelPagerPageState extends State<ReelPagerPage> {
   bool _commentsOpen = false;
   late int _current;
   int _preloadAhead = AppSettings.preloadCount.value;
+  int get _decodeAhead => _preloadAhead > 0 ? 1 : 0;
 
   @override
   void initState() {
@@ -7051,14 +7139,18 @@ class _ReelPagerPageState extends State<ReelPagerPage> {
                               index != activeIndex &&
                               index >=
                                   activeIndex -
-                                      _feedPreloadBehind(_preloadAhead) &&
-                              index <= activeIndex + _preloadAhead,
+                                      _feedPreloadBehind(_decodeAhead) &&
+                              index <= activeIndex + _decodeAhead,
                           preloadSurface:
-                              _preloadAhead > 0 &&
+                              _decodeAhead > 0 &&
                               activeIndex >= 0 &&
                               index >=
                                   activeIndex -
-                                      _feedPreloadBehind(_preloadAhead) &&
+                                      _feedPreloadBehind(_decodeAhead) &&
+                              index <= activeIndex + _decodeAhead,
+                          prefetchOnly:
+                              activeIndex >= 0 &&
+                              index > activeIndex + _decodeAhead &&
                               index <= activeIndex + _preloadAhead,
                           speedController: _speedController,
                           onImmersiveChanged: (hidden) {

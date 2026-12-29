@@ -255,7 +255,7 @@ class SettingsPage extends StatelessWidget {
           ),
           const SizedBox(height: 22),
           Text(
-            '视频预加载',
+            '视频预取',
             style: theme.textTheme.titleMedium?.copyWith(
               fontWeight: FontWeight.w800,
             ),
@@ -267,7 +267,7 @@ class SettingsPage extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           Text(
-            '前后各预加载数量（0–6，0 关闭）。设置 3 即前后各 3 条、共 6 条；越多切换越快，也更占内存和流量。',
+            '向下预取数量（0–6，0 关闭）。预取只提前下载后续视频的开头字节；只有当前、上一页和下一页会提前创建播放器。HAP 生效时至少预取 3 条。',
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
               height: 1.5,
@@ -339,16 +339,14 @@ class _PreloadStepper extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '预加载数量（前后各）',
+                  '预取数量（向下）',
                   style: theme.textTheme.bodyMedium?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  value == 0
-                      ? '已关闭'
-                      : '前 $value 条 + 后 $value 条，共 ${value * 2} 条',
+                  value == 0 ? '已关闭' : '预取后续 $value 条',
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -357,7 +355,7 @@ class _PreloadStepper extends StatelessWidget {
             ),
           ),
           IconButton(
-            tooltip: '减少预加载',
+            tooltip: '减少预取',
             onPressed: canDecrease
                 ? () => AppSettings.setPreloadCount(value - 1)
                 : null,
@@ -385,7 +383,7 @@ class _PreloadStepper extends StatelessWidget {
             ),
           ),
           IconButton(
-            tooltip: '增加预加载',
+            tooltip: '增加预取',
             onPressed: canIncrease
                 ? () => AppSettings.setPreloadCount(value + 1)
                 : null,
