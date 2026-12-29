@@ -105,6 +105,22 @@ export class VideoPlayerPlugin implements FlutterPlugin, AbilityAware, MethodCal
         Log.w(TAG, 'setKeepScreenOn failed with err: ' + e);
         result.success(false);
       }
+    } else if (call.method == "replaceDataSource") {
+      try {
+        const playerId = call.argument("playerId") as number;
+        const url = call.argument("url") as string;
+        const headers = call.argument("headers") as Record<string, string> | null;
+        const player = this.videoPlayerApiImpl?.getPlayer(playerId);
+        if (player == null) {
+          result.error("NO_PLAYER", "video player not found", null);
+        } else {
+          player.replaceDataSource(url, headers);
+          result.success(true);
+        }
+      } catch (e) {
+        Log.w(TAG, 'replaceDataSource failed with err: ' + e);
+        result.error("REPLACE_FAILED", `${e}`, null);
+      }
     } else {
       // Unrecognized methods must be replied to, otherwise the Flutter-side Future hangs forever.
       result.notImplemented();

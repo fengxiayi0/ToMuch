@@ -549,6 +549,7 @@ class VideoPlayerController extends ValueNotifier<VideoPlayerValue> {
   List<Caption>? _sortedCaptions;
 
   Timer? _timer;
+  Completer<void>? _reinitializeCompleter;
   bool _isDisposed = false;
   Completer<void>? _creatingCompleter;
   StreamSubscription<dynamic>? _eventSubscription;
@@ -650,6 +651,12 @@ class VideoPlayerController extends ValueNotifier<VideoPlayerValue> {
             _applyLooping();
             _applyVolume();
             _applyPlayPause();
+          } else if (_reinitializeCompleter != null &&
+              !_reinitializeCompleter!.isCompleted) {
+            _reinitializeCompleter!.complete();
+            _applyLooping();
+            _applyVolume();
+            _applyPlayPause();
           }
         case platform_interface.VideoEventType.completed:
           // In this case we need to stop _timer, set isPlaying=false, and
@@ -685,6 +692,10 @@ class VideoPlayerController extends ValueNotifier<VideoPlayerValue> {
       _timer?.cancel();
       if (!initializingCompleter.isCompleted) {
         initializingCompleter.completeError(obj);
+      }
+      if (_reinitializeCompleter != null &&
+          !_reinitializeCompleter!.isCompleted) {
+        _reinitializeCompleter!.completeError(obj);
       }
     }
 
@@ -820,6 +831,51 @@ class VideoPlayerController extends ValueNotifier<VideoPlayerValue> {
     }
 
     await _videoPlayerPlatform.setPlaybackSpeed(_playerId, value.playbackSpeed);
+  }
+
+  /// Reuse the underlying native OHOS AVPlayer for a different network URL.
+  ///
+  /// The player id and texture/surface stay alive. Pages use this through the
+  /// global player pool so jumping to a far page does not create a new decoder.
+  Future<void> replaceNetworkDataSource({
+    required String uri,
+    Map<String, String> httpHeaders = const <String, String>{},
+  }) async {
+    if (_isDisposed) {
+      return;
+    }
+    _timer?.cancel();
+    try {
+      await _videoPlayerPlatform.pause(_playerId);
+    } catch (_) {}
+    final completer = Completer<void>();
+    _reinitializeCompleter = completer;
+    value = value.copyWith(
+      duration: Duration.zero,
+      size: Size.zero,
+      position: Duration.zero,
+      buffered: const <platform_interface.DurationRange>[],
+      isInitialized: false,
+      isPlaying: false,
+      isBuffering: false,
+      errorDescription: null,
+      isCompleted: false,
+      rotationCorrection: 0,
+    );
+    try {
+      await const MethodChannel(
+        'plugins.flutter.io/video_player_ohos',
+      ).invokeMethod<void>('replaceDataSource', <String, Object>{
+        'playerId': _playerId,
+        'url': uri,
+        'headers': httpHeaders,
+      });
+      await completer.future.timeout(const Duration(seconds: 5));
+    } finally {
+      if (identical(_reinitializeCompleter, completer)) {
+        _reinitializeCompleter = null;
+      }
+    }
   }
 
   /// The position in the current video.

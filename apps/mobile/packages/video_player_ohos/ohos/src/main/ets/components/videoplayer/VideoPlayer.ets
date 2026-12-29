@@ -1235,6 +1235,45 @@ export class VideoPlayer {
     this.loop = !this.loop;
   }
 
+  /**
+   * Reuse this AVPlayer for another network media source without destroying the
+   * player/texture. The pooled feed keeps a small set of these and rebinds them
+   * when the user jumps to another page.
+   */
+  replaceDataSource(url: string, headers: Record<string, string> | null): void {
+    if (this.released) {
+      return;
+    }
+    if (this.avPlayer == null) {
+      this.sendError(new Error('replaceDataSource without player'));
+      return;
+    }
+    this.clearSurfaceRetryTimer();
+    this.stopBufferingInfoTimer();
+    this.url = url;
+    this.headers = headers;
+    this.initializedSent = false;
+    this.firstFrameSent = false;
+    this.hasPreparedOnce = false;
+    this.prepareFailures = 0;
+    this.isPrepared = false;
+    this.preparing = false;
+    this.pendingPrepare = false;
+    this.pendingPlay = false;
+    this.pendingSeekPosition = null;
+    this.isSeeking = false;
+    this.duration = 0;
+    this.playTime = 0;
+    this.bufferTimeTemp = 0;
+    this.resetProgress();
+    try {
+      this.avPlayer.reset();
+    } catch (e) {
+      Log.e(TAG, 'replaceDataSource reset failed: ' + JSON.stringify(e));
+      this.sendError(e instanceof Error ? e : new Error(`${e}`));
+    }
+  }
+
   setLooping(isLooping: boolean) {
     // loop can only be set after prepared; platformView sends initialized before prepare,
     // So record it here and apply at PREPARED.

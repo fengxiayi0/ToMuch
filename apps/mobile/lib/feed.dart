@@ -28,6 +28,7 @@ import 'session.dart';
 import 'page_route_observer.dart';
 import 'settings.dart';
 import 'video_cache_service.dart';
+import 'video_player_pool.dart';
 import 'video_view_type.dart';
 import 'video_stats.dart';
 import 'favorites.dart';
@@ -3378,6 +3379,7 @@ class _ReelViewState extends State<ReelView>
   bool _disableLocalCache = false;
   bool _frameReady = false;
   bool _prefetchIssued = false;
+  bool _poolOwnsController = false;
   int _activeInitRetries = 0;
   bool _refreshColdStartDouyinUrl = false;
 
@@ -3968,15 +3970,58 @@ class _ReelViewState extends State<ReelView>
     }
   }
 
+  Future<VideoPlayerController> _acquireController({
+    required String cacheKey,
+    required String url,
+    required Map<String, String> headers,
+  }) async {
+    _poolOwnsController = Platform.operatingSystem == 'ohos';
+    VideoPlayerController? controller;
+    try {
+      if (_poolOwnsController) {
+        final pooled = await VideoPlayerPool.instance.acquire(
+          key: cacheKey,
+          url: url,
+          headers: headers,
+          viewType: feedVideoViewType,
+        );
+        controller = pooled.controller;
+        if (pooled.needsInitialize) {
+          await controller.initialize().timeout(const Duration(seconds: 5));
+          VideoPlayerPool.instance.markInitialized(controller);
+        }
+      } else {
+        controller = VideoPlayerController.networkUrl(
+          Uri.parse(url),
+          httpHeaders: headers,
+          viewType: feedVideoViewType,
+        );
+        await controller.initialize().timeout(const Duration(seconds: 5));
+      }
+      return controller;
+    } catch (_) {
+      if (controller != null) {
+        await _retireController(controller);
+      }
+      rethrow;
+    }
+  }
+
   Future<void> _retireController(VideoPlayerController controller) async {
+    controller.removeListener(_onVideoValue);
     try {
       await controller.pause();
     } catch (_) {}
-    await Future<void>.delayed(const Duration(milliseconds: 120));
-    controller.removeListener(_onVideoValue);
-    try {
-      await controller.dispose();
-    } catch (_) {}
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    if (_poolOwnsController) {
+      // The native AVPlayer/texture belongs to the global pool; rebind it to
+      // another page instead of disposing the decoder.
+      VideoPlayerPool.instance.release(controller);
+    } else {
+      try {
+        await controller.dispose();
+      } catch (_) {}
+    }
   }
 
   bool _biliCachedUrlMatchesQuality() {
@@ -4219,17 +4264,11 @@ class _ReelViewState extends State<ReelView>
         }
       }
       _usingLocalCache = localUsed;
-      final controller = VideoPlayerController.networkUrl(
-        Uri.parse(playbackUrl),
-        httpHeaders: videoHeaders,
-        viewType: feedVideoViewType,
+      final controller = await _acquireController(
+        cacheKey: cacheKey,
+        url: playbackUrl,
+        headers: videoHeaders,
       );
-      try {
-        await controller.initialize().timeout(const Duration(seconds: 5));
-      } catch (_) {
-        await _retireController(controller);
-        rethrow;
-      }
       _activeInitRetries = 0;
       await controller.setLooping(!AppSettings.autoplayNext.value);
       final resumeMs = _resumePositionMs;

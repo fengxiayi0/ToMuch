@@ -55,4 +55,20 @@ class VideoPlayerOhosChannel {
       // other exceptions can be safely ignored to stay no-op compatible.
     }
   }
+
+  /// Ask the native OHOS player to reuse its AVPlayer for a new network source.
+  static Future<void> replaceDataSource(
+    int playerId,
+    String url,
+    Map<String, String> headers,
+  ) async {
+    if (playerId < 0) {
+      throw StateError('Cannot replace data source on an invalid player');
+    }
+    await channel.invokeMethod('replaceDataSource', {
+      'playerId': playerId,
+      'url': url,
+      'headers': headers,
+    });
+  }
 }
