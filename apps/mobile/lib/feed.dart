@@ -4288,35 +4288,58 @@ class _ReelViewState extends State<ReelView>
     String primary,
     List<String> backups,
   ) async {
-    final candidates = <String>{primary, ...backups}.where((u) => u.isNotEmpty);
-    if (candidates.length <= 1) return primary;
+    final candidates = <String>{
+      primary,
+      ...backups,
+    }.where((u) => u.isNotEmpty).toList();
+    if (candidates.length <= 1)
+      return candidates.isEmpty ? primary : candidates.first;
+
     final headers = _videoHeaders('bilibili');
     final client = HttpClient()
-      ..connectionTimeout = const Duration(milliseconds: 900);
-    Future<(String, int)> probe(String url) async {
-      final watch = Stopwatch()..start();
+      ..connectionTimeout = const Duration(milliseconds: 700);
+    final winner = Completer<String>();
+    var pending = candidates.length;
+
+    Future<void> probe(String url) async {
       try {
         final request = await client
             .getUrl(Uri.parse(url))
-            .timeout(const Duration(milliseconds: 900));
+            .timeout(const Duration(milliseconds: 700));
         headers.forEach(request.headers.set);
         request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-65535');
         final response = await request.close().timeout(
-          const Duration(milliseconds: 1100),
+          const Duration(milliseconds: 900),
         );
-        await response.drain<void>();
-        watch.stop();
         if (response.statusCode >= 200 && response.statusCode < 400) {
-          return (url, watch.elapsedMilliseconds);
+          // Wait for the first 64 KiB, not only response headers. A node can
+          // answer headers quickly and then crawl; Bilibili CDN selectors
+          // (e.g. bilibili-cdn-optimizer) therefore measure throughput, not
+          // latency. The first probe to finish the range wins; we no longer
+          // wait for the slowest mirror.
+          await response.drain<void>();
+          if (!winner.isCompleted) winner.complete(url);
+        } else {
+          await response.drain<void>();
         }
-      } catch (_) {}
-      return (url, 1 << 30);
+      } catch (_) {
+        // Another CDN may still answer; the first successful response wins.
+      } finally {
+        pending -= 1;
+        if (pending == 0 && !winner.isCompleted) {
+          winner.complete(primary.isNotEmpty ? primary : candidates.first);
+        }
+      }
     }
 
-    final results = await Future.wait(candidates.map(probe));
+    for (final url in candidates) {
+      unawaited(probe(url));
+    }
+    final chosen = await winner.future.timeout(
+      const Duration(milliseconds: 1100),
+      onTimeout: () => primary.isNotEmpty ? primary : candidates.first,
+    );
     client.close(force: true);
-    results.sort((a, b) => a.$2.compareTo(b.$2));
-    final chosen = results.first.$2 < (1 << 30) ? results.first.$1 : primary;
     if (chosen != primary) {
       debugPrint('[cache] bilibili faster CDN selected');
     }
