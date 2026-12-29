@@ -24,7 +24,7 @@ for i in $(seq 1 "$ITER"); do
     "$HDC" -t "$DEVICE" shell uitest uiInput swipe 660 1450 660 650 3000 >/dev/null 2>&1 || true
     sleep "$INTERVAL"
   done
-  sleep 5
+  sleep "${POST_WAIT:-5}"
   kill "$LOGPID" 2>/dev/null || true
   # The remote hilog pipeline exits when hdc disconnects; wait briefly.
   sleep 1
