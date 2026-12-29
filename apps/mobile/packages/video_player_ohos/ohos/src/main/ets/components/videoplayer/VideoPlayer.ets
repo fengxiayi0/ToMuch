@@ -131,8 +131,17 @@ export class VideoPlayer {
   private actionEndTimer: number = -1;
   // Idempotency guard: dispose and engine detach may trigger release concurrently, avoiding double release.
   private released: boolean = false;
+  private logId: number = -1;
   // Event subscription tracking flag: records whether AVPlayer event callbacks are bound, keeping on/off symmetric.
   private eventsBound: boolean = false;
+
+  setLogId(id: number): void {
+    this.logId = id;
+  }
+
+  private trace(message: string): void {
+    Log.w(TAG, 'VTrace id=' + this.logId + ' ' + message);
+  }
 
   constructor(
     playerModel: PlayerModel,
@@ -143,12 +152,15 @@ export class VideoPlayer {
     AudioFocus: boolean,
     headers: Record<string, string> | null,
     rawFilePath: string | null = null,
-    assetResourceManager: resourceManager.ResourceManager | null = null
+    assetResourceManager: resourceManager.ResourceManager | null = null,
+    initialSurfaceId: string = ''
   ) {
     this.playerModel = playerModel;
     this.textureEntry = textureEntry;
     if (textureEntry != null) {
       this.surfaceId = textureEntry.getSurfaceId().toString();
+    } else if (initialSurfaceId.length > 0) {
+      this.surfaceId = initialSurfaceId;
     }
     this.rawFile = rawFile;
     this.rawFilePath = rawFilePath;
@@ -166,6 +178,7 @@ export class VideoPlayer {
       Log.i(TAG, 'set interruptMode : ' + this.interruptMode);
     }
     Log.i(TAG, 'surfaceId : ' + this.surfaceId);
+    this.trace('ctor surface=' + this.surfaceId.length + ' texture=' + (textureEntry != null) + ' initial=' + initialSurfaceId.length);
   }
 
   /**
@@ -303,19 +316,21 @@ export class VideoPlayer {
           break;
         case AvplayerStatus.INITIALIZED:
           this.isPrepared = false;
+          this.trace('INITIALIZED surface=' + this.surfaceId.length);
           // Report real duration/size before the surface exists. This lets the
           // Flutter controller create its VideoPlayer widget (and XComponent
           // surface) without falling back to the old 0ms early initialized.
           this.sendInitialized();
           if (this.surfaceId.length === 0) {
             this.pendingPrepare = true;
-            Log.i(TAG, 'INITIALIZED without surface, defer prepare');
+            this.trace('defer_prepare');
             break;
           }
           this.preparing = true;
           try {
             this.avPlayer.surfaceId = this.surfaceId;
             await this.avPlayer.prepare();
+            this.trace('prepare_ok');
           } catch (e) {
             const code = (e as BusinessError).code;
             if (!this.hasPreparedOnce && code === AVPLAYER_STATE_ERROR) {
@@ -338,6 +353,7 @@ export class VideoPlayer {
           }
           break;
         case AvplayerStatus.PREPARED:
+          this.trace('PREPARED pendingPlay=' + this.pendingPlay + ' surface=' + this.surfaceId.length);
           this.isPrepared = true;
           this.hasPreparedOnce = true;
           this.prepareFailures = 0;
@@ -441,6 +457,7 @@ export class VideoPlayer {
     });
 
     this.avPlayer.on('startRenderFrame', () => {
+      this.trace('startRenderFrame first=' + this.firstFrameSent);
       if (this.firstFrameSent) {
         return;
       }
@@ -634,6 +651,7 @@ export class VideoPlayer {
    * The texture path already has a surfaceId at construction and never reaches pendingPrepare.
    */
   setSurfaceId(surfaceId: string): void {
+    this.trace('setSurface incoming=' + surfaceId.length + ' current=' + this.surfaceId.length + ' prepared=' + this.isPrepared + ' pendingPrepare=' + this.pendingPrepare + ' pendingPlay=' + this.pendingPlay);
     if (surfaceId.length === 0) {
       return;
     }
@@ -685,6 +703,7 @@ export class VideoPlayer {
   }
 
   private resumePendingPlay(): void {
+    this.trace('resume_pending_play pending=' + this.pendingPlay + ' prepared=' + this.isPrepared + ' surface=' + this.surfaceId.length);
     if (!this.pendingPlay || !this.isPrepared || this.surfaceId.length === 0) {
       return;
     }
@@ -796,8 +815,10 @@ export class VideoPlayer {
       // and leave the page looking frozen until some later rebuild. Wait for
       // setSurfaceId(), then start from there.
       this.pendingPlay = true;
+      this.trace('play_deferred prepared=' + this.isPrepared + ' surface=' + this.surfaceId.length);
       return;
     }
+    this.trace('play_start prepared=' + this.isPrepared + ' surface=' + this.surfaceId.length);
     if (this.shouldReplayFromStart()) {
       this.pendingReplayAfterSeek = true;
       this.prepareSeek(PlayConstants.PLAYER_DURATION);
@@ -820,6 +841,7 @@ export class VideoPlayer {
    * Pause Playing.
    */
   pause() {
+    this.trace('pause');
     if (this.avPlayer !== null) {
       this.pendingPlay = false;
       if (!this.isPrepared) {

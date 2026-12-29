@@ -26,6 +26,7 @@ import 'glass.dart';
 import 'search_discovery.dart';
 import 'session.dart';
 import 'page_route_observer.dart';
+import 'playback_trace.dart';
 import 'settings.dart';
 import 'startup_priority.dart';
 import 'video_cache_service.dart';
@@ -1649,10 +1650,11 @@ class _FeedPageState extends State<FeedPage> {
   int _qualityQn = AppSettings.qualityQn;
   int _preloadAhead = _effectivePreloadAllowed(AppSettings.preloadCount.value);
 
-  /// Two upcoming pages keep decoded AVPlayer containers. Further pages are
-  /// byte-only prefetch. HAP platform views cannot prepare offscreen without a
-  /// surface, so pages become ready only after they are visible.
-  int get _decodeAhead => _preloadAhead > 0 ? 2 : 0;
+  /// Three upcoming pages keep decoded AVPlayer containers and platform-view
+  /// surfaces. Trace logs show AVPlayer preparation takes ~2 s after the
+  /// surface attaches; keeping more than one next surface warm is required for
+  /// fast continuous swipes. Further pages are byte-only prefetch.
+  int get _decodeAhead => _preloadAhead > 0 ? 3 : 0;
 
   static int _effectivePreloadAllowed(int requested) {
     // The configured value is the network (byte) prefetch window. On HAP keep
@@ -1695,6 +1697,7 @@ class _FeedPageState extends State<FeedPage> {
   }
 
   Future<void> _bootstrapFeed() async {
+    PlaybackTrace.log('feed.bootstrap.start', {'source': _source.name});
     final cached = await FeedCache.load(
       _cacheSource,
       mixBiliRatio: _source == FeedSource.mix
@@ -1715,6 +1718,10 @@ class _FeedPageState extends State<FeedPage> {
           _loading = false;
         });
         debugPrint('[feed] restored ${restored.length} cached items');
+        PlaybackTrace.log('feed.bootstrap.restored', {
+          'count': restored.length,
+          'first': restored.first.platform + ':' + restored.first.id,
+        });
         // Let the first active video get the initial network budget. The
         // startup gate has its own timeout, so a broken first item still lets
         // the feed refresh proceed.
@@ -2602,9 +2609,16 @@ class _FeedPageState extends State<FeedPage> {
                           ),
                           itemCount: _items.length,
                           onPageChanged: (index) {
+                            final previous = _current;
                             _activeIndex.value = index;
                             setState(() => _current = index);
                             _saveQueue();
+                            PlaybackTrace.log('feed.page', {
+                              'from': previous,
+                              'to': index,
+                              'entry':
+                                  '${_items[index].platform}:${_items[index].id}',
+                            });
                             if (index >= _items.length - 6) {
                               _loadMore();
                             }
@@ -3396,11 +3410,13 @@ class _ReelViewState extends State<ReelView>
   int _activeInitRetries = 0;
   bool _refreshColdStartDouyinUrl = false;
   bool _refreshColdStartBiliUrl = false;
+  String _traceValueSignature = '';
 
   @override
   void initState() {
     super.initState();
     if (widget.entry.isLive) return;
+    PlaybackTrace.log('reel.init', _traceData());
     _firstFrameSubscription = VideoPlayerOhosFirstFrame.stream.listen(
       _onFirstFrame,
     );
@@ -3517,6 +3533,7 @@ class _ReelViewState extends State<ReelView>
       _backgroundPaused = false;
       _routePaused = false;
       _pageRoutePaused = false;
+      _trace('reel.resume_visible');
       unawaited(controller.play());
       _startDwell();
     }
@@ -3738,10 +3755,37 @@ class _ReelViewState extends State<ReelView>
     }
   }
 
+  Map<String, Object?> _traceData([Map<String, Object?> extra = const {}]) {
+    final controller = _controller;
+    final value = controller?.value;
+    return <String, Object?>{
+      'reel': '${widget.entry.platform}:${widget.entry.id}',
+      'active': widget.active,
+      'preload': widget.preload,
+      'prefetch': widget.prefetchOnly,
+      'pid': controller?.playerId,
+      if (value != null) 'init': value.isInitialized,
+      if (value != null) 'playing': value.isPlaying,
+      if (value != null) 'buffering': value.isBuffering,
+      if (value != null) 'err': value.hasError,
+      if (value != null) 'pos': value.position.inMilliseconds,
+      if (value != null) 'dur': value.duration.inMilliseconds,
+      ...extra,
+    };
+  }
+
+  void _trace(String event, [Map<String, Object?> extra = const {}]) {
+    PlaybackTrace.log(event, _traceData(extra));
+  }
+
   void _onFirstFrame(int playerId) {
-    if (!mounted || !widget.active) return;
     final controller = _controller;
     if (controller == null || controller.playerId != playerId) return;
+    _trace('reel.first_frame_event', {
+      'eventPid': playerId,
+      'mounted': mounted,
+    });
+    if (!mounted || !widget.active) return;
     if (_frameReady) return;
     _frameReady = true;
     StartupPriority.markFirstFrameReady();
@@ -3827,6 +3871,9 @@ class _ReelViewState extends State<ReelView>
   @override
   void didUpdateWidget(covariant ReelView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.active != widget.active) {
+      _trace('reel.active_change', {'from': oldWidget.active});
+    }
     if (!widget.entry.isLive) {
       if (widget.active) {
         _activeReelStates.add(this);
@@ -3872,7 +3919,8 @@ class _ReelViewState extends State<ReelView>
         if (_appActive && _routeActive && !_pageRouteCovered) {
           _routePaused = false;
           _pageRoutePaused = false;
-          _controller?.play();
+          _trace('reel.play_existing');
+          unawaited(_controller?.play());
         }
         final cacheKey = _loadedCacheKey;
         if (cacheKey != null) _pinCacheKey(cacheKey);
@@ -3883,6 +3931,7 @@ class _ReelViewState extends State<ReelView>
       _resetCommentsForVideoSwitch();
       final controller = _controller;
       if (controller != null && controller.value.isInitialized) {
+        _trace('reel.pause_inactive');
         unawaited(controller.pause());
       }
       _unpinCacheKey();
@@ -3910,6 +3959,7 @@ class _ReelViewState extends State<ReelView>
 
   Future<void> _activate() async {
     if (widget.entry.isLive) return;
+    _trace('reel.activate_begin');
     _startLikeStateFetch();
     if (_controller == null && !_loading) {
       await _loadVideo();
@@ -4078,6 +4128,7 @@ class _ReelViewState extends State<ReelView>
   }
 
   Future<void> _retireController(VideoPlayerController controller) async {
+    _trace('reel.retire_controller', {'retirePid': controller.playerId});
     controller.removeListener(_onVideoValue);
     try {
       await controller.pause();
@@ -4187,6 +4238,7 @@ class _ReelViewState extends State<ReelView>
     }
     _loadedCacheKey = cacheKey;
     _frameReady = false;
+    _trace('reel.load_start');
     setState(() {
       _loading = true;
       _error = null;
@@ -4393,6 +4445,7 @@ class _ReelViewState extends State<ReelView>
         _pinCacheKey(cacheKey);
       }
       _autoplayHandled = false;
+      _trace('reel.controller_ready', {'pooled': _poolOwnsController});
       setState(() {
         _controller = controller;
         _loading = false;
@@ -4407,7 +4460,9 @@ class _ReelViewState extends State<ReelView>
         if (_appActive && _routeActive && !_pageRouteCovered) {
           _routePaused = false;
           _pageRoutePaused = false;
+          _trace('reel.play_after_ready');
           await controller.play();
+          _trace('reel.play_after_ready_done');
         } else {
           if (!_appActive) _backgroundPaused = true;
           if (!_routeActive) _routePaused = true;
@@ -4422,6 +4477,7 @@ class _ReelViewState extends State<ReelView>
         unawaited(_reloadCurrentForQuality());
       }
     } catch (e) {
+      _trace('reel.load_error', {'error': e.toString()});
       if (!mounted) return;
       if (widget.prefetchOnly && !widget.active) {
         // A far byte-prefetch is best effort. Keep the page's cover and let
@@ -4558,6 +4614,7 @@ class _ReelViewState extends State<ReelView>
   void _togglePlay() {
     final controller = _controller;
     if (controller == null) return;
+    _trace('reel.toggle_play', {'wasPlaying': controller.value.isPlaying});
     if (controller.value.isPlaying) {
       controller.pause();
     } else {
@@ -5098,6 +5155,7 @@ class _ReelViewState extends State<ReelView>
       return;
     }
     _cancelCommentPrefetch();
+    _trace('reel.comments_open');
     setState(() {
       _commentsOpen = true;
       _commentsSheetMounted = true;
@@ -5108,6 +5166,7 @@ class _ReelViewState extends State<ReelView>
   void _closeComments() {
     if (!_commentsOpen) return;
     FocusScope.of(context).unfocus();
+    _trace('reel.comments_close');
     setState(() {
       _commentsOpen = false;
     });
@@ -7014,7 +7073,7 @@ class _FollowingFeedViewState extends State<_FollowingFeedView> {
   bool _commentsOpen = false;
   int _current = 0;
   int _preloadAhead = AppSettings.preloadCount.value;
-  int get _decodeAhead => _preloadAhead > 0 ? 2 : 0;
+  int get _decodeAhead => _preloadAhead > 0 ? 3 : 0;
 
   @override
   void initState() {
@@ -7162,7 +7221,7 @@ class _ReelPagerPageState extends State<ReelPagerPage> {
   bool _commentsOpen = false;
   late int _current;
   int _preloadAhead = AppSettings.preloadCount.value;
-  int get _decodeAhead => _preloadAhead > 0 ? 2 : 0;
+  int get _decodeAhead => _preloadAhead > 0 ? 3 : 0;
 
   @override
   void initState() {

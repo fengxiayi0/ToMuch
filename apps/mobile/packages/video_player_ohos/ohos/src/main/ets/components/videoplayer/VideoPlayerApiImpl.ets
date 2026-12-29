@@ -99,6 +99,7 @@ export class VideoPlayerApiImpl extends OhosVideoPlayerApi{
   private pixelMaps: HashMap<string, image.PixelMap> = new HashMap();
   // playerId -> fd opened by openIndependentRawFd, closed after the player is released.
   private ownedAssetFds: HashMap<number, number> = new HashMap();
+  private dummyTextureIds: HashMap<number, number> = new HashMap();
   private rawFdQueue: Promise<void> = Promise.resolve();
 
   constructor(flutterState: FlutterState | null, binding: AbilityPluginBinding | null) {
@@ -378,6 +379,7 @@ export class VideoPlayerApiImpl extends OhosVideoPlayerApi{
       } else {
         throw new Error('Invalid video source');
       }
+      videoPlayer.setLogId(playerId);
       this.videoPlayers.set(playerId, videoPlayer);
       await videoPlayer.createAVPlayer();
       
@@ -433,6 +435,21 @@ export class VideoPlayerApiImpl extends OhosVideoPlayerApi{
     // Shares the engine counter with textures.
     // Here we only take an id without registerTexture, so dispose will not unregister.
     const playerId = this.flutterState.getTextureRegistry().getTextureId();
+    let dummySurfaceId = '';
+    try {
+      // A platform-view page has no XComponent surface while it is offscreen.
+      // Register a tiny Flutter texture only to give AVPlayer an initial
+      // surface so it can finish prepare; when the page becomes visible the
+      // real XComponent surface replaces it.
+      const registry = this.flutterState.getTextureRegistry();
+      const dummyTextureId = registry.getTextureId();
+      const dummyEntry: SurfaceTextureEntry = registry.registerTexture(dummyTextureId);
+      dummySurfaceId = dummyEntry.getSurfaceId().toString();
+      this.dummyTextureIds.set(playerId, dummyTextureId);
+      Log.w(TAG, 'VTrace dummyTexture player=' + playerId + ' texture=' + dummyTextureId);
+    } catch (e) {
+      Log.w(TAG, 'VTrace dummyTexture failed: ' + JSON.stringify(e));
+    }
     Log.i(TAG, 'create platform view player, playerId=' + playerId);
     const eventChannel: EventChannel = new EventChannel(
       this.flutterState.getBinaryMessenger(),
@@ -449,12 +466,14 @@ export class VideoPlayerApiImpl extends OhosVideoPlayerApi{
         }
         const rawFile = independent ?? await this.getContext().resourceManager.getRawFd(rawPath);
         videoPlayer = new VideoPlayer(playerModel, null, rawFile, null, eventChannel, this.audioFocus, null,
-          independent == null ? rawPath : null, this.getContext().resourceManager);
+          independent == null ? rawPath : null, this.getContext().resourceManager, dummySurfaceId);
       } else if (uri != null && uri.length > 0) {
-        videoPlayer = new VideoPlayer(playerModel, null, null, uri, eventChannel, this.audioFocus, header);
+        videoPlayer = new VideoPlayer(playerModel, null, null, uri, eventChannel, this.audioFocus, header,
+          null, null, dummySurfaceId);
       } else {
         throw new Error('Invalid video source');
       }
+      videoPlayer.setLogId(playerId);
       this.videoPlayers.set(playerId, videoPlayer);
       await videoPlayer.createAVPlayer();
       Log.i(TAG, 'platform view AVPlayer ready, playerId=' + playerId);
@@ -545,6 +564,11 @@ export class VideoPlayerApiImpl extends OhosVideoPlayerApi{
       } finally {
         if (videoPlayer.usesExternalTexture() && this.flutterState) {
           this.flutterState.getTextureRegistry().unregisterTexture(playerId);
+        }
+        const dummyTextureId = this.dummyTextureIds.get(playerId);
+        if (dummyTextureId !== undefined && this.flutterState) {
+          this.flutterState.getTextureRegistry().unregisterTexture(dummyTextureId);
+          this.dummyTextureIds.remove(playerId);
         }
         this.closeOwnedAssetFd(playerId);
         // Release and remove the PixelMap for this player to avoid a memory leak.
