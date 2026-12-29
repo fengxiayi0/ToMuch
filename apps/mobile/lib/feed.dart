@@ -1661,7 +1661,11 @@ class _FeedPageState extends State<FeedPage> {
   /// TikTok/Dashlet fast-swipe profile: pre-render the next two pages and keep
   /// 800 KiB first chunks for the next five. Preloading still starts only
   /// after the active video's first frame.
-  int get _decodeAhead => (_startupDecodeReady && _preloadAhead > 0) ? 3 : 0;
+  int get _preloadDecodeTarget =>
+      Platform.operatingSystem == 'ohos' ? 4 : 3;
+
+  int get _decodeAhead =>
+      (_startupDecodeReady && _preloadAhead > 0) ? _preloadDecodeTarget : 0;
 
   static int _effectivePreloadAllowed(int requested) {
     // Network byte-prefetch window. HAP keeps a five-page fast-swipe runway.
@@ -7331,7 +7335,8 @@ class _FollowingFeedViewState extends State<_FollowingFeedView> {
   bool _commentsOpen = false;
   int _current = 0;
   int _preloadAhead = AppSettings.preloadCount.value;
-  int get _decodeAhead => _preloadAhead > 0 ? 3 : 0;
+  int get _decodeAhead =>
+      _preloadAhead > 0 ? (Platform.operatingSystem == 'ohos' ? 4 : 3) : 0;
 
   @override
   void initState() {
@@ -7482,7 +7487,8 @@ class _ReelPagerPageState extends State<ReelPagerPage> {
   bool _commentsOpen = false;
   late int _current;
   int _preloadAhead = AppSettings.preloadCount.value;
-  int get _decodeAhead => _preloadAhead > 0 ? 3 : 0;
+  int get _decodeAhead =>
+      _preloadAhead > 0 ? (Platform.operatingSystem == 'ohos' ? 4 : 3) : 0;
 
   @override
   void initState() {

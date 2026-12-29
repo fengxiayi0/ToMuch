@@ -93,6 +93,29 @@ class VideoPlayerPool {
       return PooledVideo(controller: created, needsInitialize: true);
     }
 
+    // Texture players cannot safely replaceDataSource: resetting AVPlayer can
+    // drop the external texture surface (INITIALIZED surface=0), and a
+    // preloaded Bilibili page then becomes controller_ready but can never
+    // render. Recreate the texture player instead; platform-view players keep
+    // the faster retarget path.
+    if (viewType == VideoViewType.textureView) {
+      slot
+        ..initialized = false
+        ..controller = null;
+      unawaited(controller.dispose().catchError((_) {}));
+      final created = VideoPlayerController.networkUrl(
+        Uri.parse(url),
+        httpHeaders: headers,
+        viewType: viewType,
+      );
+      slot
+        ..controller = created
+        ..key = key
+        ..inUse = true;
+      debugPrint('[player-pool] recreate-texture $key');
+      return PooledVideo(controller: created, needsInitialize: true);
+    }
+
     // Idle native player from another page: keep its AVPlayer/texture and just
     // swap the media source.
     slot.initialized = false;
