@@ -60,7 +60,14 @@ cd "$STAGE"
 flutter pub get
 flutter build hap $FLUTTER_MODE
 
-cp "$STAGE/build/ohos/hap/entry-default-signed.hap" "$ROOT/artifacts/$OUTPUT"
+HAP_SOURCE="$STAGE/build/ohos/hap/entry-default-signed.hap"
+# A missing libflutter.so produces a HAP that builds but crashes at
+# FlutterNapi.init ("Cannot read property nativeInit of undefined"). Guard it.
+if ! unzip -l "$HAP_SOURCE" | grep "libs/arm64-v8a/libflutter.so" >/dev/null; then
+  echo "ERROR: HAP is missing libs/arm64-v8a/libflutter.so" >&2
+  exit 1
+fi
+cp "$HAP_SOURCE" "$ROOT/artifacts/$OUTPUT"
 echo "Built: $ROOT/artifacts/$OUTPUT"
 
 if [[ "${INSTALL:-0}" == "1" ]]; then
