@@ -132,11 +132,21 @@ export class VideoPlayer {
   // Idempotency guard: dispose and engine detach may trigger release concurrently, avoiding double release.
   private released: boolean = false;
   private logId: number = -1;
+  private pendingRealSurfaceId: string = '';
+  private usingDummySurface: boolean = false;
   // Event subscription tracking flag: records whether AVPlayer event callbacks are bound, keeping on/off symmetric.
   private eventsBound: boolean = false;
 
   setLogId(id: number): void {
     this.logId = id;
+  }
+
+  private releaseDummySurface(): void {
+    if (!this.usingDummySurface) {
+      return;
+    }
+    this.usingDummySurface = false;
+    this.trace('dummy_surface_detached');
   }
 
   private trace(message: string): void {
@@ -161,6 +171,7 @@ export class VideoPlayer {
       this.surfaceId = textureEntry.getSurfaceId().toString();
     } else if (initialSurfaceId.length > 0) {
       this.surfaceId = initialSurfaceId;
+      this.usingDummySurface = true;
     }
     this.rawFile = rawFile;
     this.rawFilePath = rawFilePath;
@@ -394,6 +405,18 @@ export class VideoPlayer {
               this.sendError(e instanceof Error ? e : new Error(`${e}`));
             }
           }
+          if (this.pendingRealSurfaceId.length > 0 && this.avPlayer != null) {
+            const realSurface = this.pendingRealSurfaceId;
+            this.pendingRealSurfaceId = '';
+            this.surfaceId = realSurface;
+            this.trace('apply_deferred_surface ' + realSurface.length);
+            try {
+              this.avPlayer.surfaceId = realSurface;
+              this.releaseDummySurface();
+            } catch (e) {
+              this.trace('apply_deferred_surface_failed ' + JSON.stringify(e));
+            }
+          }
           if (this.pendingPlay) {
             this.pendingPlay = false;
             this.play();
@@ -457,7 +480,10 @@ export class VideoPlayer {
     });
 
     this.avPlayer.on('startRenderFrame', () => {
-      this.trace('startRenderFrame first=' + this.firstFrameSent);
+      this.trace('startRenderFrame first=' + this.firstFrameSent + ' dummy=' + this.usingDummySurface);
+      if (this.usingDummySurface) {
+        return;
+      }
       if (this.firstFrameSent) {
         return;
       }
@@ -656,12 +682,27 @@ export class VideoPlayer {
       return;
     }
     if (this.preparing) {
-      // XComponent emits onSurfaceCreated followed by onLoad; both report the
-      // same surface. Re-assigning AVPlayer.surfaceId while prepare() is in
-      // flight turns into 5400102, so keep the latest id for the next retry.
+      // If the page becomes active while the temporary texture surface is
+      // still preparing, do not interrupt prepare by switching surfaces. Keep
+      // the real XComponent surface; after PREPARED we switch once and play.
       if (surfaceId !== this.surfaceId) {
-        this.surfaceId = surfaceId;
-        this.pendingPrepare = true;
+        if (this.usingDummySurface) {
+          this.pendingRealSurfaceId = surfaceId;
+          this.trace('defer_real_surface ' + surfaceId.length);
+        } else {
+          this.surfaceId = surfaceId;
+          this.pendingPrepare = true;
+        }
+      }
+      return;
+    }
+    if (this.usingDummySurface && !this.isPrepared) {
+      // prepare() may have resolved but AVPlayer has not emitted PREPARED yet.
+      // Switching the surface in that window loses the prepared state. Keep
+      // the real surface until PREPARED switches it once.
+      if (surfaceId !== this.surfaceId) {
+        this.pendingRealSurfaceId = surfaceId;
+        this.trace('defer_real_until_prepared');
       }
       return;
     }
@@ -675,6 +716,10 @@ export class VideoPlayer {
       if (this.avPlayer != null) {
         this.avPlayer.surfaceId = surfaceId;
       }
+      // The real XComponent surface is now attached. Do not keep discarding
+      // startRenderFrame events as "dummy" frames, otherwise an already
+      // prepared preloaded page would never report its visible first frame.
+      this.releaseDummySurface();
     }
     if (this.avPlayer == null) {
       return;
@@ -722,6 +767,9 @@ export class VideoPlayer {
       return;
     }
     Log.i(TAG, 'clear stale surfaceId=' + this.surfaceId);
+    if (this.pendingRealSurfaceId.length > 0) {
+      this.pendingRealSurfaceId = '';
+    }
     this.surfaceId = '';
     if (!this.isPrepared) {
       this.pendingPrepare = true;
@@ -809,7 +857,7 @@ export class VideoPlayer {
     if (this.avPlayer == null) {
       return;
     }
-    if (!this.isPrepared || this.surfaceId.length === 0) {
+    if (!this.isPrepared || this.surfaceId.length === 0 || this.usingDummySurface) {
       // An offscreen-preloaded player can be prepared before its XComponent
       // surface exists. Starting play now would play without a render target
       // and leave the page looking frozen until some later rebuild. Wait for

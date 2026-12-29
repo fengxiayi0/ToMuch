@@ -436,19 +436,22 @@ export class VideoPlayerApiImpl extends OhosVideoPlayerApi{
     // Here we only take an id without registerTexture, so dispose will not unregister.
     const playerId = this.flutterState.getTextureRegistry().getTextureId();
     let dummySurfaceId = '';
-    try {
-      // A platform-view page has no XComponent surface while it is offscreen.
-      // Register a tiny Flutter texture only to give AVPlayer an initial
-      // surface so it can finish prepare; when the page becomes visible the
-      // real XComponent surface replaces it.
-      const registry = this.flutterState.getTextureRegistry();
-      const dummyTextureId = registry.getTextureId();
-      const dummyEntry: SurfaceTextureEntry = registry.registerTexture(dummyTextureId);
-      dummySurfaceId = dummyEntry.getSurfaceId().toString();
-      this.dummyTextureIds.set(playerId, dummyTextureId);
-      Log.w(TAG, 'VTrace dummyTexture player=' + playerId + ' texture=' + dummyTextureId);
-    } catch (e) {
-      Log.w(TAG, 'VTrace dummyTexture failed: ' + JSON.stringify(e));
+    const preloadMarker = header != null &&
+      header['X-Tomuch-Preload'] === '1';
+    if (preloadMarker) {
+      try {
+        // A preloaded platform-view page has no XComponent surface while it is
+        // offscreen. Register a tiny Flutter texture only for preload players
+        // so AVPlayer can finish prepare; the active page uses its real surface.
+        const registry = this.flutterState.getTextureRegistry();
+        const dummyTextureId = registry.getTextureId();
+        const dummyEntry: SurfaceTextureEntry = registry.registerTexture(dummyTextureId);
+        dummySurfaceId = dummyEntry.getSurfaceId().toString();
+        this.dummyTextureIds.set(playerId, dummyTextureId);
+        Log.w(TAG, 'VTrace dummyTexture player=' + playerId + ' texture=' + dummyTextureId);
+      } catch (e) {
+        Log.w(TAG, 'VTrace dummyTexture failed: ' + JSON.stringify(e));
+      }
     }
     Log.i(TAG, 'create platform view player, playerId=' + playerId);
     const eventChannel: EventChannel = new EventChannel(

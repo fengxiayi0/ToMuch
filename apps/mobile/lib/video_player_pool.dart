@@ -120,10 +120,10 @@ class VideoPlayerPool {
   void release(VideoPlayerController controller) {
     final slot = _slotFor(controller);
     if (slot == null) return;
-    if (!slot.initialized) {
-      // The page failed while initializing (timeout or stale cached URL).
-      // Keeping this half-created player for retargeting can yield NO_PLAYER
-      // on the retry; dispose it and let the next acquire create a clean one.
+    if (!slot.initialized || controller.value.hasError) {
+      // The page failed while initializing, or the native player entered an
+      // error state. Keeping it for retargeting leaves an active page with a
+      // dead player; dispose it and let the next acquire create a clean one.
       _slots.remove(slot);
       unawaited(controller.dispose().catchError((_) {}));
       return;

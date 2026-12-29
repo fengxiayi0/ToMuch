@@ -26,6 +26,7 @@ import 'glass.dart';
 import 'search_discovery.dart';
 import 'session.dart';
 import 'page_route_observer.dart';
+import 'playback_readiness.dart';
 import 'playback_trace.dart';
 import 'settings.dart';
 import 'startup_priority.dart';
@@ -1676,6 +1677,7 @@ class _FeedPageState extends State<FeedPage> {
   }
 
   String? _mixFallbackMessage;
+  Timer? _startupReadyTimer;
   bool _mixFallbackNoticeShown = false;
 
   @override
@@ -1710,6 +1712,14 @@ class _FeedPageState extends State<FeedPage> {
           .map(ReelEntry.fromNormalized)
           .where((entry) => entry.id.isNotEmpty)
           .toList();
+      // Cached Bilibili play URLs expire quickly. Preloaded pages that keep a
+      // stale URL fail initialization with a 2.5 s timeout, then retry when
+      // they become active. Resolve a fresh URL for restored Bilibili items.
+      for (final entry in restored) {
+        if (entry.platform == 'bilibili' || entry.platform == 'douyin') {
+          entry.directVideoUrl = null;
+        }
+      }
       if (restored.isNotEmpty) {
         setState(() {
           for (final entry in restored) {
@@ -1722,6 +1732,7 @@ class _FeedPageState extends State<FeedPage> {
           'count': restored.length,
           'first': restored.first.platform + ':' + restored.first.id,
         });
+        _startStartupReadyWatch();
         // Let the first active video get the initial network budget. The
         // startup gate has its own timeout, so a broken first item still lets
         // the feed refresh proceed.
@@ -1737,6 +1748,49 @@ class _FeedPageState extends State<FeedPage> {
       debugPrint('[feed] no usable cache for $_cacheSource');
       if (mounted) unawaited(_loadMore());
     }
+  }
+
+  void _startStartupReadyWatch() {
+    _startupReadyTimer?.cancel();
+    var ticks = 0;
+    _startupReadyTimer = Timer.periodic(const Duration(milliseconds: 250), (
+      timer,
+    ) {
+      ticks++;
+      if (!mounted ||
+          !widget.active ||
+          ticks > 40 ||
+          _current != 0 ||
+          _items.isEmpty) {
+        timer.cancel();
+        return;
+      }
+      if (!_pageController.hasClients) return;
+      final active = _items.first;
+      if (PlaybackReadiness.isReady(active.platform, active.id)) {
+        timer.cancel();
+        return;
+      }
+      int? ready;
+      final limit = _decodeAhead < _items.length
+          ? _decodeAhead
+          : _items.length - 1;
+      for (var i = 1; i <= limit; i++) {
+        final entry = _items[i];
+        if (PlaybackReadiness.isReady(entry.platform, entry.id)) {
+          ready = i;
+          break;
+        }
+      }
+      if (ready == null) return;
+      timer.cancel();
+      PlaybackTrace.log('feed.startup_jump', {
+        'from': 0,
+        'to': ready,
+        'entry': '${_items[ready].platform}:${_items[ready].id}',
+      });
+      _pageController.jumpToPage(ready);
+    });
   }
 
   void _saveQueue() {
@@ -1777,6 +1831,7 @@ class _FeedPageState extends State<FeedPage> {
 
   @override
   void dispose() {
+    _startupReadyTimer?.cancel();
     _cleanHintTimer?.cancel();
     _feedChromeTimer?.cancel();
     AppSettings.source.removeListener(_handleSourceSettingChanged);
@@ -3410,6 +3465,8 @@ class _ReelViewState extends State<ReelView>
   int _activeInitRetries = 0;
   bool _refreshColdStartDouyinUrl = false;
   bool _refreshColdStartBiliUrl = false;
+  bool _recoveringError = false;
+  int _errorRecoveryAttempts = 0;
   String _traceValueSignature = '';
 
   @override
@@ -3788,6 +3845,8 @@ class _ReelViewState extends State<ReelView>
     if (!mounted || !widget.active) return;
     if (_frameReady) return;
     _frameReady = true;
+    _errorRecoveryAttempts = 0;
+    PlaybackReadiness.markReady(widget.entry.platform, widget.entry.id);
     StartupPriority.markFirstFrameReady();
     debugPrint(
       '[video] first frame ${widget.entry.platform}:${widget.entry.id}',
@@ -3797,8 +3856,20 @@ class _ReelViewState extends State<ReelView>
 
   void _onVideoValue() {
     final controller = _controller;
-    if (!mounted || controller == null || !widget.active) return;
+    if (!mounted || controller == null) return;
     final value = controller.value;
+    if (!widget.active) {
+      if (widget.preload &&
+          value.isInitialized &&
+          value.duration > Duration.zero) {
+        PlaybackReadiness.markReady(widget.entry.platform, widget.entry.id);
+      }
+      return;
+    }
+    if (value.hasError && !_usingLocalCache) {
+      unawaited(_recoverBrokenPlayer());
+      return;
+    }
     if (_usingLocalCache &&
         (value.hasError ||
             (value.isInitialized &&
@@ -3817,8 +3888,9 @@ class _ReelViewState extends State<ReelView>
     if (!value.isInitialized) return;
     if (!_frameReady &&
         (value.isPlaying || value.position > Duration.zero) &&
-        (Platform.operatingSystem != 'ohos' || widget.active)) {
+        Platform.operatingSystem != 'ohos') {
       _frameReady = true;
+      PlaybackReadiness.markReady(widget.entry.platform, widget.entry.id);
       StartupPriority.markFirstFrameReady();
       debugPrint(
         '[video] first frame ${widget.entry.platform}:${widget.entry.id}',
@@ -3915,6 +3987,8 @@ class _ReelViewState extends State<ReelView>
       }());
       if (_controller == null && !_loading) {
         unawaited(_activate());
+      } else if (_controller?.value.hasError == true) {
+        unawaited(_recoverBrokenPlayer());
       } else {
         if (_appActive && _routeActive && !_pageRouteCovered) {
           _routePaused = false;
@@ -3955,6 +4029,35 @@ class _ReelViewState extends State<ReelView>
         }
       }
     }
+  }
+
+  Future<void> _recoverBrokenPlayer() async {
+    if (!mounted ||
+        !widget.active ||
+        _recoveringError ||
+        _errorRecoveryAttempts >= 3) {
+      return;
+    }
+    _recoveringError = true;
+    _errorRecoveryAttempts += 1;
+    _trace('reel.recover_error', {
+      'attempt': _errorRecoveryAttempts,
+      'error': _controller?.value.errorDescription,
+    });
+    final old = _controller;
+    _controller = null;
+    if (old != null) await _retireController(old);
+    if (!mounted) {
+      _recoveringError = false;
+      return;
+    }
+    setState(() {
+      _loading = false;
+      _error = null;
+      _frameReady = false;
+    });
+    if (widget.active) await _loadVideo();
+    _recoveringError = false;
   }
 
   Future<void> _activate() async {
@@ -4129,6 +4232,7 @@ class _ReelViewState extends State<ReelView>
 
   Future<void> _retireController(VideoPlayerController controller) async {
     _trace('reel.retire_controller', {'retirePid': controller.playerId});
+    PlaybackReadiness.markNotReady(widget.entry.platform, widget.entry.id);
     controller.removeListener(_onVideoValue);
     try {
       await controller.pause();
@@ -4238,6 +4342,7 @@ class _ReelViewState extends State<ReelView>
     }
     _loadedCacheKey = cacheKey;
     _frameReady = false;
+    PlaybackReadiness.markNotReady(widget.entry.platform, widget.entry.id);
     _trace('reel.load_start');
     setState(() {
       _loading = true;
@@ -4252,6 +4357,7 @@ class _ReelViewState extends State<ReelView>
           _douyinUrlStale = true;
         }
         var pending = entry.directVideoUrl ?? '';
+        if (pending.isEmpty) _douyinUrlStale = true;
         if (pending.isNotEmpty &&
             !_needsDouyinResolve(pending) &&
             !_douyinCachedUrlMatchesQuality()) {
@@ -4300,7 +4406,7 @@ class _ReelViewState extends State<ReelView>
             .map((item) => _text(item))
             .where((item) => item.isNotEmpty)
             .toList();
-        url = widget.active
+        url = (widget.active || widget.preload)
             ? await _pickFastestBiliUrl(primaryUrl, backups)
             : primaryUrl;
         entry.directVideoUrl = url;
@@ -4319,7 +4425,15 @@ class _ReelViewState extends State<ReelView>
         widget.onEntryUpdated?.call();
       }
       if (url.isEmpty) throw StateError('empty video url');
-      final videoHeaders = _videoHeaders(entry.platform);
+      final videoHeaders = Map<String, String>.from(
+        _videoHeaders(entry.platform),
+      );
+      if (!widget.active && widget.preload) {
+        // Native side uses this marker to attach a temporary texture surface
+        // for offscreen prepare. Active pages must use the real XComponent
+        // surface so the first visible frame is never a stale dummy frame.
+        videoHeaders['X-Tomuch-Preload'] = '1';
+      }
       if (widget.prefetchOnly && !widget.active) {
         unawaited(
           VideoCacheService.instance.prefetch(
@@ -4398,7 +4512,9 @@ class _ReelViewState extends State<ReelView>
         cacheKey: cacheKey,
         url: playbackUrl,
         headers: videoHeaders,
-        initializeTimeout: (usedCachedUrl || localUsed)
+        initializeTimeout: (widget.preload && !widget.active)
+            ? const Duration(seconds: 5)
+            : (usedCachedUrl || localUsed)
             ? const Duration(milliseconds: 2500)
             : const Duration(seconds: 5),
       );
