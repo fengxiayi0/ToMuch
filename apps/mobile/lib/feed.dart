@@ -316,6 +316,40 @@ _ReelViewState? _currentActiveVideoReelState() {
 double _rootBottomInset(BuildContext context) =>
     MediaQueryData.fromView(View.of(context)).viewPadding.bottom;
 
+// Mirrors from BiliLiteOHOS CdnPicker. Bilibili returns only a subset of
+// backup hosts; rewriting to these known mirrors gives the first-frame race
+// many more usable candidates.
+const List<String> _biliCdnMirrorHosts = <String>[
+  'upos-sz-mirrorali.bilivideo.com',
+  'upos-sz-mirroralib.bilivideo.com',
+  'upos-sz-mirroralio1.bilivideo.com',
+  'upos-sz-mirrorcos.bilivideo.com',
+  'upos-sz-mirrorcosb.bilivideo.com',
+  'upos-sz-mirrorcoso1.bilivideo.com',
+  'upos-sz-mirrorhw.bilivideo.com',
+  'upos-sz-mirrorhwb.bilivideo.com',
+  'upos-sz-mirrorhwo1.bilivideo.com',
+  'upos-sz-mirror08c.bilivideo.com',
+  'upos-sz-mirror08h.bilivideo.com',
+  'upos-sz-mirror08ct.bilivideo.com',
+  'upos-tf-all-hw.bilivideo.com',
+  'upos-tf-all-tx.bilivideo.com',
+];
+
+String? _biliPreferredHost;
+
+String? _rewriteBiliHost(String url, String host) {
+  final uri = Uri.tryParse(url);
+  if (uri == null || !uri.host.toLowerCase().endsWith('.bilivideo.com')) {
+    return null;
+  }
+  try {
+    return uri.replace(host: host).toString();
+  } catch (_) {
+    return null;
+  }
+}
+
 const _bilibiliVideoUA =
     'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const _douyinVideoUA =
@@ -4193,6 +4227,7 @@ class _ReelViewState extends State<ReelView>
       _douyinUrlStale = true;
     } else if (widget.entry.platform == 'bilibili') {
       _refreshColdStartBiliUrl = true;
+      _biliPreferredHost = null;
     }
     final old = _controller;
     _controller = null;
@@ -4308,18 +4343,34 @@ class _ReelViewState extends State<ReelView>
     String primary,
     List<String> backups,
   ) async {
-    final candidates = <String>{
+    final baseCandidates = <String>{
       primary,
       ...backups,
     }.where((u) => u.isNotEmpty).toList();
-    if (candidates.length <= 1)
-      return candidates.isEmpty ? primary : candidates.first;
+    if (baseCandidates.isEmpty) return primary;
+    final candidates = <String>{...baseCandidates};
+    for (final source in baseCandidates) {
+      for (final host in _biliCdnMirrorHosts) {
+        final rewritten = _rewriteBiliHost(source, host);
+        if (rewritten != null) candidates.add(rewritten);
+      }
+    }
+    final candidateList = candidates.toList();
+    final preferred = _biliPreferredHost;
+    if (preferred != null) {
+      for (final url in candidateList) {
+        if (Uri.tryParse(url)?.host == preferred) {
+          return url;
+        }
+      }
+    }
+    if (candidateList.length <= 1) return candidateList.first;
 
     final headers = _videoHeaders('bilibili');
     final client = HttpClient()
       ..connectionTimeout = const Duration(milliseconds: 700);
     final winner = Completer<String>();
-    var pending = candidates.length;
+    var pending = candidateList.length;
 
     Future<void> probe(String url) async {
       try {
@@ -4332,34 +4383,33 @@ class _ReelViewState extends State<ReelView>
           const Duration(milliseconds: 900),
         );
         if (response.statusCode >= 200 && response.statusCode < 400) {
-          // Wait for the first 64 KiB, not only response headers. A node can
-          // answer headers quickly and then crawl; Bilibili CDN selectors
-          // (e.g. bilibili-cdn-optimizer) therefore measure throughput, not
-          // latency. The first probe to finish the range wins; we no longer
-          // wait for the slowest mirror.
           await response.drain<void>();
           if (!winner.isCompleted) winner.complete(url);
         } else {
           await response.drain<void>();
         }
       } catch (_) {
-        // Another CDN may still answer; the first successful response wins.
+        // Another mirror may still answer.
       } finally {
         pending -= 1;
         if (pending == 0 && !winner.isCompleted) {
-          winner.complete(primary.isNotEmpty ? primary : candidates.first);
+          winner.complete(primary.isNotEmpty ? primary : candidateList.first);
         }
       }
     }
 
-    for (final url in candidates) {
+    for (final url in candidateList) {
       unawaited(probe(url));
     }
     final chosen = await winner.future.timeout(
       const Duration(milliseconds: 1100),
-      onTimeout: () => primary.isNotEmpty ? primary : candidates.first,
+      onTimeout: () => primary.isNotEmpty ? primary : candidateList.first,
     );
     client.close(force: true);
+    final chosenHost = Uri.tryParse(chosen)?.host;
+    if (chosenHost != null && _biliCdnMirrorHosts.contains(chosenHost)) {
+      _biliPreferredHost = chosenHost;
+    }
     if (chosen != primary) {
       debugPrint('[cache] bilibili faster CDN selected');
     }
