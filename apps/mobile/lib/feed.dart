@@ -1661,8 +1661,7 @@ class _FeedPageState extends State<FeedPage> {
   /// TikTok/Dashlet fast-swipe profile: pre-render the next two pages and keep
   /// 800 KiB first chunks for the next five. Preloading still starts only
   /// after the active video's first frame.
-  int get _preloadDecodeTarget =>
-      Platform.operatingSystem == 'ohos' ? 4 : 3;
+  int get _preloadDecodeTarget => Platform.operatingSystem == 'ohos' ? 4 : 3;
 
   int get _decodeAhead =>
       (_startupDecodeReady && _preloadAhead > 0) ? _preloadDecodeTarget : 0;
@@ -4169,6 +4168,14 @@ class _ReelViewState extends State<ReelView>
       'attempt': _errorRecoveryAttempts,
       'error': _controller?.value.errorDescription,
     });
+    // Signed CDN URLs can expire or be rejected with 403. Retrying the same
+    // cached URL is a guaranteed loop for a preloaded page, so force a fresh
+    // resolve on the recovery attempt.
+    if (widget.entry.isDouyin) {
+      _douyinUrlStale = true;
+    } else if (widget.entry.platform == 'bilibili') {
+      _refreshColdStartBiliUrl = true;
+    }
     final old = _controller;
     _controller = null;
     if (old != null) await _retireController(old);
