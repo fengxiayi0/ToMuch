@@ -8,7 +8,7 @@ abstract final class StartupPriority {
 
   static Future<void> waitForFirstFrame() {
     return _firstFrame.future.timeout(
-      const Duration(milliseconds: 2500),
+      const Duration(milliseconds: 6000),
       onTimeout: () {},
     );
   }

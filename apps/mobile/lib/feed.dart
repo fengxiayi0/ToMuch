@@ -3468,6 +3468,7 @@ class _ReelViewState extends State<ReelView>
   bool _recoveringError = false;
   int _errorRecoveryAttempts = 0;
   Timer? _frameWatchdog;
+  int _preloadGateToken = 0;
   String _traceValueSignature = '';
 
   @override
@@ -3617,8 +3618,11 @@ class _ReelViewState extends State<ReelView>
     );
     _preloadTimer ??= Timer(const Duration(milliseconds: 220), () {
       _preloadTimer = null;
-      if (!mounted || !widget.prefetchOnly || widget.active) return;
-      unawaited(_loadVideo());
+      unawaited(() async {
+        await StartupPriority.waitForFirstFrame();
+        if (!mounted || !widget.prefetchOnly || widget.active) return;
+        await _loadVideo();
+      }());
     });
   }
 
@@ -3636,14 +3640,25 @@ class _ReelViewState extends State<ReelView>
     debugPrint(
       '[preload] schedule ${widget.entry.platform}:${widget.entry.id}',
     );
+    if (_preloadGateToken != 0) return;
+    final token = ++_preloadGateToken;
     _preloadTimer ??= Timer(const Duration(milliseconds: 180), () {
       _preloadTimer = null;
-      if (!mounted || widget.active || !widget.preload) return;
-      unawaited(_loadVideo());
+      unawaited(() async {
+        // Network priority: preloaded pages must not compete with the active
+        // page's URL resolution and first frame. The gate opens as soon as the
+        // active player renders, or after its timeout if the first item fails.
+        await StartupPriority.waitForFirstFrame();
+        if (!mounted || token != _preloadGateToken) return;
+        _preloadGateToken = 0;
+        if (widget.active || !widget.preload) return;
+        await _loadVideo();
+      }());
     });
   }
 
   void _cancelPreload() {
+    _preloadGateToken++;
     _preloadTimer?.cancel();
     _preloadTimer = null;
   }
@@ -3668,15 +3683,18 @@ class _ReelViewState extends State<ReelView>
     }
     _commentPrefetchTimer = Timer(const Duration(milliseconds: 300), () {
       _commentPrefetchTimer = null;
-      if (!mounted ||
-          !widget.active ||
-          _commentsOpen ||
-          !_appActive ||
-          !_routeActive) {
-        return;
-      }
-      if (entry.platform == 'bilibili' && entry.aid <= 0) return;
       unawaited(() async {
+        // Comments are secondary; let the active video resolve and render
+        // before downloading the first comment page.
+        await StartupPriority.waitForFirstFrame();
+        if (!mounted ||
+            !widget.active ||
+            _commentsOpen ||
+            !_appActive ||
+            !_routeActive) {
+          return;
+        }
+        if (entry.platform == 'bilibili' && entry.aid <= 0) return;
         try {
           await CommentPrefetch.instance.ensure(
             platform: entry.platform,
