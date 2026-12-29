@@ -4,7 +4,7 @@ from datetime import datetime
 
 log_path = sys.argv[1]
 lines = open(log_path, encoding='utf-8', errors='replace').read().splitlines()
-pat = re.compile(r'^(\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+) (\d+) (\d+) [A-Z] ')
+pat = re.compile(r'^(\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+)\s+(\d+)\s+(\d+)\s+[A-Z]\s')
 records = []
 for line in lines:
     m = pat.match(line)
@@ -90,4 +90,5 @@ text = '\n'.join(line for _, line in run)
 print('watchdog=', len(re.findall(r'reel\.frame_watchdog', text)),
       'recover=', len(re.findall(r'reel\.recover_error', text)),
       'events_error=', len(re.findall(r'Events\.ERROR', text)),
+      'engine_errors=', len(re.findall(r'\[ERROR', text)),
       '40601000=', len(re.findall(r'40601000', text)))
