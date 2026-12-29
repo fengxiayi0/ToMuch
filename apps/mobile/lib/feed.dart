@@ -3467,6 +3467,7 @@ class _ReelViewState extends State<ReelView>
   bool _refreshColdStartBiliUrl = false;
   bool _recoveringError = false;
   int _errorRecoveryAttempts = 0;
+  Timer? _frameWatchdog;
   String _traceValueSignature = '';
 
   @override
@@ -3502,6 +3503,7 @@ class _ReelViewState extends State<ReelView>
     if (widget.active) {
       _startDwell();
       _scheduleCommentPrefetch();
+      _armFrameWatchdog();
       unawaited(_activate());
     } else if (widget.preload) {
       _schedulePreload();
@@ -3835,6 +3837,21 @@ class _ReelViewState extends State<ReelView>
     PlaybackTrace.log(event, _traceData(extra));
   }
 
+  void _armFrameWatchdog() {
+    if (!widget.active || _frameReady) return;
+    _frameWatchdog ??= Timer(const Duration(milliseconds: 3000), () {
+      _frameWatchdog = null;
+      if (!mounted || !widget.active || _frameReady) return;
+      _trace('reel.frame_watchdog');
+      unawaited(_recoverBrokenPlayer());
+    });
+  }
+
+  void _cancelFrameWatchdog() {
+    _frameWatchdog?.cancel();
+    _frameWatchdog = null;
+  }
+
   void _onFirstFrame(int playerId) {
     final controller = _controller;
     if (controller == null || controller.playerId != playerId) return;
@@ -3845,6 +3862,7 @@ class _ReelViewState extends State<ReelView>
     if (!mounted || !widget.active) return;
     if (_frameReady) return;
     _frameReady = true;
+    _cancelFrameWatchdog();
     _errorRecoveryAttempts = 0;
     PlaybackReadiness.markReady(widget.entry.platform, widget.entry.id);
     StartupPriority.markFirstFrameReady();
@@ -3886,10 +3904,14 @@ class _ReelViewState extends State<ReelView>
       return;
     }
     if (!value.isInitialized) return;
+    if (!_frameReady && value.isPlaying) {
+      _armFrameWatchdog();
+    }
     if (!_frameReady &&
         (value.isPlaying || value.position > Duration.zero) &&
         Platform.operatingSystem != 'ohos') {
       _frameReady = true;
+      _cancelFrameWatchdog();
       PlaybackReadiness.markReady(widget.entry.platform, widget.entry.id);
       StartupPriority.markFirstFrameReady();
       debugPrint(
@@ -3945,6 +3967,11 @@ class _ReelViewState extends State<ReelView>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.active != widget.active) {
       _trace('reel.active_change', {'from': oldWidget.active});
+      if (widget.active) {
+        _armFrameWatchdog();
+      } else {
+        _cancelFrameWatchdog();
+      }
     }
     if (!widget.entry.isLive) {
       if (widget.active) {
@@ -4232,6 +4259,7 @@ class _ReelViewState extends State<ReelView>
 
   Future<void> _retireController(VideoPlayerController controller) async {
     _trace('reel.retire_controller', {'retirePid': controller.playerId});
+    _cancelFrameWatchdog();
     PlaybackReadiness.markNotReady(widget.entry.platform, widget.entry.id);
     controller.removeListener(_onVideoValue);
     try {
@@ -4651,6 +4679,7 @@ class _ReelViewState extends State<ReelView>
   @override
   void dispose() {
     _stopDwell();
+    _cancelFrameWatchdog();
     _activeReelStates.remove(this);
     WidgetsBinding.instance.removeObserver(this);
     appPageRouteTracker.top.removeListener(_handleTopPageRouteChanged);
@@ -5402,16 +5431,7 @@ class _ReelViewState extends State<ReelView>
           fit: StackFit.expand,
           children: [
             if (!initialized)
-              entry.cover.isNotEmpty
-                  ? Image.network(
-                      entry.cover,
-                      fit: BoxFit.contain,
-                      cacheWidth: 1080,
-                      headers: _imageHeaders(entry.platform),
-                      errorBuilder: (_, _, _) =>
-                          const ColoredBox(color: AppColors.black),
-                    )
-                  : const ColoredBox(color: AppColors.black),
+              _buildCoverLayer(letterbox: letterbox, size: videoSize),
             if (controller != null && controller.value.isInitialized)
               _buildVideoLayer(controller!, letterbox, videoSize),
             // AVPlayer reports initialized before the first frame is decoded on
@@ -5420,16 +5440,10 @@ class _ReelViewState extends State<ReelView>
             if (showVideo && !frameReady)
               Positioned.fill(
                 child: IgnorePointer(
-                  child: entry.cover.isNotEmpty
-                      ? Image.network(
-                          entry.cover,
-                          fit: BoxFit.cover,
-                          cacheWidth: 1080,
-                          headers: _imageHeaders(entry.platform),
-                          errorBuilder: (_, _, _) =>
-                              const ColoredBox(color: AppColors.black),
-                        )
-                      : const ColoredBox(color: AppColors.black),
+                  child: _buildCoverLayer(
+                    letterbox: letterbox,
+                    size: videoSize,
+                  ),
                 ),
               ),
             // On HarmonyOS the native XComponent above owns the hit-test path
@@ -5640,6 +5654,28 @@ class _ReelViewState extends State<ReelView>
       entry: widget.entry,
       active: widget.active,
       onOpen: widget.onOpenLive,
+    );
+  }
+
+  Widget _buildCoverLayer({required bool letterbox, required Size size}) {
+    final fit = letterbox ? BoxFit.contain : BoxFit.cover;
+    final image = widget.entry.cover.isNotEmpty
+        ? Image.network(
+            widget.entry.cover,
+            fit: fit,
+            cacheWidth: 1080,
+            headers: _imageHeaders(widget.entry.platform),
+            errorBuilder: (_, _, _) => const ColoredBox(color: AppColors.black),
+          )
+        : const ColoredBox(color: AppColors.black);
+    if (!letterbox) {
+      return SizedBox.expand(child: image);
+    }
+    return ColoredBox(
+      color: AppColors.black,
+      child: Center(
+        child: AspectRatio(aspectRatio: size.width / size.height, child: image),
+      ),
     );
   }
 
