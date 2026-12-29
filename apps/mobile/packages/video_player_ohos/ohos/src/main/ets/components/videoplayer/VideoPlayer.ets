@@ -308,23 +308,9 @@ export class VideoPlayer {
           // surface) without falling back to the old 0ms early initialized.
           this.sendInitialized();
           if (this.surfaceId.length === 0) {
-            // Offscreen feed pages do not have an XComponent surface yet. Try
-            // preparing anyway so preloaded players can report duration and
-            // become the ready-pool candidates; if HarmonyOS rejects it we
-            // fall back to the normal surface-driven prepare.
-            this.preparing = true;
-            try {
-              await this.avPlayer.prepare();
-              Log.i(TAG, 'INITIALIZED without surface, prepared offscreen');
-              this.preparing = false;
-              break;
-            } catch (e) {
-              this.preparing = false;
-              this.pendingPrepare = true;
-              this.isPrepared = false;
-              Log.w(TAG, 'offscreen prepare failed, deferring: ' + JSON.stringify(e));
-              break;
-            }
+            this.pendingPrepare = true;
+            Log.i(TAG, 'INITIALIZED without surface, defer prepare');
+            break;
           }
           this.preparing = true;
           try {
@@ -663,6 +649,7 @@ export class VideoPlayer {
     }
     if (surfaceId === this.surfaceId) {
       if (!this.pendingPrepare) {
+        this.resumePendingPlay();
         return;
       }
     } else {
@@ -675,6 +662,7 @@ export class VideoPlayer {
       return;
     }
     if (!this.pendingPrepare) {
+      this.resumePendingPlay();
       return;
     }
     this.pendingPrepare = false;
@@ -694,6 +682,14 @@ export class VideoPlayer {
     }).finally(() => {
       this.preparing = false;
     });
+  }
+
+  private resumePendingPlay(): void {
+    if (!this.pendingPlay || !this.isPrepared || this.surfaceId.length === 0) {
+      return;
+    }
+    this.pendingPlay = false;
+    this.play();
   }
 
   /**
@@ -794,7 +790,11 @@ export class VideoPlayer {
     if (this.avPlayer == null) {
       return;
     }
-    if (!this.isPrepared) {
+    if (!this.isPrepared || this.surfaceId.length === 0) {
+      // An offscreen-preloaded player can be prepared before its XComponent
+      // surface exists. Starting play now would play without a render target
+      // and leave the page looking frozen until some later rebuild. Wait for
+      // setSurfaceId(), then start from there.
       this.pendingPlay = true;
       return;
     }
@@ -821,8 +821,8 @@ export class VideoPlayer {
    */
   pause() {
     if (this.avPlayer !== null) {
+      this.pendingPlay = false;
       if (!this.isPrepared) {
-        this.pendingPlay = false;
         return;
       }
       if (this.status !== CommonConstants.STATUS_START) {

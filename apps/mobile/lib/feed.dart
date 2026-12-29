@@ -26,7 +26,6 @@ import 'glass.dart';
 import 'search_discovery.dart';
 import 'session.dart';
 import 'page_route_observer.dart';
-import 'playback_readiness.dart';
 import 'settings.dart';
 import 'startup_priority.dart';
 import 'video_cache_service.dart';
@@ -66,23 +65,6 @@ Future<void> _lightImpactHaptic() async {
 /// view surface of pages further behind is usually torn down. Preparing those
 /// pages only creates stale AVPlayer surfaces that contend with the active
 /// video during fast swipes.
-/// Find the nearest already-prepared entry in a swipe direction. The feed can
-/// jump over a still-resolving item instead of rendering its loading state.
-int? _nearestReadyFeedIndex(
-  List<ReelEntry> items,
-  int start,
-  int direction,
-  int maxSteps,
-) {
-  for (var step = 0; step <= maxSteps; step++) {
-    final index = start + step * direction;
-    if (index < 0 || index >= items.length) return null;
-    final entry = items[index];
-    if (PlaybackReadiness.isReady(entry.platform, entry.id)) return index;
-  }
-  return null;
-}
-
 int _feedPreloadBehind(int ahead) {
   if (ahead <= 0) return 0;
   return Platform.operatingSystem == 'ohos' ? 1 : ahead;
@@ -1667,14 +1649,14 @@ class _FeedPageState extends State<FeedPage> {
   int _qualityQn = AppSettings.qualityQn;
   int _preloadAhead = _effectivePreloadAllowed(AppSettings.preloadCount.value);
 
-  /// Three upcoming pages keep decoded AVPlayer containers so the feed can
-  /// play an already-prepared item instead of waiting on a spinner. Further
-  /// pages are byte-only prefetch.
-  int get _decodeAhead => _preloadAhead > 0 ? 3 : 0;
+  /// Two upcoming pages keep decoded AVPlayer containers. Further pages are
+  /// byte-only prefetch. HAP platform views cannot prepare offscreen without a
+  /// surface, so pages become ready only after they are visible.
+  int get _decodeAhead => _preloadAhead > 0 ? 2 : 0;
 
   static int _effectivePreloadAllowed(int requested) {
     // The configured value is the network (byte) prefetch window. On HAP keep
-    // at least five pages of runway (three decoded + two byte-only).
+    // at least five pages of runway; only the next two pages are decoded.
     final clamped = requested.clamp(0, AppSettings.maxPreloadCount).toInt();
     if (Platform.operatingSystem == 'ohos' && clamped > 0 && clamped < 5) {
       return 5;
@@ -1748,35 +1730,6 @@ class _FeedPageState extends State<FeedPage> {
       debugPrint('[feed] no usable cache for $_cacheSource');
       if (mounted) unawaited(_loadMore());
     }
-  }
-
-  void _handleFeedPageChanged(int index) {
-    final previous = _current;
-    _activeIndex.value = index;
-    setState(() => _current = index);
-    _saveQueue();
-    if (index >= _items.length - 6) {
-      _loadMore();
-    }
-    if (index == previous || index < 0 || index >= _items.length) return;
-    final entry = _items[index];
-    if (PlaybackReadiness.isReady(entry.platform, entry.id)) return;
-    final direction = index > previous ? 1 : -1;
-    final ready = _nearestReadyFeedIndex(
-      _items,
-      index + direction,
-      direction,
-      _decodeAhead + 1,
-    );
-    if (ready == null) return;
-    debugPrint(
-      '[ready] skip ${entry.platform}:${entry.id} -> '
-      '${_items[ready].platform}:${_items[ready].id}',
-    );
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_pageController.hasClients) return;
-      _pageController.jumpToPage(ready);
-    });
   }
 
   void _saveQueue() {
@@ -1890,10 +1843,6 @@ class _FeedPageState extends State<FeedPage> {
       _selectFeedIndex(next, loadMore: false);
       return;
     }
-    // Prefer the first prepared item ahead; a skipped item remains in the
-    // queue and can still be played later.
-    final prepared = _nearestReadyFeedIndex(_items, next, 1, _decodeAhead + 1);
-    if (prepared != null) next = prepared;
     if (!_pageController.hasClients) return;
     await _pageController.animateToPage(
       next,
@@ -2652,7 +2601,14 @@ class _FeedPageState extends State<FeedPage> {
                             _preloadAhead.toDouble(),
                           ),
                           itemCount: _items.length,
-                          onPageChanged: _handleFeedPageChanged,
+                          onPageChanged: (index) {
+                            _activeIndex.value = index;
+                            setState(() => _current = index);
+                            _saveQueue();
+                            if (index >= _items.length - 6) {
+                              _loadMore();
+                            }
+                          },
                           itemBuilder: (context, index) {
                             final entry = _items[index];
                             return ValueListenableBuilder<int>(
@@ -3788,7 +3744,6 @@ class _ReelViewState extends State<ReelView>
     if (controller == null || controller.playerId != playerId) return;
     if (_frameReady) return;
     _frameReady = true;
-    PlaybackReadiness.markReady(widget.entry.platform, widget.entry.id);
     StartupPriority.markFirstFrameReady();
     debugPrint(
       '[video] first frame ${widget.entry.platform}:${widget.entry.id}',
@@ -3798,28 +3753,8 @@ class _ReelViewState extends State<ReelView>
 
   void _onVideoValue() {
     final controller = _controller;
-    if (!mounted || controller == null) return;
+    if (!mounted || controller == null || !widget.active) return;
     final value = controller.value;
-    if (!widget.active) {
-      // A preloaded page is ready once its player has a duration (PREPARED).
-      // This lets the feed jump over still-resolving entries without waiting
-      // for their first visible frame.
-      if (widget.preload &&
-          value.isInitialized &&
-          value.duration > Duration.zero) {
-        if (!PlaybackReadiness.isReady(
-          widget.entry.platform,
-          widget.entry.id,
-        )) {
-          debugPrint(
-            '[ready] preloaded '
-            '${widget.entry.platform}:${widget.entry.id}',
-          );
-        }
-        PlaybackReadiness.markReady(widget.entry.platform, widget.entry.id);
-      }
-      return;
-    }
     if (_usingLocalCache &&
         (value.hasError ||
             (value.isInitialized &&
@@ -3840,7 +3775,6 @@ class _ReelViewState extends State<ReelView>
         (value.isPlaying || value.position > Duration.zero) &&
         (Platform.operatingSystem != 'ohos' || widget.active)) {
       _frameReady = true;
-      PlaybackReadiness.markReady(widget.entry.platform, widget.entry.id);
       StartupPriority.markFirstFrameReady();
       debugPrint(
         '[video] first frame ${widget.entry.platform}:${widget.entry.id}',
@@ -4144,7 +4078,6 @@ class _ReelViewState extends State<ReelView>
   }
 
   Future<void> _retireController(VideoPlayerController controller) async {
-    PlaybackReadiness.markNotReady(widget.entry.platform, widget.entry.id);
     controller.removeListener(_onVideoValue);
     try {
       await controller.pause();
@@ -4254,7 +4187,6 @@ class _ReelViewState extends State<ReelView>
     }
     _loadedCacheKey = cacheKey;
     _frameReady = false;
-    PlaybackReadiness.markNotReady(entry.platform, entry.id);
     setState(() {
       _loading = true;
       _error = null;
@@ -7082,7 +7014,7 @@ class _FollowingFeedViewState extends State<_FollowingFeedView> {
   bool _commentsOpen = false;
   int _current = 0;
   int _preloadAhead = AppSettings.preloadCount.value;
-  int get _decodeAhead => _preloadAhead > 0 ? 3 : 0;
+  int get _decodeAhead => _preloadAhead > 0 ? 2 : 0;
 
   @override
   void initState() {
@@ -7108,15 +7040,8 @@ class _FollowingFeedViewState extends State<_FollowingFeedView> {
 
   Future<void> _advanceToNext() async {
     if (!mounted || _commentsOpen) return;
-    var next = _current + 1;
+    final next = _current + 1;
     if (next >= widget.items.length || !_controller.hasClients) return;
-    final prepared = _nearestReadyFeedIndex(
-      widget.items,
-      next,
-      1,
-      _decodeAhead + 1,
-    );
-    if (prepared != null) next = prepared;
     await _controller.animateToPage(
       next,
       duration: const Duration(milliseconds: 260),
@@ -7153,28 +7078,12 @@ class _FollowingFeedViewState extends State<_FollowingFeedView> {
         scrollCacheExtent: ScrollCacheExtent.viewport(_preloadAhead.toDouble()),
         itemCount: widget.items.length,
         onPageChanged: (index) {
-          final previous = _current;
           _activeIndex.value = index;
           setState(() => _current = index);
           widget.onCommentsOpenChanged?.call(false);
           if (widget.onLoadMore != null && index >= widget.items.length - 3) {
             widget.onLoadMore!();
           }
-          if (index == previous || index >= widget.items.length) return;
-          final entry = widget.items[index];
-          if (PlaybackReadiness.isReady(entry.platform, entry.id)) return;
-          final direction = index > previous ? 1 : -1;
-          final ready = _nearestReadyFeedIndex(
-            widget.items,
-            index + direction,
-            direction,
-            _decodeAhead + 1,
-          );
-          if (ready == null) return;
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (!mounted || !_controller.hasClients) return;
-            _controller.jumpToPage(ready);
-          });
         },
         itemBuilder: (context, index) {
           final entry = widget.items[index];
@@ -7253,7 +7162,7 @@ class _ReelPagerPageState extends State<ReelPagerPage> {
   bool _commentsOpen = false;
   late int _current;
   int _preloadAhead = AppSettings.preloadCount.value;
-  int get _decodeAhead => _preloadAhead > 0 ? 3 : 0;
+  int get _decodeAhead => _preloadAhead > 0 ? 2 : 0;
 
   @override
   void initState() {
@@ -7279,15 +7188,8 @@ class _ReelPagerPageState extends State<ReelPagerPage> {
 
   Future<void> _advanceToNext() async {
     if (!mounted || _commentsOpen) return;
-    var next = _current + 1;
+    final next = _current + 1;
     if (next >= widget.items.length || !_controller.hasClients) return;
-    final prepared = _nearestReadyFeedIndex(
-      widget.items,
-      next,
-      1,
-      _decodeAhead + 1,
-    );
-    if (prepared != null) next = prepared;
     await _controller.animateToPage(
       next,
       duration: const Duration(milliseconds: 260),
@@ -7340,28 +7242,8 @@ class _ReelPagerPageState extends State<ReelPagerPage> {
                   ),
                   itemCount: widget.items.length,
                   onPageChanged: (index) {
-                    final previous = _current;
                     _activeIndex.value = index;
                     setState(() => _current = index);
-                    if (index == previous || index >= widget.items.length) {
-                      return;
-                    }
-                    final entry = widget.items[index];
-                    if (PlaybackReadiness.isReady(entry.platform, entry.id)) {
-                      return;
-                    }
-                    final direction = index > previous ? 1 : -1;
-                    final ready = _nearestReadyFeedIndex(
-                      widget.items,
-                      index + direction,
-                      direction,
-                      _decodeAhead + 1,
-                    );
-                    if (ready == null) return;
-                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                      if (!mounted || !_controller.hasClients) return;
-                      _controller.jumpToPage(ready);
-                    });
                   },
                   itemBuilder: (context, index) {
                     final entry = widget.items[index];
