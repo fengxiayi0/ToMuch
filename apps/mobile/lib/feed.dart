@@ -38,6 +38,11 @@ import 'video_stats.dart';
 import 'favorites.dart';
 import 'feed_cache.dart';
 
+const bool _useDummyPreloadSurface = bool.fromEnvironment(
+  'OHOS_DUMMY_PRELOAD',
+  defaultValue: false,
+);
+
 const MethodChannel _videoSpeedBoostChannel = MethodChannel(
   'tomuch/video_boost',
 );
@@ -1656,7 +1661,7 @@ class _FeedPageState extends State<FeedPage> {
   /// TikTok/Dashlet fast-swipe profile: pre-render the next two pages and keep
   /// 800 KiB first chunks for the next five. Preloading still starts only
   /// after the active video's first frame.
-  int get _decodeAhead => (_startupDecodeReady && _preloadAhead > 0) ? 2 : 0;
+  int get _decodeAhead => (_startupDecodeReady && _preloadAhead > 0) ? 3 : 0;
 
   static int _effectivePreloadAllowed(int requested) {
     // Network byte-prefetch window. HAP keeps a five-page fast-swipe runway.
@@ -3509,7 +3514,11 @@ class _ReelViewState extends State<ReelView>
         // Bilibili CDN URLs also expire. On the active cold-start page use a
         // fresh play URL instead of spending the startup budget timing out on
         // a stale cached URL and only then fetching the fresh one.
-        _refreshColdStartBiliUrl = (widget.entry.directVideoUrl ?? '').isEmpty;
+        // The first active Bilibili page always uses a fresh playurl + CDN
+        // probe. Cached signed URLs may point at a slow mirror and were the
+        // main reason the first Bilibili prepare took 3-4 s while preloaded
+        // Bilibili pages were fine.
+        _refreshColdStartBiliUrl = true;
       }
     }
     WidgetsBinding.instance.addObserver(this);
@@ -3522,7 +3531,6 @@ class _ReelViewState extends State<ReelView>
     if (widget.active) {
       _startDwell();
       _scheduleCommentPrefetch();
-      _armFrameWatchdog();
       unawaited(_activate());
     } else if (widget.preload) {
       _schedulePreload();
@@ -3880,7 +3888,7 @@ class _ReelViewState extends State<ReelView>
 
   void _armFrameWatchdog() {
     if (!widget.active || _frameReady) return;
-    _frameWatchdog ??= Timer(const Duration(milliseconds: 3000), () {
+    _frameWatchdog ??= Timer(const Duration(milliseconds: 5000), () {
       _frameWatchdog = null;
       if (!mounted || !widget.active || _frameReady) return;
       _trace('reel.frame_watchdog');
@@ -3900,7 +3908,17 @@ class _ReelViewState extends State<ReelView>
       'eventPid': playerId,
       'mounted': mounted,
     });
-    if (!mounted || !widget.active) return;
+    if (!mounted) return;
+    if (!widget.active) {
+      // A texture preload can emit its first frame while it is still
+      // offscreen. Keep that state so activating the page shows the decoded
+      // texture immediately instead of waiting for a second event.
+      if (widget.preload && !_frameReady) {
+        _frameReady = true;
+        PlaybackReadiness.markReady(widget.entry.platform, widget.entry.id);
+      }
+      return;
+    }
     if (_frameReady) return;
     _frameReady = true;
     _cancelFrameWatchdog();
@@ -4026,7 +4044,7 @@ class _ReelViewState extends State<ReelView>
     if (oldWidget.active != widget.active) {
       _trace('reel.active_change', {'from': oldWidget.active});
       if (widget.active) {
-        _armFrameWatchdog();
+        if (_controller != null) _armFrameWatchdog();
       } else {
         _cancelFrameWatchdog();
       }
@@ -4531,10 +4549,11 @@ class _ReelViewState extends State<ReelView>
       final videoHeaders = Map<String, String>.from(
         _videoHeaders(entry.platform),
       );
-      if (!widget.active && widget.preload) {
+      if (_useDummyPreloadSurface && !widget.active && widget.preload) {
         // Native side uses this marker to attach a temporary texture surface
-        // for offscreen prepare. Active pages must use the real XComponent
-        // surface so the first visible frame is never a stale dummy frame.
+        // for offscreen prepare. Disabled by default: switching a prepared
+        // player from dummy texture to the real XComponent was dropping the
+        // first visible frame on HAP.
         videoHeaders['X-Tomuch-Preload'] = '1';
       }
       if (widget.prefetchOnly && !widget.active) {
@@ -7311,7 +7330,7 @@ class _FollowingFeedViewState extends State<_FollowingFeedView> {
   bool _commentsOpen = false;
   int _current = 0;
   int _preloadAhead = AppSettings.preloadCount.value;
-  int get _decodeAhead => _preloadAhead > 0 ? 2 : 0;
+  int get _decodeAhead => _preloadAhead > 0 ? 3 : 0;
 
   @override
   void initState() {
@@ -7462,7 +7481,7 @@ class _ReelPagerPageState extends State<ReelPagerPage> {
   bool _commentsOpen = false;
   late int _current;
   int _preloadAhead = AppSettings.preloadCount.value;
-  int get _decodeAhead => _preloadAhead > 0 ? 2 : 0;
+  int get _decodeAhead => _preloadAhead > 0 ? 3 : 0;
 
   @override
   void initState() {

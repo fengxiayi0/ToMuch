@@ -4,10 +4,11 @@ import 'package:flutter/foundation.dart';
 
 /// Douyin/TikTok fast-swipe network gate.
 ///
-/// The first frame of the active page always wins. After that, small 800 KiB
-/// first-chunk prefetches and a two-page pre-render window are allowed; a
-/// 15 s buffer gate applies only to larger/background work. Navigation bumps
-/// the generation so queued low-priority work from the old page is cancelled.
+/// The first frame of the active page always wins. After that, URL warm-up,
+/// short-video byte prefetches and a three-page pre-render window are allowed.
+/// The current buffer gate is intentionally off for the fast-swipe profile.
+/// Navigation bumps the generation so queued low-priority work from the old
+/// page is cancelled.
 abstract final class PlaybackGate {
   static const Duration bufferTarget = Duration.zero;
   static const Duration firstFrameFallback = Duration(seconds: 15);

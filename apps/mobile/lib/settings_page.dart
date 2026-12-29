@@ -267,7 +267,7 @@ class SettingsPage extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           Text(
-            '向下预取数量（0–6，0 关闭）。当前视频首帧后预取后续视频首块（约 800KB/条，最多 5 条），并预渲染后续两页；切页会取消旧页的低优先级任务。HAP 生效时至少 5 条。',
+            '向下预取数量（0–6，0 关闭）。当前视频首帧后预取后续视频首块（约 800KB/条，最多 5 条），并预渲染后续三页；切页会取消旧页的低优先级任务。HAP 生效时至少 5 条。',
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
               height: 1.5,

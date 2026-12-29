@@ -58,6 +58,18 @@ final VideoViewType liveVideoViewType =
 /// scripts/ohos_hcpp_touch_block.patch) and removes feed external textures.
 /// Live stays on texture because its platformView still reports 0x0 size and
 /// the controller falls back to 1:1 before AVPlayer is prepared.
-final VideoViewType feedVideoViewType = VideoViewType.platformView;
+const bool _ohosFeedTextureSetting = bool.fromEnvironment(
+  'OHOS_FEED_TEXTURE',
+  defaultValue: true,
+);
+
+/// HAP feed now uses the same texture path as live. The platform-view +
+/// preloaded dummy-surface path was dropping first frames when a prepared
+/// player was switched to the real XComponent. A single surface type avoids
+/// that cross-surface switch entirely. Android keeps its native PlayerView.
+final VideoViewType feedVideoViewType =
+    Platform.operatingSystem == 'ohos' && _ohosFeedTextureSetting
+    ? VideoViewType.textureView
+    : VideoViewType.platformView;
 
 final VideoViewType preferredVideoViewType = VideoViewType.textureView;
