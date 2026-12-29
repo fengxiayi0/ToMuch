@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'startup_priority.dart';
+import 'playback_gate.dart';
 
 import 'dart:collection';
 import 'dart:convert';
@@ -11,7 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:streaming_video_cache/streaming_video_cache.dart';
 
 const int kVideoCachePoolBytes = 200 * 1024 * 1024;
-const int kVideoCachePrefetchBytes = 3 * 1024 * 1024;
+const int kVideoCachePrefetchBytes = 800 * 1024;
 
 String videoCacheKey({
   required String platform,
@@ -338,8 +338,8 @@ class VideoCacheService {
     }
   }
 
-  /// Warm the first [kVideoCachePrefetchBytes] through the local proxy so the
-  /// queue's next video can start immediately even after a cold launch.
+  /// Warm the first [kVideoCachePrefetchBytes] (Douyin-style 800 KiB) through
+  /// the local proxy only after the active playback buffer is healthy.
   Future<void> prefetch({
     required String key,
     required String url,
@@ -348,10 +348,15 @@ class VideoCacheService {
     bool lowPriority = false,
   }) async {
     if (lowPriority) {
-      await StartupPriority.waitForFirstFrame();
+      final generation = PlaybackGate.generation;
+      if (!await PlaybackGate.waitForAllowed(generation)) return;
+      if (generation != PlaybackGate.generation) return;
       final completer = Completer<void>();
       _lowPriorityPrefetchTail = _lowPriorityPrefetchTail.then((_) async {
         try {
+          if (generation != PlaybackGate.generation || !PlaybackGate.allowed) {
+            return;
+          }
           await _prefetchNow(
             key: key,
             url: url,
@@ -393,19 +398,8 @@ class VideoCacheService {
         await response.drain<void>();
       }
 
-      var warmedBytes = kVideoCachePrefetchBytes;
-      await warm(kVideoCachePrefetchBytes);
-      if (durationMs > 0) {
-        final total = _store?.totalLength(key);
-        if (total != null && total > 0) {
-          final tenSecondBytes = (total * 10000 / durationMs).ceil();
-          final target = tenSecondBytes.clamp(kVideoCachePrefetchBytes, total);
-          if (target > kVideoCachePrefetchBytes) {
-            warmedBytes = target;
-            await warm(target);
-          }
-        }
-      }
+      final warmedBytes = kVideoCachePrefetchBytes;
+      await warm(warmedBytes);
       client.close(force: true);
       debugPrint('[video-cache] prefetch done $key target=$warmedBytes');
     } catch (e) {

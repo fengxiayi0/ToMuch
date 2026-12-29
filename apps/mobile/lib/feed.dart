@@ -26,6 +26,7 @@ import 'glass.dart';
 import 'search_discovery.dart';
 import 'session.dart';
 import 'page_route_observer.dart';
+import 'playback_gate.dart';
 import 'playback_readiness.dart';
 import 'playback_trace.dart';
 import 'settings.dart';
@@ -1651,18 +1652,16 @@ class _FeedPageState extends State<FeedPage> {
   int _qualityQn = AppSettings.qualityQn;
   int _preloadAhead = _effectivePreloadAllowed(AppSettings.preloadCount.value);
 
-  /// Three upcoming pages keep decoded AVPlayer containers and platform-view
-  /// surfaces. Trace logs show AVPlayer preparation takes ~2 s after the
-  /// surface attaches; keeping more than one next surface warm is required for
-  /// fast continuous swipes. Further pages are byte-only prefetch.
-  int get _decodeAhead => _preloadAhead > 0 ? 3 : 0;
+  /// Douyin-style: only the next page keeps a pre-rendered player. Further
+  /// pages are 800 KiB byte-prefetch candidates. Preloading waits until the
+  /// active player's buffer is healthy.
+  int get _decodeAhead => _preloadAhead > 0 ? 1 : 0;
 
   static int _effectivePreloadAllowed(int requested) {
-    // The configured value is the network (byte) prefetch window. On HAP keep
-    // at least five pages of runway; only the next two pages are decoded.
+    // Network byte-prefetch window. HAP keeps Douyin-style 3-page runway.
     final clamped = requested.clamp(0, AppSettings.maxPreloadCount).toInt();
-    if (Platform.operatingSystem == 'ohos' && clamped > 0 && clamped < 5) {
-      return 5;
+    if (Platform.operatingSystem == 'ohos' && clamped > 0 && clamped < 3) {
+      return 3;
     }
     return clamped;
   }
@@ -1732,7 +1731,6 @@ class _FeedPageState extends State<FeedPage> {
           'count': restored.length,
           'first': restored.first.platform + ':' + restored.first.id,
         });
-        _startStartupReadyWatch();
         // Let the first active video get the initial network budget. The
         // startup gate has its own timeout, so a broken first item still lets
         // the feed refresh proceed.
@@ -2171,6 +2169,7 @@ class _FeedPageState extends State<FeedPage> {
   }
 
   void _refreshFeed() {
+    PlaybackGate.onNavigation();
     final oldController = _pageController;
     _generation++;
     _pageController = PageController();
@@ -2665,6 +2664,7 @@ class _FeedPageState extends State<FeedPage> {
                           itemCount: _items.length,
                           onPageChanged: (index) {
                             final previous = _current;
+                            PlaybackGate.onNavigation();
                             _activeIndex.value = index;
                             setState(() => _current = index);
                             _saveQueue();
@@ -3619,7 +3619,9 @@ class _ReelViewState extends State<ReelView>
     _preloadTimer ??= Timer(const Duration(milliseconds: 220), () {
       _preloadTimer = null;
       unawaited(() async {
-        await StartupPriority.waitForFirstFrame();
+        final token = PlaybackGate.generation;
+        if (!await PlaybackGate.waitForAllowed(token)) return;
+        if (token != PlaybackGate.generation) return;
         if (!mounted || !widget.prefetchOnly || widget.active) return;
         await _loadVideo();
       }());
@@ -3645,10 +3647,12 @@ class _ReelViewState extends State<ReelView>
     _preloadTimer ??= Timer(const Duration(milliseconds: 180), () {
       _preloadTimer = null;
       unawaited(() async {
-        // Network priority: preloaded pages must not compete with the active
-        // page's URL resolution and first frame. The gate opens as soon as the
-        // active player renders, or after its timeout if the first item fails.
-        await StartupPriority.waitForFirstFrame();
+        // Douyin-style priority: preload only after the active player has a
+        // healthy buffer. A swipe invalidates this generation and cancels the
+        // queued low-priority work.
+        final generation = PlaybackGate.generation;
+        if (!await PlaybackGate.waitForAllowed(generation)) return;
+        if (generation != PlaybackGate.generation) return;
         if (!mounted || token != _preloadGateToken) return;
         _preloadGateToken = 0;
         if (widget.active || !widget.preload) return;
@@ -3684,9 +3688,10 @@ class _ReelViewState extends State<ReelView>
     _commentPrefetchTimer = Timer(const Duration(milliseconds: 300), () {
       _commentPrefetchTimer = null;
       unawaited(() async {
-        // Comments are secondary; let the active video resolve and render
-        // before downloading the first comment page.
-        await StartupPriority.waitForFirstFrame();
+        // Comments are secondary; wait for a healthy active buffer too.
+        final generation = PlaybackGate.generation;
+        if (!await PlaybackGate.waitForAllowed(generation)) return;
+        if (generation != PlaybackGate.generation) return;
         if (!mounted ||
             !widget.active ||
             _commentsOpen ||
@@ -3922,6 +3927,21 @@ class _ReelViewState extends State<ReelView>
       return;
     }
     if (!value.isInitialized) return;
+    var bufferedEnd = value.position;
+    for (final range in value.buffered) {
+      if (range.end > bufferedEnd) bufferedEnd = range.end;
+    }
+    final duration = value.duration;
+    PlaybackGate.reportBuffer(
+      bufferAhead: bufferedEnd > value.position
+          ? bufferedEnd - value.position
+          : Duration.zero,
+      position: value.position,
+      duration: duration,
+      fullyBuffered:
+          duration > Duration.zero &&
+          bufferedEnd >= duration - const Duration(milliseconds: 500),
+    );
     if (!_frameReady && value.isPlaying) {
       _armFrameWatchdog();
     }
@@ -3932,6 +3952,7 @@ class _ReelViewState extends State<ReelView>
       _cancelFrameWatchdog();
       PlaybackReadiness.markReady(widget.entry.platform, widget.entry.id);
       StartupPriority.markFirstFrameReady();
+      PlaybackGate.markFirstFrame();
       debugPrint(
         '[video] first frame ${widget.entry.platform}:${widget.entry.id}',
       );
@@ -4030,6 +4051,9 @@ class _ReelViewState extends State<ReelView>
         );
         return true;
       }());
+      if (_frameReady) {
+        PlaybackGate.markFirstFrame();
+      }
       if (_controller == null && !_loading) {
         unawaited(_activate());
       } else if (_controller?.value.hasError == true) {
@@ -7243,7 +7267,7 @@ class _FollowingFeedViewState extends State<_FollowingFeedView> {
   bool _commentsOpen = false;
   int _current = 0;
   int _preloadAhead = AppSettings.preloadCount.value;
-  int get _decodeAhead => _preloadAhead > 0 ? 3 : 0;
+  int get _decodeAhead => _preloadAhead > 0 ? 1 : 0;
 
   @override
   void initState() {
@@ -7391,7 +7415,7 @@ class _ReelPagerPageState extends State<ReelPagerPage> {
   bool _commentsOpen = false;
   late int _current;
   int _preloadAhead = AppSettings.preloadCount.value;
-  int get _decodeAhead => _preloadAhead > 0 ? 3 : 0;
+  int get _decodeAhead => _preloadAhead > 0 ? 1 : 0;
 
   @override
   void initState() {

@@ -267,7 +267,7 @@ class SettingsPage extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           Text(
-            '向下预取数量（0–6，0 关闭）。预取提前下载后续视频的开头字节；当前、上一页和后续三页会提前创建播放器。HAP 生效时至少预取 5 条。',
+            '向下预取数量（0–6，0 关闭）。当前视频缓冲达到 15 秒或全部缓冲后，才预取后续视频首块（约 800KB/条、3 条）；仅下一帧预渲染播放器，切页会取消低优先级任务。HAP 生效时至少 3 条。',
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
               height: 1.5,
