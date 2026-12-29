@@ -3718,7 +3718,7 @@ class _ReelViewState extends State<ReelView>
   }
 
   void _onFirstFrame(int playerId) {
-    if (!mounted) return;
+    if (!mounted || !widget.active) return;
     final controller = _controller;
     if (controller == null || controller.playerId != playerId) return;
     if (_frameReady) return;
@@ -3975,7 +3975,8 @@ class _ReelViewState extends State<ReelView>
     required String url,
     required Map<String, String> headers,
   }) async {
-    _poolOwnsController = Platform.operatingSystem == 'ohos';
+    _poolOwnsController =
+        Platform.isAndroid || Platform.operatingSystem == 'ohos';
     VideoPlayerController? controller;
     try {
       if (_poolOwnsController) {

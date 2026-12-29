@@ -48,6 +48,7 @@ class VideoPlayerPlugin
   private val videoPlayers = LongSparseArray<VideoPlayer>()
   private var flutterState: FlutterState? = null
   private var speedBoostChannel: MethodChannel? = null
+  private var poolChannel: MethodChannel? = null
   private val sharedOptions = VideoPlayerOptions()
   private var nextPlayerIdentifier: Long = 1
 
@@ -95,6 +96,34 @@ class VideoPlayerPlugin
           }
         }
 
+    poolChannel =
+        MethodChannel(binding.binaryMessenger, "tomuch/video_pool").also { channel ->
+          channel.setMethodCallHandler { call, result ->
+            when (call.method) {
+              "replaceDataSource" -> {
+                try {
+                  val playerId = (call.argument<Number>("playerId"))?.toLong()
+                  val url = call.argument<String>("url")
+                  val headers = call.argument<Map<String, String>>("headers") ?: emptyMap()
+                  val player = playerId?.let { videoPlayers[it] }
+                  if (player == null || url.isNullOrEmpty()) {
+                    result.error("NO_PLAYER", "video player not found", null)
+                  } else {
+                    val asset =
+                        VideoAsset.fromRemoteUrl(
+                            url, VideoAsset.StreamingFormat.UNKNOWN, headers, null)
+                    player.replaceDataSource(asset.mediaItem)
+                    result.success(true)
+                  }
+                } catch (e: Exception) {
+                  result.error("REPLACE_FAILED", e.message, null)
+                }
+              }
+              else -> result.notImplemented()
+            }
+          }
+        }
+
     binding.platformViewRegistry.registerViewFactory(
         "plugins.flutter.dev/video_player_android", PlatformVideoViewFactory(videoPlayers::get))
     binding.platformViewRegistry.registerViewFactory(
@@ -114,6 +143,8 @@ class VideoPlayerPlugin
   override fun onDetachedFromEngine(binding: FlutterPluginBinding) {
     speedBoostChannel?.setMethodCallHandler(null)
     speedBoostChannel = null
+    poolChannel?.setMethodCallHandler(null)
+    poolChannel = null
     SpeedHold.end()
     if (flutterState == null) {
       Log.wtf(TAG, "Detached from the engine before registering to it.")

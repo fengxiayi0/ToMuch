@@ -47,6 +47,13 @@ internal abstract class ExoPlayerEventListener(
 
   protected abstract fun sendInitialized()
 
+  /** Re-arm the initialized event after the same ExoPlayer gets a new media item. */
+  fun resetInitialization() {
+    isInitialized = false
+    isWaitingForValidDuration = false
+    mainHandler.removeCallbacks(initializationFallback)
+  }
+
   /** Cancels pending initialization callbacks when the player is disposed. */
   fun dispose() {
     isWaitingForValidDuration = false

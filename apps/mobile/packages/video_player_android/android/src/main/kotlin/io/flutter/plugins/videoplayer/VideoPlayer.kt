@@ -64,6 +64,17 @@ constructor(
       surfaceProducer: SurfaceProducer?
   ): ExoPlayerEventListener
 
+  /**
+   * Rebind this existing ExoPlayer instance to another media item. Used by the
+   * global feed player pool so a page jump reuses the decoder and surface.
+   */
+  fun replaceDataSource(mediaItem: MediaItem) {
+    exoPlayer.pause()
+    exoPlayerEventListener?.resetInitialization()
+    exoPlayer.setMediaItem(mediaItem)
+    exoPlayer.prepare()
+  }
+
   override fun play() {
     exoPlayer.play()
   }
