@@ -1666,14 +1666,19 @@ class _FeedPageState extends State<FeedPage> {
   int _qualityQn = AppSettings.qualityQn;
   int _preloadAhead = _effectivePreloadAllowed(AppSettings.preloadCount.value);
   bool _startupDecodeReady = false;
+  bool _startupDecodePartial = false;
+  Timer? _startupDecodeTimer;
 
   /// Fast-swipe profile: pre-render the next three pages on HAP (no behind
   /// page) and keep 800 KiB first chunks ahead. Preloading starts only after
   /// the active video's first frame.
   int get _preloadDecodeTarget => Platform.operatingSystem == 'ohos' ? 3 : 3;
 
-  int get _decodeAhead =>
-      (_startupDecodeReady && _preloadAhead > 0) ? _preloadDecodeTarget : 0;
+  int get _decodeAhead {
+    if (_preloadAhead <= 0) return 0;
+    if (_startupDecodeReady) return _preloadDecodeTarget;
+    return _startupDecodePartial ? 1 : 0;
+  }
 
   static int _effectivePreloadAllowed(int requested) {
     // Network byte-prefetch window. HAP keeps a five-page fast-swipe runway.
@@ -1747,6 +1752,11 @@ class _FeedPageState extends State<FeedPage> {
           'count': restored.length,
           'first': restored.first.platform + ':' + restored.first.id,
         });
+        _startupDecodeTimer?.cancel();
+        _startupDecodeTimer = Timer(const Duration(milliseconds: 450), () {
+          if (!mounted || _startupDecodeReady || _startupDecodePartial) return;
+          setState(() => _startupDecodePartial = true);
+        });
         // Let the first active video get the initial network budget. The
         // startup gate has its own timeout, so a broken first item still lets
         // the feed refresh proceed.
@@ -1756,7 +1766,11 @@ class _FeedPageState extends State<FeedPage> {
             // While the active page resolves, pages 1-5 are URL-only warmers.
             // Once the first frame lands, promote pages 1-2 to pre-render.
             if (!_startupDecodeReady) {
-              setState(() => _startupDecodeReady = true);
+              setState(() {
+                _startupDecodeReady = true;
+                _startupDecodePartial = false;
+              });
+              _startupDecodeTimer?.cancel();
             }
             unawaited(_loadMore());
           }),
@@ -2196,6 +2210,8 @@ class _FeedPageState extends State<FeedPage> {
   void _refreshFeed() {
     PlaybackGate.onNavigation();
     _startupDecodeReady = false;
+    _startupDecodePartial = false;
+    _startupDecodeTimer?.cancel();
     final oldController = _pageController;
     _generation++;
     _pageController = PageController();
@@ -3501,7 +3517,11 @@ class _ReelViewState extends State<ReelView>
   bool _refreshColdStartDouyinUrl = false;
   bool _refreshColdStartBiliUrl = false;
   bool _recoveringError = false;
+  bool _preplayMuted = false;
+  Timer? _preplayTimer;
   Timer? _activeReseekTimer;
+  Timer? _fastRestartTimer;
+  int _fastRestartCount = 0;
   int _errorRecoveryAttempts = 0;
   Timer? _frameWatchdog;
   int _preloadGateToken = 0;
@@ -3908,6 +3928,59 @@ class _ReelViewState extends State<ReelView>
     PlaybackTrace.log(event, _traceData(extra));
   }
 
+  void _startMutedPreplay() {
+    if (_preplayMuted || _frameReady) return;
+    if (!widget.preload || widget.active || widget.preloadRank != 1) return;
+    if (feedVideoViewType != VideoViewType.textureView) return;
+    final controller = _controller;
+    if (controller == null) return;
+    _preplayMuted = true;
+    unawaited(() async {
+      try {
+        await controller.setVolume(0);
+        if (!mounted ||
+            !widget.preload ||
+            widget.active ||
+            widget.preloadRank != 1) {
+          if (widget.active) {
+            _preplayMuted = false;
+            await controller.setVolume(1);
+          }
+          return;
+        }
+        await controller.play();
+        _preplayTimer?.cancel();
+        _preplayTimer = Timer(const Duration(seconds: 2), () {
+          if (!mounted || _frameReady) return;
+          unawaited(controller.pause().catchError((_) {}));
+        });
+      } catch (_) {}
+    }());
+  }
+
+  void _scheduleFastRestart(int delayMs) {
+    if (_fastRestartTimer != null || _fastRestartCount >= 1) return;
+    _fastRestartTimer = Timer(Duration(milliseconds: delayMs), () async {
+      _fastRestartTimer = null;
+      if (!mounted || !widget.active || _frameReady || _recoveringError) return;
+      final old = _controller;
+      if (old == null) return;
+      _fastRestartCount += 1;
+      _trace('reel.fast_restart');
+      _controller = null;
+      _activeReseekTimer?.cancel();
+      _activeReseekTimer = null;
+      await _retireController(old);
+      if (!mounted || !widget.active) return;
+      setState(() {
+        _frameReady = false;
+        _loading = false;
+        _error = null;
+      });
+      await _loadVideo();
+    });
+  }
+
   void _armFrameWatchdog() {
     if (!widget.active || _frameReady) return;
     _frameWatchdog ??= Timer(const Duration(milliseconds: 5000), () {
@@ -3938,6 +4011,10 @@ class _ReelViewState extends State<ReelView>
       if (widget.preload && !_frameReady) {
         _frameReady = true;
         PlaybackReadiness.markReady(widget.entry.platform, widget.entry.id);
+        if (_preplayMuted) {
+          _preplayTimer?.cancel();
+          unawaited(controller.pause().catchError((_) {}));
+        }
       }
       return;
     }
@@ -3945,6 +4022,9 @@ class _ReelViewState extends State<ReelView>
     _frameReady = true;
     _activeReseekTimer?.cancel();
     _activeReseekTimer = null;
+    _fastRestartTimer?.cancel();
+    _fastRestartTimer = null;
+    _fastRestartCount = 0;
     _cancelFrameWatchdog();
     _errorRecoveryAttempts = 0;
     PlaybackReadiness.markReady(widget.entry.platform, widget.entry.id);
@@ -4074,6 +4154,8 @@ class _ReelViewState extends State<ReelView>
         _cancelFrameWatchdog();
         _activeReseekTimer?.cancel();
         _activeReseekTimer = null;
+        _fastRestartTimer?.cancel();
+        _fastRestartTimer = null;
       }
     }
     if (!widget.entry.isLive) {
@@ -4089,6 +4171,19 @@ class _ReelViewState extends State<ReelView>
     } else if (!widget.active && oldWidget.active) {
       _stopDwell();
       _cancelCommentPrefetch();
+    }
+    if (!widget.active && widget.preload) {
+      if (widget.preloadRank == 1) {
+        _startMutedPreplay();
+      } else if (_preplayMuted && !_frameReady && widget.preloadRank > 1) {
+        _preplayMuted = false;
+        _preplayTimer?.cancel();
+        final controller = _controller;
+        if (controller != null) {
+          unawaited(controller.pause().catchError((_) {}));
+          unawaited(controller.setVolume(1).catchError((_) {}));
+        }
+      }
     }
     if (oldWidget.commentsCloseSignal != widget.commentsCloseSignal) {
       oldWidget.commentsCloseSignal?.removeListener(_handleCommentsCloseSignal);
@@ -4149,9 +4244,16 @@ class _ReelViewState extends State<ReelView>
             unawaited(controller.play().catchError((_) {}));
           });
         }
+        if (!_frameReady && activeController != null) {
+          _scheduleFastRestart(1200);
+        }
         if (_appActive && _routeActive && !_pageRouteCovered) {
           _routePaused = false;
           _pageRoutePaused = false;
+          if (_preplayMuted) {
+            _preplayMuted = false;
+            unawaited(activeController?.setVolume(1) ?? Future<void>.value());
+          }
           _trace('reel.play_existing');
           unawaited(_controller?.play());
         }
@@ -4537,6 +4639,10 @@ class _ReelViewState extends State<ReelView>
     _frameReady = false;
     _activeReseekTimer?.cancel();
     _activeReseekTimer = null;
+    _fastRestartTimer?.cancel();
+    _fastRestartTimer = null;
+    _preplayMuted = false;
+    _preplayTimer?.cancel();
     PlaybackReadiness.markNotReady(widget.entry.platform, widget.entry.id);
     _trace('reel.load_start');
     setState(() {
@@ -4789,12 +4895,16 @@ class _ReelViewState extends State<ReelView>
         _controller = controller;
         _loading = false;
       });
+      _startMutedPreplay();
       assert(() {
         debugPrint(
           '[preload] ready ${widget.entry.platform}:${widget.entry.id} active=${widget.active}',
         );
         return true;
       }());
+      if (widget.active && !_frameReady) {
+        _scheduleFastRestart(2000);
+      }
       if (widget.active && !resumePaused) {
         if (_appActive && _routeActive && !_pageRouteCovered) {
           _routePaused = false;

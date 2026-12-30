@@ -61,14 +61,27 @@ if first_entry:
     pages.append({'entry': first_entry, 't': boot_t, 'latency': None, 'start': True})
 for sw_t, entry in switches:
     pages.append({'entry': entry, 't': sw_t, 'latency': None})
+first_events = []
 for t, line in run:
-    m = re.search(r'reel\.first_frame_event reel=(\S+) active=true', msg(line))
+    m = re.search(r'reel\.first_frame_event reel=(\S+) active=(true|false)', msg(line))
     if not m:
         continue
-    entry = m.group(1)
-    # first unfilled page after switch whose t <= t
-    for p in pages:
-        if p['entry'] == entry and p['latency'] is None and p['t'] <= t:
+    first_events.append((t, m.group(1), m.group(2) == 'true'))
+for p in pages:
+    # A texture page that rendered its first frame while preloaded already has
+    # the frame ready when it becomes active; the native side only emits the
+    # first-frame event once.
+    pre = [
+        t
+        for t, entry, active in first_events
+        if entry == p['entry'] and not active and t <= p['t']
+    ]
+    if pre:
+        p['latency'] = 0.0
+        p['prerendered'] = True
+        continue
+    for t, entry, active in first_events:
+        if entry == p['entry'] and active and p['latency'] is None and p['t'] <= t:
             p['latency'] = (t - p['t']).total_seconds() * 1000
             break
 # initial page first frame after last bootstrap may be preloaded entry; use first event for that entry
@@ -82,7 +95,8 @@ if pages:
 
 ok = sum(1 for p in pages if p['latency'] is not None and p['latency'] <= 1000)
 fail = [p for p in pages if p['latency'] is None or p['latency'] > 1000]
-print(f'boot_entry={first_entry} pages={len(pages)} ok={ok} fail={len(fail)}')
+pre = sum(1 for p in pages if p.get('prerendered'))
+print(f'boot_entry={first_entry} pages={len(pages)} ok={ok} fail={len(fail)} pre={pre}')
 for i, p in enumerate(pages):
     lat = '--' if p['latency'] is None else f"{p['latency']:.0f}ms"
     print(f"  {i}: {lat:>7} {p['entry']}")

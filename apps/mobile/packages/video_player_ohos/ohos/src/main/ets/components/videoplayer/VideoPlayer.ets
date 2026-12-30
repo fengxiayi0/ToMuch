@@ -246,9 +246,12 @@ export class VideoPlayer {
       } else {
         let mediaSource: media.MediaSource = media.createMediaSourceWithUrl(this.url, this.headers);
         /// Network live video must be set this way for caching to work properly.
-        let playbackStrategy: media.PlaybackStrategy = { preferredWidth: 1920, preferredHeight: 1080 };
+        let playbackStrategy: media.PlaybackStrategy = { preferredWidth: 1920, preferredHeight: 1080, preferredBufferDuration: 15 };
         if (deviceInfo.sdkApiVersion >= 17) {
           playbackStrategy.showFirstFrameOnPrepare = true;
+        }
+        if (deviceInfo.sdkApiVersion >= 18) {
+          playbackStrategy.preferredBufferDurationForPlaying = 1;
         }
         // Set the media source and playback strategy.
         await this.avPlayer.setMediaSource(mediaSource, playbackStrategy);
@@ -310,9 +313,12 @@ export class VideoPlayer {
               // Consistent with createAVPlayer: http network sources use setMediaSource
               // to preserve httpHeaders; re-setting avPlayer.url after reset would drop them.
               let mediaSource: media.MediaSource = media.createMediaSourceWithUrl(this.url, this.headers);
-              let playbackStrategy: media.PlaybackStrategy = { preferredWidth: 1920, preferredHeight: 1080 };
+              let playbackStrategy: media.PlaybackStrategy = { preferredWidth: 1920, preferredHeight: 1080, preferredBufferDuration: 15 };
               if (deviceInfo.sdkApiVersion >= 17) {
                 playbackStrategy.showFirstFrameOnPrepare = true;
+              }
+              if (deviceInfo.sdkApiVersion >= 18) {
+                playbackStrategy.preferredBufferDurationForPlaying = 1;
               }
               this.avPlayer.setMediaSource(mediaSource, playbackStrategy).catch((e: Error) => {
                 Log.e(TAG, 'setMediaSource failed: ' + JSON.stringify(e));
