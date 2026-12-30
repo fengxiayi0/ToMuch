@@ -3501,6 +3501,7 @@ class _ReelViewState extends State<ReelView>
   bool _refreshColdStartDouyinUrl = false;
   bool _refreshColdStartBiliUrl = false;
   bool _recoveringError = false;
+  Timer? _activeReseekTimer;
   int _errorRecoveryAttempts = 0;
   Timer? _frameWatchdog;
   int _preloadGateToken = 0;
@@ -3942,6 +3943,8 @@ class _ReelViewState extends State<ReelView>
     }
     if (_frameReady) return;
     _frameReady = true;
+    _activeReseekTimer?.cancel();
+    _activeReseekTimer = null;
     _cancelFrameWatchdog();
     _errorRecoveryAttempts = 0;
     PlaybackReadiness.markReady(widget.entry.platform, widget.entry.id);
@@ -4069,6 +4072,8 @@ class _ReelViewState extends State<ReelView>
         if (_controller != null) _armFrameWatchdog();
       } else {
         _cancelFrameWatchdog();
+        _activeReseekTimer?.cancel();
+        _activeReseekTimer = null;
       }
     }
     if (!widget.entry.isLive) {
@@ -4131,6 +4136,18 @@ class _ReelViewState extends State<ReelView>
           // After switching to the real XComponent, a seek(0) forces the
           // decoder to emit a frame on the new surface before play().
           unawaited(activeController.seekTo(Duration.zero).catchError((_) {}));
+          // A small number of prepared texture players stall after the first
+          // seek. Retry once shortly after activation; most pages already
+          // have a frame by then and the timer is cancelled.
+          _activeReseekTimer?.cancel();
+          _activeReseekTimer = Timer(const Duration(milliseconds: 350), () {
+            _activeReseekTimer = null;
+            if (!mounted || !widget.active || _frameReady) return;
+            final controller = _controller;
+            if (controller == null || controller.value.hasError) return;
+            unawaited(controller.seekTo(Duration.zero).catchError((_) {}));
+            unawaited(controller.play().catchError((_) {}));
+          });
         }
         if (_appActive && _routeActive && !_pageRouteCovered) {
           _routePaused = false;
@@ -4518,6 +4535,8 @@ class _ReelViewState extends State<ReelView>
     }
     _loadedCacheKey = cacheKey;
     _frameReady = false;
+    _activeReseekTimer?.cancel();
+    _activeReseekTimer = null;
     PlaybackReadiness.markNotReady(widget.entry.platform, widget.entry.id);
     _trace('reel.load_start');
     setState(() {
@@ -4868,6 +4887,7 @@ class _ReelViewState extends State<ReelView>
     _cancelPreload();
     _cancelCommentPrefetch();
     _firstFrameSubscription?.cancel();
+    _activeReseekTimer?.cancel();
     _unpinCacheKey();
     widget.speedController.speed.removeListener(_onSpeedChanged);
     widget.speedController.locked.removeListener(_onLockChanged);
