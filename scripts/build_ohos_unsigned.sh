@@ -57,6 +57,16 @@ case "$MODE" in
 esac
 
 cd "$STAGE"
+# Keep the Flutter runtime packaged and apply the reproducible benign-diagnostic
+# engine patch, matching the signed build.
+FLUTTER_LIB="$STAGE/ohos/entry/libs/arm64-v8a/libflutter.so"
+if [[ ! -f "$FLUTTER_LIB" ]]; then
+  mkdir -p "$(dirname "$FLUTTER_LIB")"
+  tar -xOf "$FLUTTER_SDK/bin/cache/artifacts/engine/ohos-arm64-release/flutter.har" \
+    package/libs/arm64-v8a/libflutter.so > "$FLUTTER_LIB"
+fi
+python3 "$ROOT/scripts/patch_ohos_engine_406.py" "$FLUTTER_LIB"
+
 flutter pub get
 # --no-codesign keeps the HAP unsigned so release artifacts contain no signature.
 flutter build hap $FLUTTER_MODE --no-codesign
@@ -67,6 +77,10 @@ fi
 if [[ -z "$UNSIGNED_HAP" ]]; then
   echo "Unsigned HAP not found under $STAGE/build/ohos/hap" >&2
   exit 2
+fi
+if ! unzip -l "$UNSIGNED_HAP" | grep "libs/arm64-v8a/libflutter.so" >/dev/null; then
+  echo "ERROR: unsigned HAP is missing libs/arm64-v8a/libflutter.so" >&2
+  exit 1
 fi
 cp "$UNSIGNED_HAP" "$ROOT/artifacts/$OUTPUT"
 echo "Built: $ROOT/artifacts/$OUTPUT"
